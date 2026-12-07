@@ -83,7 +83,7 @@ const AUTH_KINDS: Record<string, AuthKind> = {
   'gh-cli': 'github-cli',
 };
 
-/** The SDK's private CopilotClient field that holds the spawned CLI child (SDK 2.0.4). */
+/** The SDK's private CopilotClient field that holds the spawned CLI child (SDK 2.0.4 to 2.0.6). */
 export const CLI_PROCESS_FIELD = 'cliProcess';
 
 /** How long stop() waits for the child's exit event after the SDK's stop returned. */
