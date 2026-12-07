@@ -28,21 +28,29 @@ updates:
       # No majors: the types are not moved ahead of .nvmrc's Node (24) automatically.
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
+      # obsidian pins these two as exact peer versions; any other version breaks npm ci.
+      # Bump them by hand, to the versions obsidian pins, in the obsidian update's PR.
+      - dependency-name: "@codemirror/state"
+      - dependency-name: "@codemirror/view"
     groups:
       # The Copilot SDK alone: it is the core runtime, build.js patches it, and its PRs
       # need the integration tests run locally, a "(human)" check.
       copilot-sdk:
         patterns: ["@microsoft/copilot-sdk"]
+      # obsidian alone: when its peer pins of @codemirror/state and @codemirror/view move,
+      # its PR fails npm ci until those two pins are moved by hand on the same branch.
+      obsidian:
+        patterns: ["obsidian"]
       codemirror:
         patterns: ["@codemirror/*"]
       dev-minor-patch:
         dependency-type: development
         update-types: [minor, patch]
-        exclude-patterns: ["@microsoft/copilot-sdk", "@codemirror/*"]
+        exclude-patterns: ["@microsoft/copilot-sdk", "@codemirror/*", "obsidian"]
       prod-minor-patch:
         dependency-type: production
         update-types: [minor, patch]
-        exclude-patterns: ["@microsoft/copilot-sdk", "@codemirror/*"]
+        exclude-patterns: ["@microsoft/copilot-sdk", "@codemirror/*", "obsidian"]
 
   - package-ecosystem: github-actions
     directory: /
