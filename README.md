@@ -22,7 +22,7 @@ Kinetic is an independent project, not affiliated with GitHub or Microsoft.
 ## Requirements
 
 - Obsidian desktop 1.11.4 or newer, on Windows, macOS or Linux.
-- GitHub Copilot CLI 1.0.117 or newer. <!-- the SDK's COPILOT_CLI_VERSION, build.js --> To install or update it, see [GitHub's install guide](https://docs.github.com/copilot/how-tos/set-up/install-copilot-cli).
+- GitHub Copilot CLI 1.0.119 or newer. <!-- the SDK's COPILOT_CLI_VERSION, build.js --> To install or update it, see [GitHub's install guide](https://docs.github.com/copilot/how-tos/set-up/install-copilot-cli).
 - An active GitHub Copilot subscription.
 - Signed in to the CLI with `copilot login`.
 
