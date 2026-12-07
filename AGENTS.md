@@ -87,6 +87,8 @@ Agents run manual checks themselves. The human only confirms what cannot be chec
 
 CI (`.github/workflows/ci.yml`) checks every pull request: version checks, lint, type check, build, dependency review and the tests on Linux, Windows and macOS (keep tests free of OS-specific paths and line endings). `CI / result` sums them up and must be green before a merge. Node comes from `.nvmrc`.
 
+Pull requests that bump `@microsoft/copilot-sdk` or `obsidian` also get a risk comment from Claude (`.github/workflows/bump-review.yml`). It is advice: act on it, but it does not replace the integration tests.
+
 `.github/workflows/release.yml` runs CI first, then releases `main.js`, `manifest.json` and `styles.css`:
 
 - **Stable** (`x.y.z`): merge a version-bump PR into `main`; the release is a draft to edit and publish. A hotfix is bumped on `hotfix/x.y.z` and run by hand there.
