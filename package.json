@@ -32,9 +32,9 @@
     "@codemirror/commands": "6.11.2",
     "@eslint/js": "10.0.1",
     "@types/node": "^25.9.12",
-    "esbuild": "^0.27.7",
+    "esbuild": "^0.28.2",
     "eslint": "10.16.0",
-    "globals": "17.14.0",
+    "globals": "17.15.0",
     "obsidian": "^1.14.4",
     "typescript": "^5.9.3",
     "typescript-eslint": "8.74.0"
