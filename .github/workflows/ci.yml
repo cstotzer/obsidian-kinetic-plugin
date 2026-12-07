@@ -38,8 +38,8 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Test the version checks
-        run: node --test .github/scripts/check-versions.test.mjs
+      - name: Test the workflow scripts
+        run: node --test .github/scripts/check-versions.test.mjs .github/scripts/bump-review.test.mjs
 
       - name: Check versions (package.json, manifest.json, versions.json)
         run: node .github/scripts/check-versions.mjs
