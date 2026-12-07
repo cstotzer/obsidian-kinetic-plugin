@@ -32,6 +32,17 @@ export const CHAT_AVAILABLE_TOOLS: readonly string[] = Object.freeze([
 ]);
 
 /**
+ * Tools a chat session is never offered, although the allowlist lets them in.
+ * CLI 1.0.122's own `lexical_code_search` (GitHub code search) passes `mcp:*`
+ * and runs without a permission request. Excluding it also brings back the
+ * GitHub server's `search_code`, which asks (CHAT_MANAGED_ASK_RULES). The
+ * exclusion needs the `builtin:` prefix. Re-check after every CLI update: the
+ * offered-tools case in tests-integration/tool-permissions.test.cjs fails on
+ * another such tool.
+ */
+export const CHAT_EXCLUDED_TOOLS: readonly string[] = Object.freeze(['builtin:lexical_code_search']);
+
+/**
  * The managed `ask` rules a chat session gets (github-mcp-asks, design.md
  * Decisions 1 and 2). In `manual` mode the CLI auto-approves the read-only
  * tools of its built-in MCP servers (the GitHub server's `get_file_contents`,
@@ -53,6 +64,11 @@ export const ACTION_AVAILABLE_TOOLS: readonly string[] = Object.freeze([]);
 
 export function availableToolsFor(kind: SessionKind): readonly string[] {
   return kind === 'chat' ? CHAT_AVAILABLE_TOOLS : ACTION_AVAILABLE_TOOLS;
+}
+
+/** Action sessions are offered nothing, so they exclude nothing. */
+export function excludedToolsFor(kind: SessionKind): readonly string[] {
+  return kind === 'chat' ? CHAT_EXCLUDED_TOOLS : ACTION_AVAILABLE_TOOLS;
 }
 
 /** The reason the hook gives with `ask` for `task`; the CLI passes it on as `hookMessage`. */

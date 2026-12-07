@@ -105,10 +105,13 @@ test('completedReplyText: the answer without commentary wins over the full text,
 });
 
 // gap-cleanup-2 task 4.3: isNoResponse matches the CLI's fields, never its text.
-test('isNoResponse: a failed turn with errorType "query", no errorCode and an empty reply', () => {
+test('isNoResponse: a failed turn with errorType "query", no errorCode or empty_turn, and an empty reply', () => {
   const base = { status: 'failed', text: '', errorType: 'query', replyEmpty: true };
   assert.equal(isNoResponse(base), true);
   assert.equal(isNoResponse({ ...base, error: 'any text at all' }), true, 'the message text is not read');
+  assert.equal(isNoResponse({ ...base, errorCode: 'empty_turn' }), true, 'CLI 1.0.122 adds the code empty_turn');
+  assert.equal(isNoResponse({ ...base, errorCode: 'empty_turn', replyEmpty: undefined }), false);
+  assert.equal(isNoResponse({ ...base, errorCode: 'empty_turn', errorType: 'rate_limit' }), false);
 });
 
 test('isNoResponse: every other combination is false', () => {

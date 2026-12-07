@@ -152,6 +152,7 @@ test('sessions stream and run in the plugin-owned working directory (create and 
 // ── Tool permissions (tool-permissions, task 3.2; design.md Decisions 2–6) ──
 
 const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];
+const CHAT_EXCLUDED = ['builtin:lexical_code_search'];
 const permFixture = (name) => require(`./fixtures/permission-requests/${name}.json`);
 const HUMAN = { source: 'human_response', responseCapability: 'interactive', surface: 'sdk', outcome: 'prompted_user' };
 
@@ -171,13 +172,13 @@ test('a chat config has the allowlist (without update_todo) and the hook; an act
   const { runtime } = await permissionRuntime();
   const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
   const action = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys' });
-  assert.deepEqual(chat.sdk.config.tools, { availableTools: CHAT_TOOLS });
+  assert.deepEqual(chat.sdk.config.tools, { availableTools: CHAT_TOOLS, excludedTools: CHAT_EXCLUDED });
   assert.ok(!chat.sdk.config.tools.availableTools.includes('builtin:update_todo'));
   assert.equal(typeof chat.sdk.config.hooks.handlers.onPreToolUse, 'function');
   assert.deepEqual(action.sdk.config.tools, { availableTools: [] });
   assert.equal(action.sdk.config.hooks, undefined);
   const resumed = await runtime.resumeSession('s-2', { kind: 'chat', model: 'auto', systemMessage: 'sys' });
-  assert.deepEqual(resumed.sdk.config.tools, { availableTools: CHAT_TOOLS });
+  assert.deepEqual(resumed.sdk.config.tools, { availableTools: CHAT_TOOLS, excludedTools: CHAT_EXCLUDED });
 });
 
 test('a chat request reaches the broker: a card event opens, and its answer returns the mapped decision', async () => {
@@ -856,6 +857,7 @@ test('plugin tools: a chat session gets them as tools.definitions; an action ses
   const defs = chat.sdk.config.tools.definitions;
   assert.deepEqual(defs.map((d) => [d.name, d.skipPermission, d.defer, d.idempotent]), [['vault_read_note', true, 'never', true]]);
   assert.deepEqual(chat.sdk.config.tools.availableTools, CHAT_TOOLS, 'the filter is unchanged');
+  assert.deepEqual(chat.sdk.config.tools.excludedTools, CHAT_EXCLUDED);
   assert.deepEqual(await defs[0].handler({}, { toolCallId: 'c' }), { resultType: 'success', textResultForLlm: 'x', skipLargeOutputProcessing: true });
   const action = await runtime.createSession({ kind: 'action', model: 'auto', systemMessage: 'sys', tools: [readTool] });
   assert.deepEqual(action.sdk.config.tools, { availableTools: [] });

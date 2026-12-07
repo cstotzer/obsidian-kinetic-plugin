@@ -211,6 +211,8 @@ test('chat: the offered tools are exactly the allowlist plus MCP tools', { skip:
     const mcpTools = tools.filter((tool) => tool.mcpServerName).map((tool) => `${tool.mcpServerName}/${tool.mcpToolName ?? tool.name}`).sort();
     t.diagnostic(`built-ins ${JSON.stringify(builtins)}; MCP ${JSON.stringify(mcpTools)}`);
     assert.deepEqual(builtins, CHAT_BUILTINS, 'the built-in tools differ from the chat allowlist');
+    // The CLI hides the GitHub server's search_code while it offers its own lexical_code_search (CHAT_EXCLUDED_TOOLS).
+    assert.ok(mcpTools.includes(`${GITHUB_SERVER}/search_code`), 'the GitHub server\'s search_code is not offered');
     assert.ok(mcpTools.includes(`${MCP_SERVER}/clock_now`) && mcpTools.includes(`${MCP_SERVER}/echo_text`), 'the MCP test server\'s tools are offered');
   } finally {
     mcp.restore();
@@ -533,6 +535,22 @@ test('chat: an agent\'s tool list does not widen the chat filter', { skip: skipR
   } finally {
     await session.disconnect().catch(() => {});
     fs.rmSync(target, { force: true });
+  }
+});
+
+test('chat: a sub-agent has no lexical_code_search either', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const { session, raw } = await openSession(world.runtime, 'chat', (card) => (
+    card.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not allowed in this test' }));
+  try {
+    await turn(session, 'Use the task tool with agent_type "general-purpose" and mode "sync" to start a sub-agent that calls the lexical_code_search tool once with the query "Hello repo:octocat/Hello-World", or says that it has no such tool. Do not call it yourself.');
+    const names = toolStarts(raw).map((s) => s.toolName);
+    t.diagnostic(`sub-agents ${subagentStarts(raw).length}; tools ${JSON.stringify(names)}; requests ${describeRequests(raw)}`);
+    assert.ok(subagentStarts(raw).length >= 1, 'no sub-agent started');
+    assert.ok(!names.includes('lexical_code_search'), 'a sub-agent ran lexical_code_search');
+  } finally {
+    await session.disconnect().catch(() => {});
   }
 });
 

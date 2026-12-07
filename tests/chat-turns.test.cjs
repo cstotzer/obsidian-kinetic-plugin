@@ -4630,6 +4630,19 @@ test('action: a no-response failure on an append action shows only the empty-rep
   assert.ok(!lines[0].text.includes('No response was returned'), 'no message text in the log');
 });
 
+test('action: a no-response failure with the code empty_turn (CLI 1.0.122) shows only the empty-reply notice', async () => {
+  notices.length = 0;
+  const { plugin, client, editor, inserted } = createActionPlugin();
+  const run = plugin.executeAction(editor, appendAction);
+  await flush();
+  client.sessions[0].emit('assistant.message', { messageId: 'm', content: '' });
+  client.sessions[0].emit('session.error', { ...NO_RESPONSE, errorCode: 'empty_turn' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.deepEqual(inserted, []);
+  assert.deepEqual(notices, [EMPTY_NOTICE]);
+});
+
 test('action: a no-response failure on a replace action opens no diff and leaves the note', async () => {
   notices.length = 0;
   const { plugin, client, editor, edits } = createEditorActionPlugin();
@@ -4644,7 +4657,7 @@ test('action: a no-response failure on a replace action opens no diff and leaves
   assert.deepEqual(notices, [EMPTY_NOTICE]);
 });
 
-test('action: the same error with an errorCode, or without the empty message, still shows "Copilot error: …"', async () => {
+test('action: the same error with another errorCode, or without the empty message, still shows "Copilot error: …"', async () => {
   for (const [events, label] of [
     [(s) => { s.emit('assistant.message', { content: '' }); s.emit('session.error', { ...NO_RESPONSE, errorCode: 'E1' }); }, 'with a code'],
     [(s) => { s.emit('session.error', NO_RESPONSE); }, 'without the empty message'],

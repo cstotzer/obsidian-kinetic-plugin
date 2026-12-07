@@ -8,7 +8,7 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const permissions = loadSource('adapters/sdk/permissions.ts');
-const { toAsk, toDecision, availableToolsFor, CHAT_AVAILABLE_TOOLS, createPreToolUseHook, createPermissionHandler } = permissions;
+const { toAsk, toDecision, availableToolsFor, excludedToolsFor, CHAT_AVAILABLE_TOOLS, createPreToolUseHook, createPermissionHandler } = permissions;
 const { TOOL_NOT_AVAILABLE_FEEDBACK } = loadSource('core/permissions/feedback.ts');
 
 const fixture = (name) => require(`./fixtures/permission-requests/${name}.json`);
@@ -172,6 +172,13 @@ test('chat sessions get the allowlist (without update_todo); action sessions get
   assert.equal(availableToolsFor('chat'), CHAT_AVAILABLE_TOOLS);
   assert.ok(!CHAT_AVAILABLE_TOOLS.some((t) => t.includes('update_todo')));
   assert.deepEqual([...availableToolsFor('action')], []);
+});
+
+// CLI 1.0.122 offers its own `lexical_code_search` through `mcp:*` and runs it without a permission request.
+test('chat sessions exclude lexical_code_search; action sessions exclude nothing (they are offered nothing)', () => {
+  assert.deepEqual([...excludedToolsFor('chat')], ['builtin:lexical_code_search']);
+  assert.ok(Object.isFrozen(excludedToolsFor('chat')));
+  assert.deepEqual([...excludedToolsFor('action')], []);
 });
 
 // ── Managed ask rules (github-mcp-asks, design.md Decisions 1 and 2) ───────

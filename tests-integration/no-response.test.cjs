@@ -3,10 +3,10 @@
 // (also part of `npm run test:integration`); needs `copilot login`, uses premium requests.
 // Checks the CLI's "no response" case the editor actions recognise by its fields, never its text:
 //   - the main agent's assistant.message has empty content before session.error;
-//   - session.error has errorType "query" and no errorCode;
+//   - session.error has errorType "query" and errorCode "empty_turn" (CLI 1.0.122; older CLIs sent none);
 //   - mapSessionEvent carries those fields, and runTurn on an SdkSession gives a result
 //     for which isNoResponse is true.
-// Re-run it after every CLI or SDK update (AGENTS.md, Pitfalls): a changed errorType, an added
+// Re-run it after every CLI or SDK update (AGENTS.md, Pitfalls): a changed errorType or
 // errorCode or a dropped empty message brings back "Copilot error: …" in the editor actions.
 
 const test = require('node:test');
@@ -61,7 +61,7 @@ const skipReason = !sdk
     ? 'Copilot CLI not found (install it or set COPILOT_CLI_PATH)'
     : null;
 
-test('the CLI\'s no-response failure: an empty message, then session.error "query" without a code', { skip: skipReason || false, timeout: 5 * 60_000 }, async (t) => {
+test('the CLI\'s no-response failure: an empty message, then session.error "query" with the code "empty_turn"', { skip: skipReason || false, timeout: 5 * 60_000 }, async (t) => {
   const { CopilotClient, RuntimeConnection } = sdk;
   const workspaceDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
   fs.mkdirSync(workspaceDirectory, { recursive: true });
@@ -114,12 +114,12 @@ test('the CLI\'s no-response failure: an empty message, then session.error "quer
   assert.ok(mainMessages.length > 0, 'the main agent sent no assistant.message before the error');
   assert.ok(mainMessages.every((e) => (e.data.content ?? '') === ''), 'a message before the error had content');
   assert.equal(error.data.errorType, 'query');
-  assert.equal(error.data.errorCode, undefined);
+  assert.equal(error.data.errorCode, 'empty_turn');
 
   const mapped = mapSessionEvent(error, () => 0);
   assert.equal(mapped.type, 'error');
   assert.equal(mapped.errorType, 'query');
-  assert.equal('errorCode' in mapped, false);
+  assert.equal(mapped.errorCode, 'empty_turn');
 
   // The same case through the plugin's own session and turn runner.
   const session = new SdkSession(await newSession(), quietLog);
@@ -128,7 +128,7 @@ test('the CLI\'s no-response failure: an empty message, then session.error "quer
   t.diagnostic(`runTurn: ${JSON.stringify(result)}`);
   assert.equal(result.status, 'failed');
   assert.equal(result.errorType, 'query');
-  assert.equal(result.errorCode, undefined);
+  assert.equal(result.errorCode, 'empty_turn');
   assert.equal(result.replyEmpty, true);
   assert.equal(isNoResponse(result), true, 'a CLI update changed the no-response case: the editor actions show "Copilot error: …" again');
 });
