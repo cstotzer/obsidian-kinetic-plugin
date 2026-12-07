@@ -75,6 +75,7 @@ mocks['./inline-diff-view'] = mocks['./ui/editor/inline-diff-view'];
 mocks['../../core/turn/run-turn'] = mocks['./core/turn/run-turn'];
 const { TOOL_DENIED_FEEDBACK } = loadSource('core/permissions/feedback.ts');
 const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];
+const CHAT_EXCLUDED = ['builtin:lexical_code_search'];
 const { ChatSessionManager } = loadSource('core/chat-session/session-manager.ts', mocks);
 mocks['../../core/chat-session/session-manager'] = { ChatSessionManager };
 const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
@@ -295,7 +296,7 @@ test('chat sessions get the chat tool filter, the hook and a handler, in the plu
   const manager = new ChatSessionManager(() => plugin.runtime, { error() {}, warn() {}, info() {}, debug() {} });
   await manager.getOrCreateSession({ id: 't1', model: 'auto', messages: [] });
   assert.equal(createdWith.length, 1);
-  assert.deepEqual(createdWith[0].tools, { availableTools: CHAT_TOOLS });
+  assert.deepEqual(createdWith[0].tools, { availableTools: CHAT_TOOLS, excludedTools: CHAT_EXCLUDED });
   assert.equal(typeof createdWith[0].hooks.handlers.onPreToolUse, 'function');
   assert.equal(typeof createdWith[0].permissions.onRequest, 'function');
   assert.equal(createdWith[0].workingDirectory, createdDirectories[0].dir);

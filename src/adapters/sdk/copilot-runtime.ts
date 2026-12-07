@@ -36,6 +36,7 @@ import { PermissionBroker } from '../../core/permissions/broker';
 import { ToolRuleRegistry, type ToolRuleLookup } from '../../core/permissions/rules';
 import {
   availableToolsFor,
+  excludedToolsFor,
   CHAT_MANAGED_ASK_RULES,
   createPermissionHandler,
   createPreToolUseHook,
@@ -489,6 +490,8 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   private sessionConfig(options: SessionOptions, broker: PermissionBroker, endings: EndingsSink): CreateSessionOptions {
     const availableTools = availableToolsFor(options.kind);
     this.permissionLog.debug(`Tool filter (${options.kind} session): [${availableTools.join(', ')}]`);
+    const excludedTools = excludedToolsFor(options.kind);
+    if (excludedTools.length > 0) this.permissionLog.debug(`Excluded tools (${options.kind} session): [${excludedTools.join(', ')}]`);
     const policy = managedPolicyFor(options.kind);
     if (policy) this.permissionLog.debug(`Managed ask rules (${options.kind} session): [${policy.managedSettings.permissions.ask.join(', ')}]`);
     return {
@@ -499,6 +502,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       },
       tools: {
         availableTools: [...availableTools],
+        ...(excludedTools.length > 0 ? { excludedTools: [...excludedTools] } : {}),
         ...(options.kind === 'chat' && options.tools && options.tools.length > 0
           ? { definitions: options.tools.map((tool) => toSdkTool(tool, this.pluginToolLog, endings)) }
           : {}),
