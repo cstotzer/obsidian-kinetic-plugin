@@ -66,6 +66,11 @@ export interface SessionOptions {
   kind: SessionKind;
   model: string;
   systemMessage: string;
+  /**
+   * The user's standing instructions as plain text (ADR 0024; vault-instructions-note), never a path.
+   * Chat sessions only; an action session ignores it.
+   */
+  instructions?: string;
   /** The plugin's own tools (ADR 0022). Only chat sessions get them; an action session ignores them. */
   tools?: readonly PluginTool[];
   /** Sub-agents for a chat session (ADR 0024); an action session ignores them. */

@@ -32,8 +32,7 @@ import {
   type PendingRestart,
   type RuntimeEvents,
   type RuntimeState,
-  type RuntimeStateChanged,
-} from './state';
+  type RuntimeStateChanged, abortError } from './state';
 
 /** The part of the settings store the manager uses. */
 export interface RuntimeSettingsSource {
@@ -104,12 +103,6 @@ const defaultTimers: ManagerTimers = {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function abortError(): Error {
-  const error = new Error('The operation was aborted');
-  error.name = 'AbortError';
-  return error;
 }
 
 export class RuntimeManager<S> {

@@ -48,6 +48,8 @@ function setup(options = {}) {
     ...(options.onSessionCreated ? { onSessionCreated: options.onSessionCreated } : {}),
     ...(options.turnNotes ? { turnNotes: options.turnNotes } : {}),
     ...(options.linkReminder ? { linkReminder: options.linkReminder } : {}),
+    ...(options.instructions ? { instructions: options.instructions } : {}),
+    ...(options.onInstructionsCut ? { onInstructionsCut: options.onInstructionsCut } : {}),
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
@@ -1185,13 +1187,13 @@ test('rewind: without an open session it resumes the last recorded one with toda
 test('rewind: the resume gets the options openSession gives a resume, and "Session created" says resumed', async () => {
   const tool = { name: 'vault_read_note', access: 'read' };
   const agent = { name: 'notes-explorer' };
-  const options = () => ({ systemMessage: () => chatSystemMessage(true), tools: () => [tool], agents: () => [agent] });
+  const options = () => ({ systemMessage: () => chatSystemMessage(true), tools: () => [tool], agents: () => [agent], instructions: async () => ({ path: 'AGENTS.md', text: 'Be brief.', length: 9, cut: false }) });
   const sent = setup(options());
   await sendAndIdle(sent.manager, sent.sessions, recorded('a', ['s-1'], 'gpt'), 'hello');
   const rewound = setup(options());
   await rewound.manager.rewind(recorded('a', ['s-1'], 'gpt'), 'evt-1');
   assert.deepEqual(rewound.runtime.resumed[0], sent.runtime.resumed[0]);
-  assert.deepEqual(rewound.runtime.resumed[0][1], { kind: 'chat', model: 'gpt', systemMessage: chatSystemMessage(true), tools: [tool], agents: [agent], hiddenBuiltinAgents: ['explore'], linkReminder: CHAT_NOTE_LINKS_REMINDER });
+  assert.deepEqual(rewound.runtime.resumed[0][1], { kind: 'chat', model: 'gpt', systemMessage: chatSystemMessage(true), instructions: 'Be brief.', tools: [tool], agents: [agent], hiddenBuiltinAgents: ['explore'], linkReminder: CHAT_NOTE_LINKS_REMINDER });
   const line = rewound.entries.find((e) => e.level === 'debug' && e.text.startsWith('Session created'));
   assert.match(line.text, /"resumed":true/);
 });
@@ -1511,4 +1513,111 @@ test('newSessionNext: a command block is not an earlier turn: a reset with only 
   const events = [];
   await sendAndIdle(earlier.manager, earlier.sessions, withEarlier, 'one', events);
   assert.equal(events.filter((e) => e.type === 'session-not-resumed').length, 1);
+});
+
+// ── vault-instructions-note (task 3.2): the AGENTS note's instructions ──
+
+/** A provider over a changeable note text, counting its reads and the cut notices. */
+function instructed(text = 'SECRET INSTRUCTIONS', extra = {}) {
+  const state = { text, cut: false, length: undefined, reads: 0, notices: [] };
+  const instructions = async () => {
+    state.reads++;
+    return state.text === null ? null : { path: 'AGENTS.md', text: state.text, length: state.length ?? state.text.length, cut: state.cut };
+  };
+  const world = setup({ instructions, onInstructionsCut: (...args) => state.notices.push(args), ...extra });
+  const createdLines = () => world.entries.filter((e) => e.text.startsWith('Session created'));
+  return { ...world, state, createdLines };
+}
+
+test('instructions: a created and a resumed session get the text, and the log has its route and length only', async () => {
+  const { manager, sessions, runtime, entries, createdLines } = instructed();
+  await sendAndIdle(manager, sessions, thread('new'), 'hello');
+  await sendAndIdle(manager, sessions, recorded('old', ['s-1']), 'again');
+  assert.equal(runtime.created[0].instructions, 'SECRET INSTRUCTIONS');
+  assert.equal(runtime.resumed[0][1].instructions, 'SECRET INSTRUCTIONS');
+  assert.deepEqual(sessions[0].sent, ['hello'], 'never part of the prompt');
+  assert.equal(createdLines().length, 2);
+  for (const line of createdLines()) {
+    assert.equal(line.level, 'debug');
+    assert.match(line.text, /"instructions":"organization-text"/);
+    assert.match(line.text, /"instructionsLength":19/);
+    assert.doesNotMatch(line.text, /instructionsCut/);
+  }
+  assert.ok(entries.every((e) => !e.text.includes('SECRET INSTRUCTIONS')));
+});
+
+test('instructions: a failed resume\'s fallback create uses the same read', async () => {
+  const { manager, sessions, runtime, state } = instructed();
+  runtime.resumeError = new Error('Session not found');
+  await sendAndIdle(manager, sessions, recorded(), 'hello');
+  assert.equal(runtime.resumed[0][1].instructions, 'SECRET INSTRUCTIONS');
+  assert.equal(runtime.created[0].instructions, 'SECRET INSTRUCTIONS');
+  assert.equal(state.reads, 1);
+});
+
+test('instructions: an edit reaches the next session, not the open one, which reads and notifies no more', async () => {
+  const { manager, sessions, runtime, state } = instructed('PINEAPPLE');
+  state.cut = true;
+  state.length = 9000;
+  const t = thread('a');
+  await sendAndIdle(manager, sessions, t, 'one');
+  state.text = 'MANGO';
+  await sendAndIdle(manager, sessions, t, 'two');
+  assert.equal(state.reads, 1);
+  assert.deepEqual(state.notices, [['a', { path: 'AGENTS.md', length: 9000 }]]);
+  await sendAndIdle(manager, sessions, thread('b'), 'three');
+  assert.deepEqual(runtime.created.map((options) => options.instructions), ['PINEAPPLE', 'MANGO']);
+  assert.equal(state.notices.length, 2);
+});
+
+test('instructions: a cut text notifies once per session, created, resumed or rewound, and the line says cut', async () => {
+  const { manager, sessions, runtime, state, createdLines } = instructed();
+  state.cut = true;
+  state.length = 9000;
+  await sendAndIdle(manager, sessions, thread('c'), 'one');
+  await manager.getOrCreateSession(recorded('r', ['s-r']));
+  await manager.rewind(recorded('w', ['s-w']), 'evt-1');
+  runtime.resumeError = new Error('Session not found');
+  await manager.getOrCreateSession(recorded('f', ['s-f']));
+  assert.deepEqual(state.notices.map(([id]) => id), ['c', 'r', 'w', 'f']);
+  assert.ok(createdLines().every((line) => line.text.includes('"instructionsLength":9000') && line.text.includes('"instructionsCut":true')));
+});
+
+test('instructions: without a note the session gets none, and the line says so', async () => {
+  const { manager, runtime, state, createdLines } = instructed(null);
+  await manager.getOrCreateSession(thread('a'));
+  assert.equal('instructions' in runtime.created[0], false);
+  assert.match(createdLines()[0].text, /"instructions":"none"/);
+  assert.match(createdLines()[0].text, /"instructionsLength":0/);
+  assert.deepEqual(state.notices, []);
+});
+
+test('instructions: a turn stopped while the note is read opens no session and shows no notice', async () => {
+  for (const open of [
+    (manager, signal) => manager.getOrCreateSession(recorded(), signal),
+    (manager, signal) => manager.getOrCreateSession(thread('n'), signal),
+    (manager, signal) => manager.rewind(recorded(), 'evt-1', signal),
+  ]) {
+    const controller = new AbortController();
+    const notices = [];
+    const { manager, runtime } = setup({
+      instructions: async () => {
+        controller.abort();
+        return { path: 'AGENTS.md', text: 'x', length: 9000, cut: true };
+      },
+      onInstructionsCut: (...args) => notices.push(args),
+    });
+    await assert.rejects(open(manager, controller.signal), (e) => e.name === 'AbortError');
+    assert.equal(runtime.resumed.length, 0);
+    assert.equal(runtime.created.length, 0);
+    assert.deepEqual(notices, []);
+  }
+});
+
+test('instructions: no "Session created" line at level info', async () => {
+  const { logger, entries } = recordingLogger('info');
+  const runtime = { beginActivity: () => () => {}, createSession: async () => fakeSession() };
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers(), instructions: async () => ({ path: 'AGENTS.md', text: 'x', length: 1, cut: false }) });
+  await manager.getOrCreateSession(thread('a'));
+  assert.deepEqual(entries.filter((e) => e.text.includes('Session created') || /instructions/i.test(e.text)), []);
 });
