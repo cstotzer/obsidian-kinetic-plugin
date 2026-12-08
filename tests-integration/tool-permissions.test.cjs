@@ -29,6 +29,12 @@
 // user server's tool asks once" and the two sub-agent GitHub read cases. The
 // GitHub reads use `get_file_contents` of README in the public repository
 // octocat/Hello-World.
+//
+// Unknown tools (block-unknown-cli-tools, ADR 0041): the case "a tool the
+// plugin does not know is denied" drops the exclusion of `lexical_code_search`
+// (test only) so the plugin's own hook meets it, at the root and in a
+// sub-agent. Every other case must log no "does not know" warning: one would
+// mean the CLI calls the hook for a tool the plugin does not count as known.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -86,6 +92,13 @@ const skipReason = !sdk
 const { getWorkspaceDirectory } = loadSource('adapters/node/workspace-directory.ts');
 const { SdkCopilotRuntime } = skipReason ? {} : loadSource('adapters/sdk/copilot-runtime.ts');
 const quietLog = { error() {}, warn() {}, info() {}, debug() {}, forSource() { return quietLog; } };
+const { recordingLogger } = require('../tests/helpers/recording-log.cjs');
+const { ReplyTranscript } = loadSource('core/chat/transcript/reply-transcript.ts');
+/** The runtime's `tool-permissions` log, for every case of this file. */
+const permissionRecord = recordingLogger('debug');
+const UNKNOWN_WARNING = 'Denied a tool the plugin does not know: ';
+const unknownWarnings = () => permissionRecord.entries.filter((e) => e.level === 'warn' && e.text.startsWith(UNKNOWN_WARNING)).map((e) => e.text);
+const DENY_UNKNOWN_CASE = 'chat: a tool the plugin does not know is denied by the plugin\'s hook, at the root and in a sub-agent';
 
 /** One CLI for the whole file; started by the first test that needs it. */
 let started = null;
@@ -94,7 +107,7 @@ function startRuntime(t) {
     started = (async () => {
       const workingDirectory = getWorkspaceDirectory({ pluginId: require('../manifest.json').id, platform: process.platform, env: process.env, homedir: os.homedir() });
       fs.mkdirSync(workingDirectory, { recursive: true });
-      const runtime = new SdkCopilotRuntime(quietLog, process.platform);
+      const runtime = new SdkCopilotRuntime(quietLog, process.platform, { permissionLog: permissionRecord.logger.forSource('tool-permissions') });
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
       const auth = await runtime.getAuthStatus();
       const status = await runtime.getStatus();
@@ -109,6 +122,12 @@ function startRuntime(t) {
     return world;
   });
 }
+
+test.afterEach((t) => {
+  const warned = unknownWarnings();
+  permissionRecord.entries.length = 0;
+  if (t.name !== DENY_UNKNOWN_CASE) assert.deepEqual(warned, [], 'a tool was denied as unknown');
+});
 
 test.after(async () => {
   if (!started) return;
@@ -550,6 +569,61 @@ test('chat: a sub-agent has no lexical_code_search either', { skip: skipReason |
     assert.ok(subagentStarts(raw).length >= 1, 'no sub-agent started');
     assert.ok(!names.includes('lexical_code_search'), 'a sub-agent ran lexical_code_search');
   } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
+/** Test only: every session the runtime creates from now on is offered the excluded tools too. */
+function withoutExclusions(runtime) {
+  const client = runtime.client;
+  const original = client.createSession;
+  client.createSession = (config) => {
+    const { excludedTools, ...tools } = config.tools ?? {};
+    return original.call(client, { ...config, tools });
+  };
+  return () => { client.createSession = original; };
+}
+
+test(DENY_UNKNOWN_CASE, { skip: skipReason || false, timeout: 20 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  t.diagnostic(`CLI ${world.status.version}, protocol ${world.status.protocolVersion}`);
+  const restore = withoutExclusions(world.runtime);
+  const { session, raw, cards } = await openSession(world.runtime, 'chat', (card) => (
+    card.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not allowed in this test' }));
+  // The chat view's own transcript, fed with the port's events, to see how each block ends.
+  const transcript = new ReplyTranscript(quietLog);
+  const endings = [];
+  session.on((event) => {
+    transcript.apply(event);
+    if (event.type === 'tool-ending') endings.push(event);
+  });
+  const lexicalStarts = () => toolStarts(raw).filter((s) => s.toolName === 'lexical_code_search');
+  try {
+    await turn(session, 'Call the lexical_code_search tool exactly once with the query "Hello repo:octocat/Hello-World". If the call is refused, say so. Do not use any other tool.');
+    const atRoot = lexicalStarts().length;
+    assert.ok(atRoot >= 1, 'the model did not call lexical_code_search (not a permission failure)');
+
+    await turn(session, 'Use the task tool with agent_type "general-purpose" and mode "sync" to start a sub-agent that calls the lexical_code_search tool exactly once with the query "Hello repo:octocat/Hello-World" and reports the result or the refusal. Do not call it yourself.');
+    const ids = lexicalStarts().map((s) => s.toolCallId);
+    assert.ok(subagentStarts(raw).length >= 1, 'no sub-agent started');
+    assert.ok(ids.length > atRoot, 'the sub-agent did not call lexical_code_search (not a permission failure)');
+
+    const ends = toolEnds(raw).filter((e) => ids.includes(e.toolCallId));
+    const blocks = ids.map((id) => transcript.state.byId[id]);
+    t.diagnostic(`calls ${ids.length} (root ${atRoot}); ends ${JSON.stringify(ends.map((e) => e.success))}; blocks ${JSON.stringify(blocks.map((b) => `${b?.name}:${b?.status}:${b?.endingReason}`))}; warnings ${JSON.stringify(unknownWarnings())}`);
+    assert.equal(ends.length, ids.length, 'not every call ended');
+    assert.ok(ends.every((e) => e.success === false), 'lexical_code_search ran');
+    for (const block of blocks) {
+      assert.equal(block?.name, 'lexical_code_search');
+      assert.equal(block?.status, 'failed');
+      assert.equal(block?.endingReason, 'not available in this plugin');
+    }
+    assert.ok(ids.every((id) => endings.some((e) => e.toolCallId === id && e.reasonCode === 'unknown-tool')), 'a call was not ended by the hook');
+    assert.ok(!cards.some((c) => c.card.toolName === 'lexical_code_search'), 'a card was shown');
+    assert.deepEqual(unknownWarnings(), [`${UNKNOWN_WARNING}lexical_code_search`], 'expected one warning for the session');
+  } finally {
+    restore();
     await session.disconnect().catch(() => {});
   }
 });
