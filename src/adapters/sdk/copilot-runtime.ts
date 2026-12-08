@@ -33,15 +33,18 @@ import type { AuthKind, AuthStatus } from '../../core/runtime/auth';
 import type { CopilotSession } from '../../core/ports/copilot-session';
 import { SdkSession } from './session';
 import { PermissionBroker } from '../../core/permissions/broker';
+import { KnownTools } from '../../core/permissions/known-tools';
 import { ToolRuleRegistry, type ToolRuleLookup } from '../../core/permissions/rules';
 import {
   availableToolsFor,
+  chatStaticToolNames,
   excludedToolsFor,
   CHAT_MANAGED_ASK_RULES,
   createPermissionHandler,
   createPreToolUseHook,
   managedPolicyFor,
 } from './permissions';
+import { SessionToolMetadata } from './offered-tools';
 import { EndingsSink, toSdkTool } from './plugin-tools';
 import { createPromptContextHook } from './prompt-hook';
 
@@ -310,16 +313,20 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   async createSession(options: SessionOptions): Promise<CopilotSession> {
     const broker = this.newBroker(options);
     const endings = new EndingsSink(this.sessionLog);
-    const config = this.sessionConfig(options, broker, endings);
+    const tools = this.newToolCheck(options);
+    const config = this.sessionConfig(options, broker, endings, tools?.known);
     const session = await this.requireClient().createSession(config).catch((error: unknown) => this.rejectedRules(error));
+    tools?.metadata.attach(session);
     return new SdkSession(session, this.sessionLog, this.now, broker, endings);
   }
 
   async resumeSession(sessionId: string, options: SessionOptions): Promise<CopilotSession> {
     const broker = this.newBroker(options);
     const endings = new EndingsSink(this.sessionLog);
-    const config = this.sessionConfig(options, broker, endings);
+    const tools = this.newToolCheck(options);
+    const config = this.sessionConfig(options, broker, endings, tools?.known);
     const session = await this.requireClient().resumeSession(sessionId, config).catch((error: unknown) => this.rejectedRules(error));
+    tools?.metadata.attach(session);
     return new SdkSession(session, this.sessionLog, this.now, broker, endings);
   }
 
@@ -479,6 +486,22 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
   }
 
   /**
+   * What a chat session's pre-tool hook checks tools against (ADR 0041); an
+   * action session has no tools and no hook. `metadata` reads the session's
+   * tool list once the SDK session is attached to it.
+   */
+  private newToolCheck(options: SessionOptions): { metadata: SessionToolMetadata; known: KnownTools } | undefined {
+    if (options.kind !== 'chat') return undefined;
+    const metadata = new SessionToolMetadata(this.permissionLog);
+    const known = new KnownTools({
+      statics: chatStaticToolNames((options.tools ?? []).map((tool) => tool.name)),
+      read: () => metadata.read(),
+      log: this.permissionLog,
+    });
+    return { metadata, known };
+  }
+
+  /**
    * The session's config: the plugin-owned working directory (ADR 0009) and,
    * per kind, the tool filter, the pre-tool hook and the link reminder hook (chat only) and the
    * permission handler, which asks the session's broker and fails closed.
@@ -487,7 +510,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
    * and the managed `ask` rules (github-mcp-asks), sent again on every resume
    * because the CLI does not keep them.
    */
-  private sessionConfig(options: SessionOptions, broker: PermissionBroker, endings: EndingsSink): CreateSessionOptions {
+  private sessionConfig(options: SessionOptions, broker: PermissionBroker, endings: EndingsSink, known?: KnownTools): CreateSessionOptions {
     const availableTools = availableToolsFor(options.kind);
     this.permissionLog.debug(`Tool filter (${options.kind} session): [${availableTools.join(', ')}]`);
     const excludedTools = excludedToolsFor(options.kind);
@@ -511,7 +534,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
         ? {
             hooks: {
               handlers: {
-                onPreToolUse: createPreToolUseHook(broker, this.permissionLog),
+                onPreToolUse: createPreToolUseHook(broker, this.permissionLog, known),
                 ...(options.linkReminder || options.promptContext ? { onUserPromptSubmitted: createPromptContextHook({ reminder: options.linkReminder, perTurn: options.promptContext }, this.sessionLog) } : {}),
               },
             },
