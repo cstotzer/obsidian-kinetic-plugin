@@ -1,8 +1,9 @@
 // The SDK side of tool permissions (tool-permissions, design.md Decisions 2,
-// 4 and 5; ADR 0021). The one place that reads the CLI's permission requests
-// and writes its decisions: request → core PermissionAsk, BrokerResult → SDK
-// decision, the tool filter per session kind and the pre-tool hook. The core
-// broker decides; nothing here decides on its own except the hook's table.
+// 4 and 5; ADR 0021 and ADR 0041). The one place that reads the CLI's
+// permission requests and writes its decisions: request → core PermissionAsk,
+// BrokerResult → SDK decision, the tool filter per session kind and the
+// pre-tool hook. The core decides (the broker, and KnownTools for the hook);
+// nothing here decides on its own except the hook's table.
 
 import type {
   AttributedPermissionResult,
@@ -35,12 +36,13 @@ export const CHAT_AVAILABLE_TOOLS: readonly string[] = Object.freeze([
 
 /**
  * Tools a chat session is never offered, although the allowlist lets them in.
- * CLI 1.0.122's own `lexical_code_search` (GitHub code search) passes `mcp:*`
- * and runs without a permission request. Excluding it also brings back the
- * GitHub server's `search_code`, which asks (CHAT_MANAGED_ASK_RULES). The
- * exclusion needs the `builtin:` prefix. Re-check after every CLI update: the
- * offered-tools case in tests-integration/tool-permissions.test.cjs fails on
- * another such tool.
+ * CLI 1.0.122 offers its own `lexical_code_search` (GitHub code search) through
+ * `mcp:*`, and hides the GitHub server's `search_code` while it does. The
+ * exclusion brings `search_code` back, which asks (CHAT_MANAGED_ASK_RULES). It
+ * needs the `builtin:` prefix. It is not what keeps unreviewed tools from
+ * running: the pre-tool hook denies the next tool the plugin does not know
+ * (ADR 0041). Re-check after every CLI update: the offered-tools case in
+ * tests-integration/tool-permissions.test.cjs fails on another such tool.
  */
 export const CHAT_EXCLUDED_TOOLS: readonly string[] = Object.freeze(['builtin:lexical_code_search']);
 
