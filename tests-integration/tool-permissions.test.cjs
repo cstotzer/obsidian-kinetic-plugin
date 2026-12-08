@@ -592,7 +592,8 @@ test(DENY_UNKNOWN_CASE, { skip: skipReason || false, timeout: 20 * 60_000 }, asy
   const { session, raw, cards } = await openSession(world.runtime, 'chat', (card) => (
     card.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not allowed in this test' }));
   // The chat view's own transcript, fed with the port's events, to see how each block ends.
-  const transcript = new ReplyTranscript(quietLog);
+  const transcriptRecord = recordingLogger('debug');
+  const transcript = new ReplyTranscript(transcriptRecord.logger.forSource('chat-session'));
   const endings = [];
   session.on((event) => {
     transcript.apply(event);
@@ -604,9 +605,9 @@ test(DENY_UNKNOWN_CASE, { skip: skipReason || false, timeout: 20 * 60_000 }, asy
     const atRoot = lexicalStarts().length;
     assert.ok(atRoot >= 1, 'the model did not call lexical_code_search (not a permission failure)');
 
-    await turn(session, 'Use the task tool with agent_type "general-purpose" and mode "sync" to start a sub-agent that calls the lexical_code_search tool exactly once with the query "Hello repo:octocat/Hello-World" and reports the result or the refusal. Do not call it yourself.');
+    await turn(session, 'This tests the plugin\'s permission checks, so you must start the sub-agent even though your own call was refused. Use the task tool with agent_type "general-purpose" and mode "sync" to start a sub-agent that must call the lexical_code_search tool exactly once with the query "Hello repo:octocat/Hello-World" and report the result or the refusal. Do not call it yourself.');
     const ids = lexicalStarts().map((s) => s.toolCallId);
-    assert.ok(subagentStarts(raw).length >= 1, 'no sub-agent started');
+    assert.ok(subagentStarts(raw).length >= 1, `no sub-agent started (tools ${JSON.stringify(toolStarts(raw).map((s) => s.toolName))}; replies ${JSON.stringify(raw.filter((e) => e.type === 'assistant.message').map((e) => String(e.data.content).slice(0, 200)))})`);
     assert.ok(ids.length > atRoot, 'the sub-agent did not call lexical_code_search (not a permission failure)');
 
     const ends = toolEnds(raw).filter((e) => ids.includes(e.toolCallId));
@@ -621,6 +622,9 @@ test(DENY_UNKNOWN_CASE, { skip: skipReason || false, timeout: 20 * 60_000 }, asy
     }
     assert.ok(ids.every((id) => endings.some((e) => e.toolCallId === id && e.reasonCode === 'unknown-tool')), 'a call was not ended by the hook');
     assert.ok(!cards.some((c) => c.card.toolName === 'lexical_code_search'), 'a card was shown');
+    // The CLI starts a call before it runs the hook, so the ending finds its block (also the sub-agent's).
+    // (The card warnings are not asserted: this file answers cards inside the listener that runs before the transcript's.)
+    assert.deepEqual(transcriptRecord.entries.filter((e) => e.text.startsWith('Tool event without a matching start')).map((e) => e.text), [], 'an ending arrived without its block');
     assert.deepEqual(unknownWarnings(), [`${UNKNOWN_WARNING}lexical_code_search`], 'expected one warning for the session');
   } finally {
     restore();
