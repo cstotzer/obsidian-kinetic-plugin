@@ -96,6 +96,12 @@ test('a hook decision is logged at info with the hook as decider', () => {
   ]);
 });
 
+test('the deny of an unknown tool has the same info line as any hook deny', () => {
+  const { broker, entries } = setup();
+  broker.noteHookDecision('lexical_code_search', 'deny', 'c1', 'unknown-tool');
+  assert.deepEqual(decisions(entries), ['Decision: hook lexical_code_search → denied by hook']);
+});
+
 test('denials on the user\'s behalf name why', async () => {
   const { broker, entries, advance } = setup();
   const p = broker.handle(urlAsk('a'));

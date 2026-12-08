@@ -12,7 +12,7 @@ import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_PROMPT_TOOLS, subagentArguments } from '../diagnostics/subagent-log';
 import { Emitter } from '../events/emitter';
 import {
-  endingFromRule, pluginFailure, type EndingInfo, type EndingReasonCode, type ToolEnding,
+  endingFromRule, pluginFailure, unknownTool, type EndingInfo, type EndingReasonCode, type ToolEnding,
 } from '../chat/transcript/ending';
 import { SessionApprovals, scopeLabel } from './approvals';
 import { DENY_OPEN_FEEDBACK, TOOL_NOT_AVAILABLE_FEEDBACK, deniedByUser } from './feedback';
@@ -82,6 +82,9 @@ export interface BrokerEvents {
   covered: PermissionCovered;
   ended: PermissionEnded;
 }
+
+/** Why the pre-tool hook denied: it threw, or the plugin does not know the tool (ADR 0041). */
+export type HookDenyReason = 'error' | 'unknown-tool';
 
 /** What the pre-tool hook's denial shows: the plugin failed while deciding. */
 export const HOOK_FAILED_DETAIL = 'The plugin failed while checking this call, so it was denied.';
@@ -204,17 +207,19 @@ export class PermissionBroker {
 
   /**
    * Logs a decision the pre-tool hook made without a request (design.md
-   * Decision 4). The hook denies only when it threw: the plugin denied the
-   * call by failing, so it ends as *failed* (tool-block-outcomes, Decision 4).
+   * Decision 4). A deny ends the call as *failed* (tool-block-outcomes,
+   * Decision 4): the hook threw, or it refused a tool the plugin does not know
+   * (block-unknown-cli-tools, Q6).
    */
-  noteHookDecision(toolName: string, decision: 'allow' | 'deny', toolCallId?: string): void {
+  noteHookDecision(toolName: string, decision: 'allow' | 'deny', toolCallId?: string, reason: HookDenyReason = 'error'): void {
     this.options.log.info(`Decision: hook ${toolName} → ${decision === 'allow' ? 'allowed' : 'denied'} by hook`);
     if (decision === 'deny') {
       this.emitter.emit('ended', {
         ...(toolCallId ? { toolCallId } : {}),
         kind: 'hook',
-        ...pluginFailure(HOOK_FAILED_DETAIL),
-        reasonCode: 'hook-error',
+        ...(reason === 'unknown-tool'
+          ? { ...unknownTool(TOOL_NOT_AVAILABLE_FEEDBACK), reasonCode: 'unknown-tool' as const }
+          : { ...pluginFailure(HOOK_FAILED_DETAIL), reasonCode: 'hook-error' as const }),
       });
     }
   }
