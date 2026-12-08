@@ -8,7 +8,11 @@ import { contextNoteLinkEl } from './note-links';
 
 const PREVIEW_CHARS = 60;
 
-const previewOf = (text: string): string => (text.length > PREVIEW_CHARS ? text.slice(0, PREVIEW_CHARS) + '...' : text);
+/** The start of the selected text on one line; leading blank lines would otherwise fill the preview with nothing. */
+function previewOf(text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim();
+  return line.length > PREVIEW_CHARS ? line.slice(0, PREVIEW_CHARS) + '...' : line;
+}
 
 /** The label as text: `📎 Note — start of the text`. */
 export function selectionLabel(selection: Pick<SelectionContext, 'text' | 'sourceFile'>): string {

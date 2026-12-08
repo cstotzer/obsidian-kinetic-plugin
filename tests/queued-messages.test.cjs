@@ -93,6 +93,7 @@ test('queued blocks: a selection shows the chip\'s label', () => {
   assert.equal(label.textContent, `\u{1F4CE} Plan \u2014 ${'x'.repeat(60)}...`);
   assert.equal(selectionLabel({ text: 'short', sourceFile: 'Plan' }), '\u{1F4CE} Plan \u2014 short');
   assert.equal(selectionLabel(items[1].selection), `\u{1F4CE} Plan \u2014 ${'x'.repeat(60)}...`);
+  assert.equal(selectionLabel({ text: `${'\n'.repeat(80)}  first\n\n words `, sourceFile: 'Plan' }), '\u{1F4CE} Plan \u2014 first words', 'leading blank lines never make an empty preview');
   const a = label.querySelector('a.internal-link');
   assert.deepEqual([a.textContent, a.getAttribute('data-href'), a.getAttribute('data-note-path')], ['Plan', 'Projects/Plan', 'Projects/Plan.md']);
 });

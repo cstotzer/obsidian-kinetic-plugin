@@ -11,7 +11,8 @@ const { ChatContext } = loadSource('ui/chat/chat-context.ts');
 function setup({ autoIncludeContext = true, note = null } = {}) {
   const activeNote = activeNoteStub(note);
   const data = { autoIncludeContext };
-  const { logger } = recordingLogger();
+  const recording = recordingLogger();
+  const { logger } = recording;
   const scope = new Set();
   const input = fakeChatInput();
   const chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
@@ -19,7 +20,7 @@ function setup({ autoIncludeContext = true, note = null } = {}) {
     { activeNote: () => activeNote, canReadNote: () => true, models: () => [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }], onVaultToolsChange: (listener) => { scope.add(listener); return () => scope.delete(listener); }, log: (source) => logger.forSource(source) },
     { data: () => data, currentModel: () => 'auto', chipRow: () => chipRow, input: () => input },
   );
-  return { context, activeNote, data, chipRow, input, scope };
+  return { context, activeNote, data, chipRow, input, scope, recording };
 }
 
 test('chat context: with "autoIncludeContext" off a newly active note starts removed, and its restore chip shows', () => {
@@ -116,4 +117,20 @@ test('chat context: the prompt of a send names the note by its full-folder link 
   const { SentNotes } = loadSource('core/vault-context/sent-notes.ts');
   const built = context.prepare(null, 'auto').build('hi', { id: 's1', sent: new SentNotes() });
   assert.ok(built.text.includes('[Note 1] [[Plan]]'), built.text);
+});
+
+test('chat context: a redraw logs where the selection was read from, once per change, without names or text', () => {
+  const readFrom = { via: 'pane', mode: 'preview', panes: 2 };
+  const { context, activeNote, recording } = setup({ note: noteSnapshot({ readFrom }) });
+  context.refresh();
+  context.refresh();
+  activeNote.note = noteSnapshot({ readFrom, selection: { text: 'secret words', fromLine: 1, toLine: 1 } });
+  context.refresh();
+  const lines = recording.entries.filter((e) => e.text.startsWith('Context chips redrawn'));
+  assert.equal(lines.length, 2);
+  assert.equal(lines[1].level, 'debug');
+  assert.equal(lines[1].source, 'vault-context');
+  assert.match(lines[1].text, /selectionChars.*12/);
+  assert.match(lines[1].text, /preview/);
+  assert.doesNotMatch(lines.map((e) => e.text).join(), /Plan|secret/);
 });
