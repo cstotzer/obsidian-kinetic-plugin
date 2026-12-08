@@ -52,39 +52,42 @@ On the 2026-12-01 "DISPUTED" note: the control session (plugin working directory
 
 ### Accepted picks (Christoph, vault-instructions-note BRIEF picks, 2026-12-08)
 
+Q1 to Q5 below were accepted by Christoph at gate P on 2026-12-08 ("Go UPDATE-1 with Q1 to Q5 accepted"), as proposed. Q6 is recorded only.
+
 - **P1. Canary first. Accepted.** The canary is task 1 of the plan and was already run in PROPOSE (Evidence above): the route is `instructions.organizationText`. The test stays in the suite and goes into the AGENTS.md list of tests to re-run after every CLI or SDK update. APPLY extends it to go through the plugin's own `SdkCopilotRuntime` once `SessionOptions.instructions` exists (task 3.3).
 - **P2. Cap at 8,000 characters. Accepted.** Above it the rest is cut, a notice names the note as a link, and a warning is logged (Q5, log points).
 - **P3. A normal note. Accepted.** `AGENTS` is read through `plugin.vaultPort`, not through the vault tools, so their Allowed folders do not apply to the plugin's read. The vault tools treat it like any other note (no exclusion added).
 
-### Q1. Capability: chat-session — Proposed
+### Q1. Capability: chat-session — Accepted by Christoph on 2026-12-08 (gate P)
 
 The change touches what a chat session is created and resumed with, its system prompt, and its "Session created" line, all owned by `chat-session`. `custom-agents` (FR-8) has no spec yet and would own agents and skills from notes; creating it for one instructions note would split the session's options across two capabilities. A later `vault-agents` change can move the requirement if `custom-agents` grows to own all agent config from notes. Log source: `chat-session`.
 
-### Q2. Async read before `sessionOptions()` — Proposed
+### Q2. Async read before `sessionOptions()` — Accepted by Christoph on 2026-12-08 (gate P)
 
-`ChatSessionManagerOptions` gets `instructions?: () => Promise<InstructionsNote | null>`, wired by the chat view to a core function `readInstructionsNote(vault, log)` in a new module `src/core/chat-session/instructions-note.ts`. `openSession()` and `resumeForRewind()` await it once, right before they call `sessionOptions(thread, instructions)`, which stays synchronous and takes the result as an argument. So:
+`ChatSessionManagerOptions` gets `instructions?: () => Promise<InstructionsNote | null>`, wired by the chat view to a core function `readInstructionsNote(vault, log)` in a new module `src/core/chat-session/instructions-note.ts`. `openSession()` and `resumeForRewind()` await it once, after the wait for a closing session and right before they call `sessionOptions(thread, instructions)`, which stays synchronous and takes the result as an argument. So:
 
 - both resume paths, the fallback create after a failed resume, and a plain create use the same read (one read per `openSession`, not one per attempt);
 - the read costs one `cachedRead` of one note: no extra wait beyond it, and it runs inside the existing session-open wait (the chat already shows the turn as starting);
 - `readInstructionsNote` never rejects: a failed read logs the warning and returns `null`, and the session starts without instructions;
-- an open session is reused without reading (an edit reaches the next session only, by spec).
+- an open session is reused without reading (an edit reaches the next session only, by spec);
+- after the read, both check the abort signal: if the turn was aborted meanwhile, they throw the same AbortError the runtime's wait throws, before any resume or create, so an aborted turn creates or resumes no session (and calls no `onInstructionsCut`).
 
 Alternatives: a synchronous provider (rejected: `readNote` is async, and the metadata cache does not hold note text); reading once per view or caching by mtime (rejected: the brief asks for no caching across sessions, and one read per session open is cheap).
 
 `InstructionsNote` (core, plain data): `{ path: string; text: string; length: number; cut: boolean }`, where `length` is the stripped text's full length and `text` the part passed.
 
-### Q3. Text shape — Proposed
+### Q3. Text shape — Accepted by Christoph on 2026-12-08 (gate P)
 
 - **Frontmatter is stripped.** Properties are Obsidian metadata (tags, aliases), not guidance, and they cost budget in every turn; a later `vault-agents` change may give frontmatter a meaning, and stripping now keeps that open. Stripping uses Obsidian's own rule through a new port method `VaultPort.withoutFrontmatter(text): string`, implemented with `getFrontMatterInfo(text).contentStart` in `src/adapters/obsidian/vault.ts`; test stubs strip a leading `---` block.
 - **Then trimmed.** Leading and trailing whitespace is dropped; an empty result counts as no note.
 - **The cut** falls at 8,000 UTF-16 code units of that text (JavaScript `length`, the unit the log and the notice count). If the code unit at index 7,999 is a high surrogate, the cut moves to 7,999, so no half pair is passed. Nothing is added after the cut.
 - **No header line.** The CLI frames `organizationText` itself as organization instructions in the system prompt (canary: the model followed it plainly); a plugin header would cost tokens for no gain.
 
-### Q4. Name matching — Proposed
+### Q4. Name matching — Accepted by Christoph on 2026-12-08 (gate P) (user-visible: lower-case names work too)
 
 The note at `AGENTS.md` exactly wins. Without it, the plugin takes a root note whose file name is `agents.md` ignoring case (`listFolder('')`, compared lower-case), so `agents.md` or `Agents.md` work as users expect from case-insensitive file systems (macOS, Windows). Two such notes can exist only on a case-sensitive file system (Linux); then the first in code-point order is taken (`Agents.md` before `agents.md`), so the pick is stable across restarts. Not `findIgnoringCase`: it can return a folder and its pick depends on load order. A folder named `AGENTS` or a note in a subfolder is never used.
 
-### Q5. The notice — Proposed
+### Q5. The notice — Accepted by Christoph on 2026-12-08 (gate P) (user-visible: an Obsidian notice, not saved with the conversation)
 
 An Obsidian notice through `showNoteNotice` (the surface every chat notice with a note link uses), not a transcript line: it is not saved with the conversation, needs no new transcript item or stored-format change, and the note link behaves as in every other notice (opens the note; a deleted note shows "Note not found"). It shows each time `openSession()` (or the rewind resume) creates or resumes a session whose text was cut; reused open sessions show nothing. Exact text, with the note as a link part:
 

@@ -116,7 +116,7 @@ The plugin SHALL log from `chat-session` at warn when the note is over the cap, 
 ## MODIFIED Requirements
 
 ### Requirement: A new chat session's system message is logged by its kind, not its text
-When a chat session is created, the plugin SHALL log from `chat-session` at debug one line with the conversation, the model, the kind and length of the system message, the plugin tool count, the plugin's sub-agents, the hidden built-in sub-agents, and the route, length and cut of the `AGENTS` note's instructions. The line SHALL NOT contain the system message's text, a sub-agent's prompt or the note's text.
+When a chat session is created or resumed, the plugin SHALL log from `chat-session` at debug one line with the conversation, the model, the kind and length of the system message, the plugin tool count, the plugin's sub-agents, the hidden built-in sub-agents, and the route, length and cut of the `AGENTS` note's instructions. The line SHALL NOT contain the system message's text, a sub-agent's prompt or the note's text.
 
 #### Scenario: A session is created at level debug
 - **GIVEN** "Log level" is debug
