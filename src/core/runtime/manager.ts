@@ -27,12 +27,14 @@ import { SerialQueue } from './serial-queue';
 import { MAX_RESTARTS, nextRestart, recentCrashes } from './crash-policy';
 import {
   RuntimeNotRunning,
+  abortError,
   describeExit,
   isReady,
   type PendingRestart,
   type RuntimeEvents,
   type RuntimeState,
-  type RuntimeStateChanged, abortError } from './state';
+  type RuntimeStateChanged,
+} from './state';
 
 /** The part of the settings store the manager uses. */
 export interface RuntimeSettingsSource {
