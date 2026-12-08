@@ -12,7 +12,9 @@ import type {
   SessionHooks,
 } from '@microsoft/copilot-sdk';
 import type { Log } from '../../core/diagnostics/logger';
+import type { HookDenyReason } from '../../core/permissions/broker';
 import { TOOL_NOT_AVAILABLE_FEEDBACK } from '../../core/permissions/feedback';
+import type { KnownTools } from '../../core/permissions/known-tools';
 import type { BrokerResult, PermissionAsk, PermissionKind, SessionKind } from '../../core/permissions/types';
 
 /**
@@ -76,6 +78,18 @@ export const SUBAGENT_HOOK_REASON = "Starting a sub-agent needs the user's appro
 
 /** Tools the hook allows: the session's own todo database (proposal Decision 1). */
 const HOOK_ALLOWED: ReadonlySet<string> = new Set(['sql', 'update_todo']);
+
+const BUILTIN_PREFIX = 'builtin:';
+
+/**
+ * The names a chat session knows without its tool list (ADR 0041): the
+ * built-ins the filter offers by name, the hook's own todo tools and the
+ * session's plugin tools.
+ */
+export function chatStaticToolNames(pluginToolNames: readonly string[]): ReadonlySet<string> {
+  const builtins = CHAT_AVAILABLE_TOOLS.filter((tool) => tool.startsWith(BUILTIN_PREFIX)).map((tool) => tool.slice(BUILTIN_PREFIX.length));
+  return new Set([...builtins, ...HOOK_ALLOWED, ...pluginToolNames]);
+}
 
 /** The CLI's text for a hook request without a reason. */
 const NO_HOOK_REASON = 'No reason provided';
@@ -214,18 +228,22 @@ export function createPermissionHandler(broker: PermissionDecider, log: Log): Pe
 
 /** What the hook needs from the session's broker. */
 export interface HookDecisionNoter {
-  noteHookDecision(toolName: string, decision: 'allow' | 'deny', toolCallId?: string): void;
+  noteHookDecision(toolName: string, decision: 'allow' | 'deny', toolCallId?: string, reason?: HookDenyReason): void;
 }
 
+/** What the hook needs of the session's known tools. */
+export type KnownToolCheck = Pick<KnownTools, 'check' | 'isStatic'>;
+
 /**
- * The chat sessions' `hooks.onPreToolUse` (Decision 4): `task` asks (raising a
- * `hook` request), the todo tools are allowed, everything else is left to the
- * permission path. If the hook throws, `task` is denied, and the broker
- * reports it with the tool call id so its block ends as failed
- * (tool-block-outcomes, Decision 4).
+ * The chat sessions' `hooks.onPreToolUse` (Decision 4; ADR 0041): `task` asks
+ * (raising a `hook` request), the todo tools are allowed, a tool the plugin
+ * does not know is denied before it runs, and every other tool is left to the
+ * permission path. If the hook throws, `task` and any name not known without
+ * the tool list are denied, and the broker reports it with the tool call id so
+ * its block ends as failed (tool-block-outcomes, Decision 4).
  */
-export function createPreToolUseHook(broker: HookDecisionNoter, log: Log): PreToolUseHandler {
-  return (input) => {
+export function createPreToolUseHook(broker: HookDecisionNoter, log: Log, known?: KnownToolCheck): PreToolUseHandler {
+  return async (input) => {
     const toolName = str(input?.toolName) ?? '';
     try {
       let output: PreToolUseHookOutput | undefined;
@@ -233,19 +251,23 @@ export function createPreToolUseHook(broker: HookDecisionNoter, log: Log): PreTo
         output = { permissionDecision: 'ask', permissionDecisionReason: SUBAGENT_HOOK_REASON };
       } else if (HOOK_ALLOWED.has(toolName)) {
         output = { permissionDecision: 'allow' };
+      } else if (known && (await known.check(toolName)) === 'unknown') {
+        output = { permissionDecision: 'deny', permissionDecisionReason: TOOL_NOT_AVAILABLE_FEEDBACK };
       }
       log.debug(`Hook: ${toolName} → ${output?.permissionDecision ?? 'none'}`);
       if (output?.permissionDecision === 'allow') broker.noteHookDecision(toolName, 'allow');
+      if (output?.permissionDecision === 'deny') broker.noteHookDecision(toolName, 'deny', str(input?.toolCallId), 'unknown-tool');
       return output;
     } catch (error) {
       log.error(`The pre-tool hook failed for ${toolName}`, error);
-      if (toolName !== 'task') return undefined;
+      const unknown = known !== undefined && !known.isStatic(toolName);
+      if (toolName !== 'task' && !unknown) return undefined;
       try {
         broker.noteHookDecision(toolName, 'deny', str(input?.toolCallId));
       } catch {
         // The deny stands without its log line.
       }
-      return { permissionDecision: 'deny' };
+      return unknown ? { permissionDecision: 'deny', permissionDecisionReason: TOOL_NOT_AVAILABLE_FEEDBACK } : { permissionDecision: 'deny' };
     }
   };
 }
