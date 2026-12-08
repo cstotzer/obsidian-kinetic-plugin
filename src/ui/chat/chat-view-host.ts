@@ -1,4 +1,5 @@
 import type { ChatData } from '../../core/chat/types';
+import type { InstructionsNote } from '../../core/chat-session/instructions-note';
 import type { ChatSessionSettings } from '../../core/chat-session/settings';
 import type { ConversationStore } from '../../core/conversation-history/store';
 import type { Log } from '../../core/diagnostics/logger';
@@ -22,6 +23,8 @@ export interface ChatViewHost {
   activeNote(): ActiveNotePort;
   models(): readonly CatalogModel[];
   vaultTools(): Pick<VaultTools, 'tools' | 'agents' | 'writesEnabled' | 'reviews' | 'declinedNotes'> | null;
+  /** The root `AGENTS` note's instructions for a session about to open, or null (vault-instructions-note); never rejects. */
+  instructionsNote(): Promise<InstructionsNote | null>;
   /** The logger of one source (`logger.forSource(source)`). */
   log(source: string): Log;
   /** The chat session settings, read per call (`settingsStore.get('chatSession')`). */

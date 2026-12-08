@@ -461,3 +461,32 @@ test('wiring: /help shows a saved command block, never sent; the input is mounte
   assert.deepEqual(menu.registry.list().map((c) => c.name).sort(), ['help', 'history', 'new', 'rename']);
   assert.deepEqual(menu.state(), { busy: false, hasConversation: true });
 });
+
+// ── vault-instructions-note (task 4.1): the notice for a cut AGENTS note ──
+
+test('wiring: a cut instructions note shows one notice with the note as a link; an uncut one shows none', async () => {
+  const parts = [];
+  globalThis.createFragment = () => ({ appendText: (text) => parts.push(text), appendChild: (el) => parts.push(el) });
+  globalThis.createEl = require('./helpers/fake-dom.cjs').createEl;
+  for (const cut of [false, true]) {
+    notices.length = 0;
+    parts.length = 0;
+    const note = { path: 'AGENTS.md', text: 'x', length: cut ? 9000 : 1, cut };
+    const ui = await openView({ hostValues: { instructionsNote: async () => note, notePaths: ['AGENTS.md'] } });
+    ui.type('hello');
+    ui.enter();
+    await settle();
+    ui.type('again');
+    ui.enter();
+    await ui.finish();
+    await ui.finish();
+    // The other notices are plain strings; the one with a note link is a fragment.
+    assert.equal(notices.filter((n) => typeof n !== 'string').length, cut ? 1 : 0, `cut: ${cut}`);
+    if (!cut) continue;
+    const [before, link, after] = parts;
+    assert.equal(parts.length, 3);
+    assert.equal(before, 'Only the first 8,000 characters of ');
+    assert.equal(link.getAttribute('data-note-path'), 'AGENTS.md');
+    assert.equal(after, ' reach Copilot as instructions; the rest is left out.');
+  }
+});
