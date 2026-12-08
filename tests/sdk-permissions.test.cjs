@@ -250,6 +250,12 @@ test('a hook whose note throws still answers', async () => {
   assert.equal(await hook(input('sql'), { sessionId: 's' }), undefined);
 });
 
+test('baseline: a name the hook has no rule for gets no opinion and notes nothing', async () => {
+  const { hook, notes } = hookSetup();
+  assert.equal(await hook(input('lexical_code_search', { toolCallId: 'call-1' }), { sessionId: 's' }), undefined);
+  assert.deepEqual(notes, []);
+});
+
 // ── Handler ────────────────────────────────────────────────────────────────
 
 test('the handler maps the request, asks the broker and maps its answer', async () => {

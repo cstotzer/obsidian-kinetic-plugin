@@ -5,7 +5,7 @@ Known gaps: **fixes** tool-permissions "A tool a newer CLI adds can still pass t
 ## 1. Probe and baseline tests first
 
 - [x] 1.1 Probe (design.md Decision 1): `tests-integration/unknown-tools-probe.test.cjs`, the plugin's own runtime and config with a test-only `createSession` wrapper (no `excludedTools`, the MCP test server, a recorder around the plugin's hook that reads the root metadata and denies `lexical_code_search` with a marker). Done in PROPOSE: 1 of 1 pass on CLI 1.0.122 (design.md, Evidence): (a) hook called at the root and in a sub-agent, (b) metadata readable in the hook, (c) `lexical_code_search` has no MCP server name, names match on `name`, (d) the reason reaches the model. Verify: `PROBE_OUT=<file> node --test tests-integration/unknown-tools-probe.test.cjs` passes when signed in.
-- [ ] 1.2 Baseline (against today's code, before any change): in `tests/sdk-permissions.test.cjs`, a hook call for a name that is none of `task`, `sql`, `update_todo` (e.g. `lexical_code_search`) gets no opinion and notes nothing; confirm the existing cases at `:213`, `:233`, `:241`, `:247` and `tests/permission-broker-endings.test.cjs:54` still describe today's hook. Verify: the new test passes on the unchanged code; `npm test` and `npm run build:release` pass.
+- [x] 1.2 Baseline (against today's code, before any change): in `tests/sdk-permissions.test.cjs`, a hook call for a name that is none of `task`, `sql`, `update_todo` (e.g. `lexical_code_search`) gets no opinion and notes nothing; confirm the existing cases at `:213`, `:233`, `:241`, `:247` and `tests/permission-broker-endings.test.cjs:54` still describe today's hook. Verify: the new test passes on the unchanged code; `npm test` and `npm run build:release` pass.
 
 ## 2. The decision in core
 
