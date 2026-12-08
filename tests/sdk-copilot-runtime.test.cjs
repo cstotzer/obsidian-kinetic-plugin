@@ -149,6 +149,24 @@ test('sessions stream and run in the plugin-owned working directory (create and 
   assert.equal(resumed.sdk.id, 's-1');
 });
 
+// vault-instructions-note task 3.1: SessionOptions.instructions → instructions.organizationText.
+test('instructions: a chat session carries the text on create and resume, and nothing else under instructions; none without text, none for an action', async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  const chat = { kind: 'chat', model: 'auto', systemMessage: 'sys' };
+  const created = await runtime.createSession({ ...chat, instructions: 'Be brief.' });
+  const resumed = await runtime.resumeSession('s-1', { ...chat, instructions: 'Be brief.' });
+  for (const session of [created, resumed]) {
+    assert.deepEqual(session.sdk.config.instructions, { organizationText: 'Be brief.' });
+    assert.deepEqual(session.sdk.config.systemMessage, { content: 'sys' }, 'never in the system message');
+  }
+  for (const options of [chat, { ...chat, instructions: '' }, { ...chat, kind: 'action', instructions: 'Be brief.' }]) {
+    assert.equal('instructions' in (await runtime.createSession(options)).sdk.config, false, JSON.stringify(options));
+    assert.equal('instructions' in (await runtime.resumeSession('s-2', options)).sdk.config, false, JSON.stringify(options));
+  }
+});
+
 // ── Tool permissions (tool-permissions, task 3.2; design.md Decisions 2–6) ──
 
 const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];

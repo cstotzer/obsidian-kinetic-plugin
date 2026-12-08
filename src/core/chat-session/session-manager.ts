@@ -15,10 +15,11 @@ import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subage
 import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
 import type { CopilotSession, TodoItem } from '../ports/copilot-session';
 import type { AgentDefinition, PluginTool, SessionOptions } from '../ports/copilot-runtime';
-import { RuntimeNotRunning, isRuntimeNotRunning } from '../runtime/state';
+import { RuntimeNotRunning, abortError, isRuntimeNotRunning } from '../runtime/state';
 import type { TurnEvent } from '../turn/events';
 import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
 import { SentNotes, type SentNote, type SentNotesView } from '../vault-context/sent-notes';
+import type { InstructionsNote } from './instructions-note';
 import { rewindResult } from './message-edit';
 import { TodoTracker } from './todos';
 
@@ -128,6 +129,13 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   agents?: () => readonly AgentDefinition[];
   /** The system message for a new chat session; called per new session. Default: CHAT_SYSTEM_MESSAGE. */
   systemMessage?: () => string;
+  /**
+   * The user's standing instructions (vault-instructions-note), read once per session create or resume;
+   * never rejects. Default: none.
+   */
+  instructions?: () => Promise<InstructionsNote | null>;
+  /** A session was created or resumed with instructions that were cut at the cap. */
+  onInstructionsCut?: (threadId: string, note: { path: string; length: number }) => void;
   /** The line added to every chat prompt (note-link-guidance); called per new or resumed session. Default: CHAT_NOTE_LINKS_REMINDER; null or empty: none. */
   linkReminder?: () => string | null;
   /** Declined notes for the agent (turn-review, Decision 7); none by default. */
@@ -205,7 +213,8 @@ export class ChatSessionManager {
       if (opened) return { session: opened, resumed: false, notResumed: false };
     }
 
-    const options = this.sessionOptions(thread);
+    const note = await this.readInstructions(signal);
+    const options = this.sessionOptions(thread, note);
 
     // A session dropped after an unconfirmed cancel may still be busy: not resumed in this view (Decision 4).
     const ids = thread.sessionIds ?? [];
@@ -218,7 +227,7 @@ export class ChatSessionManager {
     if (lastId) {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);
-        this.register(thread, session, options, true);
+        this.register(thread, session, options, true, note);
         this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
         // A list the session still has shows again (Decision 7).
         void this.todoTrackers.get(thread.id)?.changed();
@@ -232,7 +241,7 @@ export class ChatSessionManager {
 
     try {
       const session = await runtime.createSession(options, signal);
-      this.register(thread, session, options, false);
+      this.register(thread, session, options, false, note);
       this.fresh.delete(thread.id);
       this.options.onSessionCreated?.(thread.id, session.id);
       return { session, resumed: false, notResumed };
@@ -243,12 +252,20 @@ export class ChatSessionManager {
     }
   }
 
+  /** Reads the instructions for a session about to be opened; an aborted turn opens none (vault-instructions-note, Q2). */
+  private async readInstructions(signal?: AbortSignal): Promise<InstructionsNote | null> {
+    if (!this.options.instructions) return null;
+    const note = await this.options.instructions();
+    if (signal?.aborted) throw abortError();
+    return note;
+  }
+
   /**
    * The options of a new or resumed chat session. Streaming, the denied tools and the working directory
    * (ADR 0009) are set by the runtime. Tools, sub-agents and system message are read per session, so a
    * settings change applies to the next session, resumed or new.
    */
-  private sessionOptions(thread: ChatThread): SessionOptions {
+  private sessionOptions(thread: ChatThread, note: InstructionsNote | null): SessionOptions {
     const tools = this.options.tools?.() ?? [];
     const agents = this.options.agents?.() ?? [];
     const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
@@ -256,11 +273,11 @@ export class ChatSessionManager {
     const linkReminder = this.options.linkReminder ? this.options.linkReminder() : CHAT_NOTE_LINKS_REMINDER;
     // The hook takes the block staged for the turn, once (turn-review, Decision 7); the prompt itself stays the user's text.
     const promptContext = this.options.turnNotes ? () => this.takeStaged(thread.id) : undefined;
-    return { kind: 'chat', model: thread.model, systemMessage, tools, agents, hiddenBuiltinAgents, ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) };
+    return { kind: 'chat', model: thread.model, systemMessage, ...(note ? { instructions: note.text } : {}), tools, agents, hiddenBuiltinAgents, ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) };
   }
 
   /** Keeps an opened session for its thread, with its todo tracker and plugin tool names, and logs it at debug. */
-  private register(thread: ChatThread, session: CopilotSession, options: SessionOptions, resumed: boolean): void {
+  private register(thread: ChatThread, session: CopilotSession, options: SessionOptions, resumed: boolean, note: InstructionsNote | null): void {
     const tools = options.tools ?? [];
     const agents = options.agents ?? [];
     const systemMessage = options.systemMessage ?? '';
@@ -269,9 +286,12 @@ export class ChatSessionManager {
     this.log.debug('Session created', {
       conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length,
       tools: tools.length, agents: agents.map((agent) => agent.name), hiddenBuiltinAgents: [...(options.hiddenBuiltinAgents ?? [])],
+      // By route and length, never the text.
+      instructions: note ? 'organization-text' : 'none', instructionsLength: note?.length ?? 0, ...(note?.cut ? { instructionsCut: true } : {}),
       ...(resumed ? { resumed: true } : {}),
     });
     this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
+    if (note?.cut) this.options.onInstructionsCut?.(thread.id, { path: note.path, length: note.length });
   }
 
   /**
@@ -424,10 +444,11 @@ export class ChatSessionManager {
     const ids = thread.sessionIds ?? [];
     const lastId = this.fresh.has(thread.id) ? undefined : ids[ids.length - 1];
     if (!lastId) return null;
-    const options = this.sessionOptions(thread);
+    const note = await this.readInstructions(signal);
+    const options = this.sessionOptions(thread, note);
     try {
       const session = await runtime.resumeSession(lastId, options, signal);
-      this.register(thread, session, options, true);
+      this.register(thread, session, options, true, note);
       this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
       void this.todoTrackers.get(thread.id)?.changed();
       return session;

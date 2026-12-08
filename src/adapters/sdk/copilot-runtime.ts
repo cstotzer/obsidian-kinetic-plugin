@@ -526,6 +526,8 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       systemMessage: {
         content: options.systemMessage,
       },
+      // The text only (ADR 0024): no instruction directories or discovery.
+      ...(options.kind === 'chat' && options.instructions ? { instructions: { organizationText: options.instructions } } : {}),
     };
   }
 

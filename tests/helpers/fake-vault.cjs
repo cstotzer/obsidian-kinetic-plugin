@@ -64,6 +64,9 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
       if (entries.get(path) !== 'note') throw new Error(`no note ${path}`);
       return texts.get(path);
     },
+    withoutFrontmatter(text) {
+      return text.replace(/^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/, '');
+    },
     listFolder(path) {
       if (path !== '' && entries.get(path) !== 'folder') return null;
       const folders = [];

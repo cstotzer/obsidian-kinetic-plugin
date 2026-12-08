@@ -27,6 +27,7 @@ import { SerialQueue } from './serial-queue';
 import { MAX_RESTARTS, nextRestart, recentCrashes } from './crash-policy';
 import {
   RuntimeNotRunning,
+  abortError,
   describeExit,
   isReady,
   type PendingRestart,
@@ -104,12 +105,6 @@ const defaultTimers: ManagerTimers = {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-function abortError(): Error {
-  const error = new Error('The operation was aborted');
-  error.name = 'AbortError';
-  return error;
 }
 
 export class RuntimeManager<S> {

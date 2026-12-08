@@ -1075,3 +1075,20 @@ test('note picker: a vault create, delete or rename and a vault-tools settings c
   await settle();
   await plugin.runtime.shutdown();
 });
+
+// ── vault-instructions-note (task 4.1; design.md P3): the note is read whatever the vault tools allow ──
+
+test('instructionsNote reads the root AGENTS note through the vault port, with Allowed folders set to a subfolder and without the vault tools', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, gate } = createPlugin();
+  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'AGENTS.md': 'Be brief.', 'Projects/Plan.md': 'plan' } }) });
+  await plugin.onload();
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Projects']; });
+  assert.equal(plugin.vaultTools.canReadNote('AGENTS.md'), false, 'outside the Allowed folders');
+  const expected = { path: 'AGENTS.md', text: 'Be brief.', length: 9, cut: false };
+  assert.deepEqual(await plugin.chatViewHost().instructionsNote(), expected);
+  plugin.vaultTools = null;
+  assert.deepEqual(await plugin.chatViewHost().instructionsNote(), expected);
+  gate.resolve();
+  await plugin.runtime.shutdown();
+});

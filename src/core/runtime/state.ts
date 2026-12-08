@@ -225,3 +225,10 @@ export class RuntimeNotRunning extends Error {
 export function isRuntimeNotRunning(error: unknown): error is RuntimeNotRunning {
   return error instanceof Error && error.name === 'RuntimeNotRunning';
 }
+
+/** What an aborted wait for a session rejects with. */
+export function abortError(): Error {
+  const error = new Error('The operation was aborted');
+  error.name = 'AbortError';
+  return error;
+}

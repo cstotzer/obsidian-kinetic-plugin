@@ -15,6 +15,7 @@ import type { CopilotAction } from './core/actions/actions';
 import { actionCommandId, actionCommandIds } from './core/actions/run';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
+import { readInstructionsNote, type InstructionsNote } from './core/chat-session/instructions-note';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
@@ -221,6 +222,11 @@ export default class CopilotPlugin extends Plugin {
     }));
   }
 
+  /** The root `AGENTS` note's instructions (vault-instructions-note): through the vault port, so the vault tools' settings do not apply. */
+  instructionsNote(): Promise<InstructionsNote | null> {
+    return readInstructionsNote(this.vaultPort, this.logger.forSource('chat-session'));
+  }
+
   /** What the chat view needs from the plugin: closures read per call, so the view sees later changes (ChatViewHost). */
   chatViewHost(): ChatViewHost {
     return {
@@ -230,6 +236,7 @@ export default class CopilotPlugin extends Plugin {
       activeNote: () => this.activeNote,
       models: () => this.availableModels,
       vaultTools: () => this.vaultTools,
+      instructionsNote: () => this.instructionsNote(),
       log: (source) => this.logger.forSource(source),
       chatSession: () => this.settingsStore.get('chatSession'),
       onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener()),

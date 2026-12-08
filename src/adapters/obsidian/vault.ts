@@ -6,7 +6,7 @@
 // vault.create and vault.createFolder; the undo of a created note
 // (vault-undo design.md, Decision 3) through fileManager.trashFile.
 
-import { TFile, TFolder, getAllTags, normalizePath, prepareFuzzySearch, prepareSimpleSearch, resolveSubpath, type App } from 'obsidian';
+import { TFile, TFolder, getAllTags, getFrontMatterInfo, normalizePath, prepareFuzzySearch, prepareSimpleSearch, resolveSubpath, type App } from 'obsidian';
 import type { PreparedSearch, VaultEntryType, VaultPort } from '../../core/ports/vault';
 
 const isNote = (file: TFile) => file.extension.toLowerCase() === 'md';
@@ -37,6 +37,10 @@ export class ObsidianVault implements VaultPort {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile) || !isNote(file)) throw new Error(`Not a note: ${path}`);
     return this.app.vault.cachedRead(file);
+  }
+
+  withoutFrontmatter(text: string): string {
+    return text.slice(getFrontMatterInfo(text).contentStart);
   }
 
   listFolder(path: string): { folders: string[]; notes: string[] } | null {
