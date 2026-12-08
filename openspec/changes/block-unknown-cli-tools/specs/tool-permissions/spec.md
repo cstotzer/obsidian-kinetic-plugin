@@ -14,7 +14,7 @@ In a chat session, and in the sub-agents it starts, a call of a tool the plugin 
 - **THEN** the tool does not run and no card is shown
 
 #### Scenario: A warning names the tool once per session
-- **WHEN** the agent calls the same unknown tool twice in one conversation
+- **WHEN** the agent calls the same unknown tool twice in one chat session
 - **THEN** the log has one `tool-permissions` warning naming the tool, and no arguments of either call
 
 #### Scenario: A tool of an MCP server the user configured

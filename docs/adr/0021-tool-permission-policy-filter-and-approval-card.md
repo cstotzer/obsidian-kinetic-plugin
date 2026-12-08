@@ -1,6 +1,6 @@
 # 0021. Tool requests go through a policy in core, a tool filter per session kind and an approval card
 
-- Status: Accepted; superseded in part by [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) and, if accepted, [0041](0041-chat-denies-tools-the-plugin-does-not-know.md) (Proposed: the hook denies tools the plugin does not know)
+- Status: Accepted; superseded in part by [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) and [0041](0041-chat-denies-tools-the-plugin-does-not-know.md) (the hook denies tools the plugin does not know)
 - Date: 2026-12-01
 - Capabilities: tool-permissions, chat-session, editor-actions; later vault-tools, semantic-context, mcp-servers, custom-agents
 - Supersedes: the deny-by-default part of [ADR 0009](0009-deny-tools-and-own-working-directory.md). Its working-directory part stays.

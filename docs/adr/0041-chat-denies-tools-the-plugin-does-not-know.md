@@ -1,6 +1,6 @@
 # 0041. Chat denies tools the plugin does not know
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-08
 - Capabilities: tool-permissions; later mcp-servers, custom-agents, vault-tools
 - Supersedes: in part [ADR 0021](0021-tool-permission-policy-filter-and-approval-card.md), the pre-tool hook's "no opinion for the rest". The filter, the policy, the card and session approvals stay as 0021 decided.

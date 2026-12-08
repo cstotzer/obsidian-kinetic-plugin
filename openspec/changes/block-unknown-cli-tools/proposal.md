@@ -15,7 +15,7 @@ The maintainer decided on 2026-12-07/08 to block unknown tools outright ("we sho
 - Known tools behave exactly as today: `task` asks, `sql` and `update_todo` are allowed, MCP tools and web fetch ask through the permission path, plugin tools follow their rules. `CHAT_EXCLUDED_TOOLS` keeps `lexical_code_search`, because excluding it brings back the GitHub server's `search_code`, which asks.
 - The decision lives in core (`src/core/permissions/`); the SDK adapter reads the tool list and maps the hook's answer.
 - Log output (diagnostics-logging), source `tool-permissions`: a new warning "Denied a tool the plugin does not know: <name>" once per tool name per session (later denials of that name at debug); a new warning "The offered tools could not be read" with the error as a detail; a debug line for each tool-list read (counts only). The broker's existing info decision line covers each denial. Tool names only, never arguments.
-- New ADR 0041 "Chat denies tools the plugin does not know" (Proposed), which supersedes ADR 0021 in part (the hook's "no opinion for the rest").
+- New ADR 0041 "Chat denies tools the plugin does not know" (Accepted at gate P, 2026-12-08), which supersedes ADR 0021 in part (the hook's "no opinion for the rest").
 - No settings are added or changed (plugin-settings untouched).
 
 ## Capabilities

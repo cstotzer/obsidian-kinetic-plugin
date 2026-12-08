@@ -40,7 +40,7 @@ The full tool list with the exclusion dropped: `web_fetch`, `lexical_code_search
 | The hook's deny ends the block as failed (tool-block-outcomes) | `broker.ts:210` | a reason for the deny: `error` (today) or `unknown-tool` | `tests/permission-broker-endings.test.cjs:54`; `tests/permission-log.test.cjs:91` |
 | Requests the plugin does not know are denied (policy) | `policy.ts:24` | unchanged | `tests/permission-policy.test.cjs:42`, `:64`, `:86` |
 | A chat session has the hook; an action session has none | `copilot-runtime.ts:510` | unchanged | `tests/sdk-copilot-runtime.test.cjs:195` |
-| New: the hook gives no opinion on a tool it does not know (today's behaviour, flipped in task 5.1) | `permissions.ts:237` | denied | added in task 1.2 |
+| New: the hook gives no opinion on a tool it does not know (today's behaviour, flipped in task 3.2) | `permissions.ts:237` | denied | added in task 1.2 |
 
 ## Goals / Non-Goals
 
@@ -50,7 +50,7 @@ The full tool list with the exclusion dropped: `web_fetch`, `lexical_code_search
 
 ## Decisions
 
-Picks 1 to 15 were accepted by Christoph as recommended: "that file is gone, Picks ok!" (2026-12-08 21:56:50Z, message `cmsg_01JFeYtwwdns7gBVg3jASaW5X4bqkoRGhywm9oMa5t5zfg`). Decisions 1 to 12 below are those picks (**Accepted**). Q1 to Q6 are this proposal's own (**Proposed**, for gate P).
+Picks 1 to 15 were accepted by Christoph as recommended: "that file is gone, Picks ok!" (2026-12-08 21:56:50Z, message `cmsg_01JFeYtwwdns7gBVg3jASaW5X4bqkoRGhywm9oMa5t5zfg`). Decisions 1 to 12 below are those picks (**Accepted**). Q1 to Q6 were this proposal's own; they and ADR 0041 were accepted by Christoph on 2026-12-08 (gate P): "Go UPDATE-1, all accepted" (22:08:16Z, message `cmsg_01JFeYtwwdns7gBVg3jASaW58itGXGd44s7Cpkk8a1cHUi`) (**Accepted**).
 
 ### 1. Probe first (pick 1) — Accepted
 
@@ -96,9 +96,9 @@ Unchanged: no tools, no hook.
 
 **`onPreMcpToolCall` (brief, Out of scope).** Considered and not needed: it fires only for MCP calls, which the permission path already sees (`Mcp(*)`, ADR 0021), and never for a CLI built-in like `lexical_code_search`. The pre-tool hook sees every call.
 
-### 10. ADR (pick 10) — Accepted as a draft
+### 10. ADR (pick 10) — Accepted
 
-[ADR 0041](../../../docs/adr/0041-chat-denies-tools-the-plugin-does-not-know.md), **Proposed** until gate P; it supersedes ADR 0021 in part (the hook's "no opinion for the rest"), and 0021's status line names it.
+[ADR 0041](../../../docs/adr/0041-chat-denies-tools-the-plugin-does-not-know.md), **Accepted** (accepted by Christoph on 2026-12-08 (gate P)); it supersedes ADR 0021 in part (the hook's "no opinion for the rest"), and 0021's status line names it.
 
 ### 11. Spec (pick 11) — Accepted
 
@@ -108,29 +108,29 @@ tool-permissions: one ADDED requirement, "Tools the plugin does not know are den
 
 No library (see Libraries considered). One change, 12 tasks. The deny path is covered by the integration tests; VERIFY checks in the dev Obsidian that known tools still work and that no false warning appears (tasks.md group 6). Known gaps as in proposal.md.
 
-### Q1. Reaching the session — Proposed
+### Q1. Reaching the session — Accepted (accepted by Christoph on 2026-12-08 (gate P))
 
 The hook is built in `sessionConfig()` before the session exists. **Pick:** a per-session holder, `SessionToolMetadata` in `src/adapters/sdk/offered-tools.ts`, created next to the broker in `createSession()`/`resumeSession()` and passed to `sessionConfig()`. Once the SDK returns the session, the runtime calls `holder.attach(session)`; `holder.read()` then calls `session.rpc.tools.getCurrentMetadata()`. Before `attach` (or after a create/resume that failed) `read()` returns `null`, which counts as unreadable (Decision 3). In practice the CLI calls the hook only during a turn, after create/resume returned. *Why not* create the session first and set hooks later: the SDK takes hooks only in the session config.
 
-### Q2. Name matching — Proposed
+### Q2. Name matching — Accepted (accepted by Christoph on 2026-12-08 (gate P))
 
 **Pick:** match the hook's `toolName` against the metadata's `name`. The probe shows `name` equals the hook's name for MCP tools (`itprobe-echo_text`, `github-mcp-server-get_file_contents`), while `namespacedName` uses a slash (`itprobe/echo_text`) and never matched.
 
-### Q3. Sub-agents — Proposed
+### Q3. Sub-agents — Accepted (accepted by Christoph on 2026-12-08 (gate P))
 
 **Pick:** a sub-agent's hook call (child `sessionId`/`agentId`) goes to the root session's handler and is checked against the **root** session's metadata and static names. The probe's sub-agent call of `lexical_code_search` was found in the root list, and a sub-agent's tools are a subset of the root's filter (ADR 0024: "an agent's tool list does not widen the chat filter"). A custom agent's own tool list changes nothing: it names root tools (`vault_*`), which rule 3 knows.
 
-### Q4. `update_todo` — Proposed
+### Q4. `update_todo` — Accepted (accepted by Christoph on 2026-12-08 (gate P))
 
 CLI 1.0.122 does not offer it (not in the probe's list; it is not on the allowlist either). **Pick:** keep it in `HOOK_ALLOWED` and so known (pick 2 names it). It changes nothing while the CLI doesn't offer it, and dropping it is a separate decision about the todo tools, not about unknown tools.
 
-### Q5. Names — Proposed
+### Q5. Names — Accepted (accepted by Christoph on 2026-12-08 (gate P))
 
 - Core `src/core/permissions/known-tools.ts`: type `OfferedTool { name: string; mcpServer?: string }`; type `OfferedToolsReader = () => Promise<readonly OfferedTool[] | null>`; pure `isKnownTool(name, statics: ReadonlySet<string>, offered: readonly OfferedTool[] | null): boolean`; class `KnownTools` (one per chat session) with `constructor({ statics, read, log })` and `check(name): Promise<'known' | 'unknown'>`; it holds the cache and `warned: Set<string>`, the once-per-session record of names already warned about.
 - Adapter `src/adapters/sdk/offered-tools.ts`: class `SessionToolMetadata` (`attach(session)`, `read(): Promise<OfferedTool[] | null>`), mapping `mcpServerName` to `mcpServer` and logging per Log points.
 - Adapter `permissions.ts`: `chatStaticToolNames(pluginTools)` (rules 1 to 3) and `createPreToolUseHook(broker, log, known?)`, async when `known` is given.
 
-### Q6. The block's words for an unknown tool — Proposed (user-visible)
+### Q6. The block's words for an unknown tool — Accepted (accepted by Christoph on 2026-12-08 (gate P); user-visible)
 
 `noteHookDecision(toolName, 'deny', toolCallId)` today shows "failed inside the plugin" with "The plugin failed while checking this call, so it was denied.", which is wrong for a tool the plugin refused on purpose. **Pick:** `noteHookDecision` takes an optional fourth argument, the reason, `'error'` (default, today's words) or `'unknown-tool'`. For `'unknown-tool'` the block ends as **failed** (pick 6), short reason "not available in this plugin", detail `TOOL_NOT_AVAILABLE_FEEDBACK`, new reason code `unknown-tool` (`src/core/chat/transcript/ending.ts`). The broker's info line stays `Decision: hook <name> → denied by hook`. *Alternative:* `denied-policy` "not allowed: unknown request" (as the policy's own unknown denials); not picked because pick 6 says failed.
 
@@ -166,4 +166,4 @@ None: no stored data or setting changes. Rollback is reverting the change.
 
 ## Open Questions
 
-Q1 to Q6 above, for gate P.
+None: Q1 to Q6 were accepted by Christoph on 2026-12-08 (gate P).
