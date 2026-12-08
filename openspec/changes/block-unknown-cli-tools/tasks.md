@@ -27,7 +27,7 @@ Known gaps: **fixes** tool-permissions "A tool a newer CLI adds can still pass t
 
 ## 5. Docs
 
-- [ ] 5.1 `docs/architecture.md` (Session policy; `src/core/permissions/` with `known-tools.ts`; `src/adapters/sdk/permissions.ts` and `offered-tools.ts`). `AGENTS.md`: Tool permissions (the hook denies unknown tools; decided in core) and the SDK pitfall: rewrite the `lexical_code_search` sentence (the exclusion restores `search_code`; the hook blocks the next unknown tool) and add the probe and the 4.1 cases to the re-checks after every CLI or SDK update (`getCurrentMetadata()` is experimental). Verify: `npm run lint` and `npm test` pass; the links resolve.
+- [x] 5.1 `docs/architecture.md` (Session policy; `src/core/permissions/` with `known-tools.ts`; `src/adapters/sdk/permissions.ts` and `offered-tools.ts`). `AGENTS.md`: Tool permissions (the hook denies unknown tools; decided in core) and the SDK pitfall: rewrite the `lexical_code_search` sentence (the exclusion restores `search_code`; the hook blocks the next unknown tool) and add the probe and the 4.1 cases to the re-checks after every CLI or SDK update (`getCurrentMetadata()` is experimental). Verify: `npm run lint` and `npm test` pass; the links resolve.
 
 ## 6. Manual checks (VERIFY; dev Obsidian and the `obsidian-ui` MCP, screenshots `.ui-checks/block-unknown-cli-tools-<step>.png`)
 
