@@ -27,6 +27,8 @@ export class ChatContext {
   removedPath: string | null = null;
   /** The active note the chips last saw, to tell when another note became active. */
   lastActivePath: string | null = null;
+  /** What the last logged redraw read, so that typing does not repeat the line. */
+  private lastLogged = '';
   /** Stops listening to the active note's changes and to "Allowed folders". */
   private stopListeners: (() => void) | null = null;
 
@@ -95,9 +97,20 @@ export class ChatContext {
     if (!chipRow) return;
     const note = this.activeNoteNow();
     this.trackActiveNote(note);
+    this.logRead(note);
     const source = this.contextSource(note, this.selection);
     const items = previewContext(source, this.maxPromptTokens(), (path) => this.host.canReadNote(path));
     chipRow.render({ items, removedActive: source.activeRemoved && note ? { path: note.path, name: note.name } : null });
+  }
+
+  /** Tells a chip that misses a selection apart from a send that does: lengths and the view's state only. */
+  private logRead(note: ActiveNoteSnapshot | null): void {
+    if (!note) return;
+    const read = { selectionChars: note.selection?.text.length ?? 0, ...note.readFrom };
+    const key = JSON.stringify(read);
+    if (key === this.lastLogged) return;
+    this.lastLogged = key;
+    this.host.log('vault-context').debug('Context chips redrawn', read);
   }
 
   /** Pins `selection` to the next message and focuses the input ("Send to Kinetic chat"). */

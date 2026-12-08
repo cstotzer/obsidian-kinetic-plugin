@@ -1411,19 +1411,28 @@ test('verbose: the toggle switches this view only, logs at debug, and a new view
   assert.equal(new CopilotChatView({}, fakeChatHost({ logger: testLogger })).isVerbose, false);
 });
 
-test('main: "Toggle verbose transcript" acts on the active chat view, else on the first one', () => {
+test('main: "Toggle verbose transcript" reveals the active chat view, else the first one, then switches it', async () => {
   const plugin = Object.create(Plugin.prototype);
-  const toggled = [];
-  const a = Object.create(CopilotChatView.prototype);
-  const b = Object.create(CopilotChatView.prototype);
-  a.toggleVerbose = () => toggled.push('a');
-  b.toggleVerbose = () => toggled.push('b');
+  const calls = [];
+  const view = (name) => {
+    const v = Object.create(CopilotChatView.prototype);
+    v.leaf = name;
+    v.toggleVerbose = () => calls.push(`toggle ${name}`);
+    return v;
+  };
+  const a = view('a');
+  const b = view('b');
   let active = null;
-  plugin.app = { workspace: { getActiveViewOfType: () => active, getLeavesOfType: () => [{ view: a }, { view: b }] } };
-  plugin.chatViews.toggleVerbose();
+  plugin.app = { workspace: {
+    getActiveViewOfType: () => active,
+    getLeavesOfType: () => [{ view: a }, { view: b }],
+    revealLeaf: async (leaf) => { calls.push(`reveal ${leaf}`); },
+    setActiveLeaf: () => {},
+  } };
+  await plugin.chatViews.toggleVerbose();
   active = b;
-  plugin.chatViews.toggleVerbose();
-  assert.deepEqual(toggled, ['a', 'b']);
+  await plugin.chatViews.toggleVerbose();
+  assert.deepEqual(calls, ['reveal a', 'toggle a', 'reveal b', 'toggle b']);
 });
 
 test('chat view: new content is followed only within 40 px of the bottom', () => {

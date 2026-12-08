@@ -4,7 +4,8 @@
 // live selection is there; the chat view having the focus does not matter,
 // because the editor of the last active note is still there.
 
-import { MarkdownView, type TFile, type App, type Editor, type EventRef } from 'obsidian';
+import { EditorView } from '@codemirror/view';
+import { MarkdownView, type TFile, type App, type Editor, type EventRef, type Plugin } from 'obsidian';
 import type { ActiveNotePort, ActiveNoteSnapshot, NoteSelection } from '../../core/ports/active-note';
 
 /** How long a burst of editor and selection events waits before listeners are told. */
@@ -13,14 +14,37 @@ export const ACTIVE_NOTE_DEBOUNCE_MS = 150;
 const isNote = (file: TFile | null | undefined): file is TFile => !!file && file.extension.toLowerCase() === 'md';
 
 export class ObsidianActiveNote implements ActiveNotePort {
+  private readonly selectionListeners = new Set<() => void>();
+  /** The Markdown pane the user used last; the chat taking the focus does not change it. */
+  private lastView: MarkdownView | null = null;
+
   constructor(private readonly app: Pick<App, 'workspace'>) {}
+
+  /**
+   * Follows the editors for the plugin's lifetime. The page's `selectionchange`
+   * misses a selection made while the editor has no focus (search, a command,
+   * another plugin) and every popout window, so each editor reports its own.
+   */
+  register(plugin: Pick<Plugin, 'registerEditorExtension' | 'registerEvent'>): void {
+    plugin.registerEditorExtension(
+      EditorView.updateListener.of((update) => {
+        if (update.selectionSet) for (const listener of this.selectionListeners) listener();
+      }),
+    );
+    plugin.registerEvent(
+      this.app.workspace.on('active-leaf-change', (leaf) => {
+        if (leaf?.view instanceof MarkdownView) this.lastView = leaf.view;
+      }),
+    );
+  }
 
   current(): ActiveNoteSnapshot | null {
     const found = this.find();
     if (!found) return null;
-    const { file, editor, view } = found;
+    const { file, editor, view, via } = found;
     const text = editor ? editor.getValue() : view?.getViewData() ?? '';
-    return { path: file.path, name: file.basename, text, selection: editor ? selectionOf(editor) : null };
+    const readFrom = { via, mode: view?.getMode() ?? null, panes: this.panesOf(file.path).length };
+    return { path: file.path, name: file.basename, text, selection: editor ? selectionOf(editor) : null, readFrom };
   }
 
   onChange(listener: () => void): () => void {
@@ -39,7 +63,9 @@ export class ObsidianActiveNote implements ActiveNotePort {
       workspace.on('editor-change', notify),
     ];
     document.addEventListener('selectionchange', notify);
+    this.selectionListeners.add(notify);
     return () => {
+      this.selectionListeners.delete(notify);
       if (timer) clearTimeout(timer);
       for (const ref of refs) workspace.offref(ref);
       document.removeEventListener('selectionchange', notify);
@@ -47,23 +73,30 @@ export class ObsidianActiveNote implements ActiveNotePort {
   }
 
   /**
-   * `workspace.activeEditor` when its file is a Markdown note; else the
-   * Markdown view that shows `getActiveFile()` (the editor may be missing
-   * there, e.g. in reading view: then its text is the view's data).
+   * `workspace.activeEditor` when its file is a Markdown note; else a Markdown
+   * view that shows `getActiveFile()`: the one used last, since each pane has
+   * its own selection. The editor may be missing there, e.g. in reading view:
+   * then its text is the view's data.
    */
-  private find(): { file: TFile; editor: Editor | null; view: MarkdownView | null } | null {
+  private find(): { file: TFile; editor: Editor | null; view: MarkdownView | null; via: 'active-editor' | 'pane' } | null {
     const workspace = this.app.workspace;
     const active = workspace.activeEditor;
     if (active && isNote(active.file)) {
-      return { file: active.file, editor: active.editor ?? null, view: active instanceof MarkdownView ? active : null };
+      return { file: active.file, editor: active.editor ?? null, view: active instanceof MarkdownView ? active : null, via: 'active-editor' };
     }
     const file = workspace.getActiveFile();
     if (!isNote(file)) return null;
-    for (const leaf of workspace.getLeavesOfType('markdown')) {
-      const view = leaf.view;
-      if (view instanceof MarkdownView && view.file?.path === file.path) return { file, editor: view.editor ?? null, view };
-    }
-    return null;
+    const panes = this.panesOf(file.path);
+    const recent = [this.lastView, workspace.getMostRecentLeaf()?.view];
+    const view = recent.find((candidate): candidate is MarkdownView => panes.includes(candidate as MarkdownView)) ?? panes[0];
+    return view ? { file, editor: view.editor ?? null, view, via: 'pane' } : null;
+  }
+
+  private panesOf(path: string): MarkdownView[] {
+    return this.app.workspace
+      .getLeavesOfType('markdown')
+      .map((leaf) => leaf.view)
+      .filter((view): view is MarkdownView => view instanceof MarkdownView && view.file?.path === path);
   }
 }
 

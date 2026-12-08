@@ -9,6 +9,7 @@ function activeNoteStub(note = null) {
     note,
     /** Set to an Error to make current() throw. */
     error: null,
+    register() {},
     current() {
       if (this.error) throw this.error;
       return this.note;

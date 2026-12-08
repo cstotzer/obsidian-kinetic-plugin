@@ -278,6 +278,8 @@ export default class CopilotPlugin extends Plugin {
     this.addSettingTab(this.createSettingTab());
 
     // Register CM6 editor extensions for decoration-based streaming
+    // The context chips follow the selection of every Markdown editor (vault-context).
+    (this.obsidianActiveNote ??= new ObsidianActiveNote(this.app)).register(this);
     this.registerEditorExtension(spinnerPlugin);
     this.registerEditorExtension(requestPositionTracker);
     this.registerEditorExtension(inlineDiffField);
@@ -334,7 +336,7 @@ export default class CopilotPlugin extends Plugin {
       id: 'toggle-verbose-transcript',
       name: 'Toggle verbose transcript',
       callback: () => {
-        this.chatViews.toggleVerbose();
+        void this.chatViews.toggleVerbose();
       },
     });
 

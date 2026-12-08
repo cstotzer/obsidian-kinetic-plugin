@@ -99,11 +99,9 @@ export class ChatViews {
     if (view) act(view);
   }
 
-  /** Switches the active chat view, else the first one, between compact and verbose. */
-  toggleVerbose(): void {
-    const active = this.host.workspace().getActiveViewOfType(CopilotChatView);
-    const view = active ?? this.list()[0];
-    view?.toggleVerbose();
+  /** Shows the active chat view, else the first one, and switches it between compact and verbose. */
+  async toggleVerbose(): Promise<void> {
+    await this.withView((view) => view.toggleVerbose());
   }
 
   /**

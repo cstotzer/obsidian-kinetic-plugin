@@ -18,6 +18,8 @@ export interface ActiveNoteSnapshot {
   text: string;
   /** The editor's live selection; null when no text is selected. */
   selection: NoteSelection | null;
+  /** Where the adapter read the note, for the debug log only: no name, path or text. */
+  readFrom?: { via: 'active-editor' | 'pane'; mode: string | null; panes: number };
 }
 
 export interface ActiveNotePort {

@@ -467,6 +467,9 @@ export class CopilotChatView extends ItemView {
     // Input container
     const inputContainer = container.createDiv({ cls: 'kinetic-chat-input-container' });
 
+    // Entering the input redraws the chips: that is when the user reads them (vault-context).
+    this.registerDomEvent(inputContainer, 'focusin', () => this.context.refresh());
+
     // The context chips (vault-context): empty and hidden until there is one.
     this.chipRow = new ContextChipRow(inputContainer.createDiv(), { setIcon, notes: this.notes.resolver() }, {
       removeActive: () => this.context.removeActive(),
