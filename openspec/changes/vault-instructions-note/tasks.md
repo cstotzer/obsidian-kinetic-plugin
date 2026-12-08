@@ -5,7 +5,7 @@ Known gaps: none fixed, partly fixed or found (register checked 2026-12-08 for i
 ## 1. Canary and baseline tests first
 
 - [x] 1.1 Canary (design.md P1): `tests-integration/vault-instructions.test.cjs`, raw SDK, random word in `instructions.organizationText` only, no tools; control session without it; checks `user.message` and the session's messages; resume with a new word. Done in PROPOSE: 4 of 4 pass on CLI 1.0.122 (design.md, Evidence), so the route is `organizationText`. Verify: `node --test tests-integration/vault-instructions.test.cjs` passes when signed in.
-- [ ] 1.2 Baseline (against today's code, before any change): in `tests/chat-session-manager.test.cjs`, a rewind of a conversation without an open session resumes its last session with the same options `openSession` gives a resume (model, system message, tools, agents, hidden built-ins, link reminder), and its "Session created" line carries `resumed: true`. Verify: the new test passes on the unchanged code; `npm test` and `npm run build:release` pass.
+- [x] 1.2 Baseline (against today's code, before any change): in `tests/chat-session-manager.test.cjs`, a rewind of a conversation without an open session resumes its last session with the same options `openSession` gives a resume (model, system message, tools, agents, hidden built-ins, link reminder), and its "Session created" line carries `resumed: true`. Verify: the new test passes on the unchanged code; `npm test` and `npm run build:release` pass.
 
 ## 2. Reading the note (core and vault port)
 

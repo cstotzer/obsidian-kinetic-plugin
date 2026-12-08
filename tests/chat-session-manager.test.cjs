@@ -1181,6 +1181,21 @@ test('rewind: without an open session it resumes the last recorded one with toda
   assert.equal(events.some((e) => e.type === 'session-resumed' || e.type === 'session-not-resumed'), false, 'no divider');
 });
 
+// vault-instructions-note task 1.2: baseline for the options of a rewind's resume.
+test('rewind: the resume gets the options openSession gives a resume, and "Session created" says resumed', async () => {
+  const tool = { name: 'vault_read_note', access: 'read' };
+  const agent = { name: 'notes-explorer' };
+  const options = () => ({ systemMessage: () => chatSystemMessage(true), tools: () => [tool], agents: () => [agent] });
+  const sent = setup(options());
+  await sendAndIdle(sent.manager, sent.sessions, recorded('a', ['s-1'], 'gpt'), 'hello');
+  const rewound = setup(options());
+  await rewound.manager.rewind(recorded('a', ['s-1'], 'gpt'), 'evt-1');
+  assert.deepEqual(rewound.runtime.resumed[0], sent.runtime.resumed[0]);
+  assert.deepEqual(rewound.runtime.resumed[0][1], { kind: 'chat', model: 'gpt', systemMessage: chatSystemMessage(true), tools: [tool], agents: [agent], hiddenBuiltinAgents: ['explore'], linkReminder: CHAT_NOTE_LINKS_REMINDER });
+  const line = rewound.entries.find((e) => e.level === 'debug' && e.text.startsWith('Session created'));
+  assert.match(line.text, /"resumed":true/);
+});
+
 test('rewind: a conversation without a recorded session is not resumable, and nothing is created', async () => {
   const { manager, runtime } = setup();
   assert.deepEqual(await manager.rewind(thread('a'), 'evt-1'), { kind: 'not-resumable' });
