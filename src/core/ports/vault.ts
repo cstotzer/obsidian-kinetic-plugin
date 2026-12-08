@@ -19,6 +19,8 @@ export interface VaultPort {
   stat(path: string): { type: VaultEntryType } | null;
   /** The note's text, from Obsidian's cache (cachedRead). Rejects when it cannot be read. */
   readNote(path: string): Promise<string>;
+  /** `text` without its frontmatter block, by Obsidian's own rule (getFrontMatterInfo). */
+  withoutFrontmatter(text: string): string;
   /** The folder's direct subfolders and Markdown notes, as full vault paths; null when it is not a folder. `''` is the root. */
   listFolder(path: string): { folders: string[]; notes: string[] } | null;
   /** Every Markdown note's path. */

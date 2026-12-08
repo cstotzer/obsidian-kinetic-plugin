@@ -26,6 +26,11 @@ const obsidian = {
     if (at === -1) return null;
     return { type: 'heading', current: headings[at], next: headings[at + 1] ?? null, start: {}, end: null };
   },
+  // Where the frontmatter ends, as Obsidian answers: 0 without a leading `---` block.
+  getFrontMatterInfo: (content) => {
+    const block = /^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(content);
+    return { exists: block !== null, contentStart: block ? block[0].length : 0 };
+  },
   prepareFuzzySearch: (query) => {
     fuzzied.push(query);
     return (text) => (text.includes(query) ? { score: -2, matches: [[text.indexOf(query), text.indexOf(query) + query.length]] } : null);
@@ -153,4 +158,10 @@ test('headingsOf gives text and level from the cache; none without a file or a c
   assert.deepEqual(vault.headingsOf('VT/Plan.md'), [{ text: 'Plan', level: 1 }, { text: 'Goals', level: 2 }, { text: 'Risks', level: 2 }]);
   assert.deepEqual(vault.headingsOf('Top.md'), []);
   assert.deepEqual(vault.headingsOf('Missing.md'), []);
+});
+
+test('withoutFrontmatter: the text after the frontmatter; a note without it is unchanged (vault-instructions-note)', () => {
+  const vault = new ObsidianVault(app());
+  assert.equal(vault.withoutFrontmatter('---\ntags: [config]\n---\nBe brief.\n'), 'Be brief.\n');
+  assert.equal(vault.withoutFrontmatter('Be brief.\n---\nNot frontmatter.'), 'Be brief.\n---\nNot frontmatter.');
 });
