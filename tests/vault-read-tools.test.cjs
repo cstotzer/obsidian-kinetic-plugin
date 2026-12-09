@@ -452,6 +452,16 @@ test('kinetic: the refusal logs at debug, not at warn; the config-folder refusal
   assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Path refused (config): vault_read_note .obsidian/app.json']);
 });
 
+test('kinetic: a link to a note in the folder is refused with the folder named, not the note, and logged at debug (instruction-notes verify 6.5)', async () => {
+  const { read, entries } = setup({ vault: KINETIC_VAULT() });
+  const result = await read.handler({ path: '[[House rules]]' }, { toolCallId: 'c' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'refused: kinetic folder');
+  assert.equal(result.forModel, `${REFUSAL} \`Kinetic\` holds the user's agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders".`);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn'), []);
+  assert.deepEqual(entries.filter((e) => /Path refused/.test(e.text)).map((e) => [e.level, e.text]), [['debug', 'Path refused (kinetic folder): vault_read_note [[House rules]] → Kinetic/instructions/House rules.md']]);
+});
+
 test('kinetic: the root listing leaves the folder out without a log line; root AGENTS is listed and readable', async () => {
   const { read, list, entries } = setup({ vault: KINETIC_VAULT() });
   assert.equal((await list.handler({}, { toolCallId: 'c' })).text, '/\nProjects/\n[[AGENTS]]');
