@@ -190,10 +190,14 @@
   color: var(--text-normal);
 }
 
-/* Chat: model selector row below input */
+/* Chat: model selector row below input. It is the size container of the agent button's label (agent-picker Q7):
+   it is as wide as the chat view, and a container on the view itself would become the containing block of the
+   input's fixed-position tooltips. */
 .kinetic-chat-model-row {
   display: flex;
   align-items: center;
+  container-type: inline-size;
+  container-name: kinetic-chat-view;
 }
 
 /* Inline edit: model selector sits alongside mode buttons, right-aligned */
@@ -1712,6 +1716,25 @@
 .kinetic-agent-picker {
   color: var(--text-faint);
   margin-right: var(--size-2-1);
+  width: auto;
+  gap: var(--size-2-1);
+}
+
+/* The agent's display name beside the glyph: one line, cut with an ellipsis, narrower than the model select. */
+.kinetic-agent-picker-label {
+  max-width: 120px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-ui-smaller);
+  font-family: var(--font-interface);
+}
+
+/* A chat view narrower than 320px keeps the glyph only; the tooltip and accessible name keep the name. */
+@container kinetic-chat-view (max-width: 320px) {
+  .kinetic-agent-picker-label {
+    display: none;
+  }
 }
 
 .kinetic-agent-picker:hover:not(:disabled) {

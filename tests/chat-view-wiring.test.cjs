@@ -768,6 +768,43 @@ test('agent picker: a selected agent that is gone falls back at the next message
   await settle();
 });
 
+test('agent picker: the button shows the display name beside the icon, kept through a switch, the fallback, a rename, the disabled state and another conversation (agent-picker 4.1, Q7)', async () => {
+  const label = (ui) => ui.button.findAll('kinetic-agent-picker-label').map((l) => l.textContent);
+  const ui = await pickerView({ withMessages: true });
+  assert.deepEqual(label(ui), ['Chat']);
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Chat', 'tooltip and accessible name unchanged');
+  ui.pick('Researcher');
+  assert.deepEqual(label(ui), ['Researcher']);
+  assert.equal(ui.button.getAttribute('title'), 'Agent: Researcher');
+  // a rename through the registry
+  ui.state.valid = ui.state.valid.map((n) => (n.definition.name === 'researcher' ? noteAgent('researcher', 'Scholar') : n));
+  ui.changed();
+  assert.deepEqual(label(ui), ['Scholar']);
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Scholar');
+  // the disabled button keeps it during a turn
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  assert.equal(ui.button.disabled, true);
+  assert.deepEqual(label(ui), ['Scholar']);
+  for (const session of ui.runtime.sessions) session.emit('session.idle');
+  await settle();
+  // the fallback shows Chat
+  ui.state.valid = ui.state.valid.filter((n) => n.definition.name !== 'researcher');
+  await ui.view.sessionManager.closeSession(ui.thread.id); // the fallback is decided when the next session starts
+  ui.type('again');
+  ui.enter();
+  await settle();
+  assert.deepEqual(label(ui), ['Chat']);
+  for (const session of ui.runtime.sessions) session.emit('session.idle');
+  await settle();
+  // another conversation shows its own
+  ui.pick('Reviewer');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  ui.view.conversations.createNew();
+  assert.deepEqual(label(ui), ['Chat']);
+});
+
 test('agent picker: the agent line renders after a reload of the conversation (agent-picker 4.1)', async () => {
   const line = { id: 'a1', role: 'system', content: 'Agent: Researcher', timestamp: 3, items: [{ kind: 'agent', id: 'a1', from: 'chat', to: 'researcher', toLabel: 'Researcher', at: 3 }] };
   const ui = await pickerView({ withMessages: true });

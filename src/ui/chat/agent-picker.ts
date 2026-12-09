@@ -93,14 +93,17 @@ export class AgentPicker {
     return 'locked' in rule ? { agent: resolved.agent.displayName, model: rule.locked } : null;
   }
 
-  /** Redraws the button for the current conversation: icon, tooltip, accessible name, disabled while a turn runs. */
+  /** Redraws the button for the current conversation: icon, name label, tooltip, accessible name, disabled while a turn runs. */
   refresh(busy: boolean = this.deps.busy()): void {
     const thread = this.deps.thread();
     const name = thread?.agent ?? CHAT_AGENT_NAME;
-    const label = `Agent: ${this.displayName(thread?.agent)}`;
-    this.snapshot();
+    this.snapshot(); // first: it refreshes the display names a rename changed
+    const display = this.displayName(thread?.agent);
+    const label = `Agent: ${display}`;
     this.button.empty();
     this.ctx.setIcon(this.button, agentIcon(name));
+    // The name beside the icon (design.md Q7); the tooltip and accessible name stay as they are.
+    this.button.createSpan({ cls: 'kinetic-agent-picker-label', text: display });
     this.button.setAttribute('aria-label', label);
     this.button.setAttribute('title', label);
     this.button.disabled = busy;
