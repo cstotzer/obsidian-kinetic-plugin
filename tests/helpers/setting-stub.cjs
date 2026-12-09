@@ -103,6 +103,11 @@ function createSettingStub() {
         return child;
       },
       createEl(tag, options = {}) { return el.createDiv(options); },
+      createSpan(options = {}) { return el.createDiv(options); },
+      listeners: {},
+      addEventListener(type, fn) { (el.listeners[type] ??= []).push(fn); },
+      /** Runs the listeners of `type`, as a click or blur would. */
+      fire(type) { for (const fn of el.listeners[type] ?? []) fn({ type, preventDefault() {} }); },
     };
     return el;
   }

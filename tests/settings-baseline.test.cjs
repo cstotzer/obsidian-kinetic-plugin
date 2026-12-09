@@ -107,6 +107,8 @@ async function loadPlugin(initial, disk) {
   plugin.manifest = require('../manifest.json');
   const file = disk ?? pluginDisk(initial);
   plugin.app = { vault: { configDir: '.obsidian' }, workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  // The Kinetic folder section lists notes through the vault port (instruction-notes).
+  plugin.obsidianVault = require('./helpers/fake-vault.cjs').fakeVault({});
   plugin.availableModels = [];
   plugin.runtime = null;
   await plugin.loadSettings(file.ports);

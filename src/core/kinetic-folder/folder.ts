@@ -40,6 +40,17 @@ export function effectiveKineticFolder(raw: string, ctx: KineticFolderContext): 
 /** `<folder>/instructions`: where instruction notes live. */
 export const instructionsFolderOf = (folder: string): string => `${folder}/instructions`;
 
+/**
+ * The path of a new instruction note: `<folder>/instructions/Instructions.md`, else `Instructions 1.md`,
+ * `Instructions 2.md`, … the first one `exists` does not name. `exists` decides what counts as taken (any case).
+ */
+export function newInstructionsNotePath(folder: string, exists: (path: string) => boolean): string {
+  const base = instructionsFolderOf(folder);
+  let path = `${base}/Instructions.md`;
+  for (let n = 1; exists(path); n++) path = `${base}/Instructions ${n}.md`;
+  return path;
+}
+
 export interface KineticFolderOptions {
   /** The setting as typed, read live (ADR 0012). */
   read(): string;

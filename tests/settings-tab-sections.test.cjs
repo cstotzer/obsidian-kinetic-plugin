@@ -8,6 +8,7 @@ const { runtimeTabSection } = loadSource('core/runtime/settings.ts');
 const { chatSessionTabSection } = loadSource('core/chat-session/settings.ts');
 const { actionsTabSection } = loadSource('core/actions/settings.ts');
 const { vaultToolsTabSection } = loadSource('core/vault-tools/settings.ts');
+const { kineticFolderTabSection } = loadSource('core/kinetic-folder/settings.ts');
 const { conversationRetentionTabSection } = loadSource('core/conversation-history/retention.ts');
 
 const section = (id, order) => ({ info: { id, heading: id, order } });
@@ -32,8 +33,8 @@ test('the input list is not changed, and an empty list stays empty', () => {
   assert.deepEqual(orderTabSections([], always), []);
 });
 
-test('the plugin\'s sections: Copilot CLI, Chat, Conversations, Vault tools, Editor actions', () => {
-  const sorted = orderTabSections([actionsTabSection, vaultToolsTabSection, conversationRetentionTabSection, chatSessionTabSection, runtimeTabSection].map((info) => ({ info })), always);
-  assert.deepEqual(sorted.map((s) => [s.info.heading, s.info.order]), [['Copilot CLI', 100], ['Chat', 200], ['Conversations', 225], ['Vault tools', 250], ['Editor actions', 300]]);
-  assert.deepEqual(ids(sorted), ['runtime-connection', 'chat-session', 'conversation-history', 'vault-tools', 'editor-actions']);
+test('the plugin\'s sections: Copilot CLI, Chat, Conversations, Kinetic folder, Vault tools, Editor actions', () => {
+  const sorted = orderTabSections([actionsTabSection, vaultToolsTabSection, kineticFolderTabSection, conversationRetentionTabSection, chatSessionTabSection, runtimeTabSection].map((info) => ({ info })), always);
+  assert.deepEqual(sorted.map((s) => [s.info.heading, s.info.order]), [['Copilot CLI', 100], ['Chat', 200], ['Conversations', 225], ['Kinetic folder', 240], ['Vault tools', 250], ['Editor actions', 300]]);
+  assert.deepEqual(ids(sorted), ['runtime-connection', 'chat-session', 'conversation-history', 'plugin-settings', 'vault-tools', 'editor-actions']);
 });
