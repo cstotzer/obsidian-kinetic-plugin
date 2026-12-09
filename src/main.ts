@@ -256,7 +256,11 @@ export default class CopilotPlugin extends Plugin {
       instructionsNote: () => this.instructionsNote(),
       log: (source) => this.logger.forSource(source),
       chatSession: () => this.settingsStore.get('chatSession'),
-      onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener()),
+      onVaultToolsChange: (listener) => {
+        // The chips follow "Allowed folders" and the "Kinetic folder" alike (instruction-notes).
+        const stops = [this.settingsStore.subscribe('vaultTools', () => listener()), this.settingsStore.subscribe('kineticFolder', () => listener())];
+        return () => stops.forEach((stop) => stop());
+      },
       canReadNote: (path) => this.canReadNote(path),
       noteInScope: (path) => this.vaultTools?.canReadNote(path) ?? null,
       noteNames: () => this.noteNames,
@@ -292,8 +296,9 @@ export default class CopilotPlugin extends Plugin {
         else if (event === 'delete') this.vaultTools?.reviews.deleted(file.path);
       }));
     }
-    // "Allowed folders" decides which notes the picker offers (note-link-input, Decision 3).
+    // "Allowed folders" and "Kinetic folder" decide which notes the picker offers (note-link-input, Decision 3; instruction-notes).
     this.settingsStore.subscribe('vaultTools', () => this.notePickerInstance?.invalidate());
+    this.settingsStore.subscribe('kineticFolder', () => this.notePickerInstance?.invalidate());
     this.runtime = this.createRuntime();
     this.addSettingTab(this.createSettingTab());
 
