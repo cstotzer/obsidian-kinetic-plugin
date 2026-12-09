@@ -128,7 +128,7 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'Instruction notes', 'New instructions note']);
   // vault-agents 5.1: the Agents section sits after the Kinetic folder and before Vault tools.
   assert.deepEqual(under('Agents'), ['Agent notes', 'New agent']);
-  assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders']);
+  assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders', 'Writable folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
   assert.equal(actions[1], 'Actions');
@@ -802,6 +802,105 @@ test('Vault tools: the folders save when the field loses focus, trimmed and with
   area.inputEl.fire('blur');
   await settle();
   assert.equal(file.writes, writes, 'no save without a change');
+});
+
+// ── writable-folders 3.2: "Writable folders" ───────────────────────────────
+
+/** The text area of "Writable folders" and the notes block inside its description. */
+function writableFolders() {
+  const area = ui.setting('Writable folders').controls.find((c) => c.kind === 'textarea');
+  const block = ui.setting('Writable folders').descEl.children.find((c) => c.cls === 'kinetic-vault-tools-folder-notes');
+  const notes = () => block.children.map((c) => [c.cls, ui.textOf(c)]);
+  return { area, notes, block };
+}
+
+const NO_WRITABLE = 'No folder is writable: every entry is ignored. Agents can\'t create or change any note until you fix or clear this list.';
+
+test('Vault tools: "Writable folders" sits after "Allowed folders" with its description and placeholder', async () => {
+  const { plugin } = await loadPlugin(null);
+  openTab(plugin);
+  assert.equal(ui.setting('Writable folders').desc,
+    'One folder per line, inside "Allowed folders". Agents create and edit notes only there; they still read every allowed folder. Empty: the same as "Allowed folders". Applies only while "Agents can change notes" is on.');
+  const { area, notes } = writableFolders();
+  assert.equal(area.value, '');
+  assert.equal(area.placeholder, 'Wiki/data-platform/pages\nWiki/data-platform/meta');
+  assert.deepEqual(notes(), []);
+});
+
+test('Vault tools: an entry outside the allowed folders is listed with the reason; typing it into "Allowed folders" without leaving the field removes the line', async () => {
+  const { plugin } = await loadPlugin({ vaultToolsFolders: ['Wiki/test'], vaultWritableFolders: ['Wiki/test/pages', 'Archive'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  const tab = openTab(plugin);
+  const { notes } = writableFolders();
+  assert.deepEqual(notes(), [['', 'Ignored: Archive (outside the allowed folders)']]);
+  allowedFolders(tab).area.handler('Wiki/test\nArchive');
+  assert.deepEqual(notes(), []);
+  allowedFolders(tab).area.handler('Wiki/test');
+  assert.deepEqual(notes(), [['', 'Ignored: Archive (outside the allowed folders)']]);
+});
+
+test('Vault tools: entries an allowed entry would ignore are listed with the same reasons', async () => {
+  const { plugin } = await loadPlugin({ vaultWritableFolders: ['../outside', '.obsidian', '.trash/old', 'Wiki/pages'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  openTab(plugin);
+  assert.deepEqual(writableFolders().notes(), [['', 'Ignored: ../outside (outside the vault), .obsidian (config folder), .trash/old (.trash)']]);
+});
+
+test('Vault tools: with every entry ignored a warning says no folder is writable; none for an empty field; it goes away when a valid entry is typed, before saving', async () => {
+  const { plugin, file } = await loadPlugin({ vaultToolsFolders: ['Wiki/test'], vaultWritableFolders: ['Archive'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  openTab(plugin);
+  const { area, notes } = writableFolders();
+  assert.deepEqual(notes().find(([cls]) => cls === 'mod-warning'), ['mod-warning', NO_WRITABLE]);
+  const writes = file.writes;
+  area.handler('Archive\nWiki/test/pages');
+  assert.equal(notes().find(([cls]) => cls === 'mod-warning'), undefined);
+  assert.deepEqual(notes(), [['', 'Ignored: Archive (outside the allowed folders)']]);
+  assert.equal(file.writes, writes, 'typing does not save');
+  area.handler('');
+  assert.deepEqual(notes(), [], 'an empty field has no warning');
+});
+
+test('Vault tools: the warning of "Writable folders" follows "Allowed folders" while typing', async () => {
+  const { plugin } = await loadPlugin({ vaultToolsFolders: ['Wiki'], vaultWritableFolders: ['Archive'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  const tab = openTab(plugin);
+  const { notes } = writableFolders();
+  assert.ok(notes().some(([cls]) => cls === 'mod-warning'));
+  allowedFolders(tab).area.handler('Wiki\nArchive');
+  assert.deepEqual(notes(), []);
+});
+
+test('Vault tools: the writable folders save on blur, trimmed; an unchanged blur does not save; the other list is untouched', async () => {
+  const { plugin, file } = await loadPlugin({ vaultToolsFolders: ['Wiki'] });
+  plugin.app.vault = { configDir: '.obsidian' };
+  openTab(plugin);
+  const { area } = writableFolders();
+  area.handler(' Wiki/a/pages \n\nWiki/a/meta\n');
+  area.inputEl.fire('blur');
+  await settle();
+  assert.deepEqual(file.data.vaultWritableFolders, ['Wiki/a/pages', 'Wiki/a/meta']);
+  assert.deepEqual(plugin.settingsStore.get('vaultTools').vaultWritableFolders, ['Wiki/a/pages', 'Wiki/a/meta']);
+  assert.deepEqual(file.data.vaultToolsFolders, ['Wiki']);
+  const writes = file.writes;
+  area.inputEl.fire('blur');
+  await settle();
+  assert.equal(file.writes, writes, 'no save without a change');
+});
+
+test('Vault tools: a failed save of "Writable folders" is logged as an error, without the entries in the text', async () => {
+  const { plugin, file } = await loadPlugin(null);
+  plugin.app.vault = { configDir: '.obsidian' };
+  openTab(plugin);
+  const { area } = writableFolders();
+  file.failNextSave = new Error('disk full');
+  area.handler('Wiki/pages');
+  area.inputEl.fire('blur');
+  await settle();
+  const line = plugin.logged.find((e) => e.level === 'error' && e.text.includes('Writable folders'));
+  assert.ok(line, JSON.stringify(plugin.logged.map((e) => e.text)));
+  assert.ok(line.text.startsWith('Saving "Writable folders" failed'), line.text);
+  assert.ok(!line.text.includes('Wiki/pages'), 'no entry in the log line');
 });
 
 // ── conversation-retention: "Delete conversations after" (design.md Decisions 2, 6 and 7) ──
