@@ -96,23 +96,31 @@ When a conversation's selected agent is no valid agent note when its session is 
 - **WHEN** the user sends a message
 - **THEN** the conversation falls back to "Chat" with the notice
 
-### Requirement: An agent with a model sets the conversation's model when it is picked
-When the user selects an agent note that has a `model`, the conversation's model SHALL become that model if the model catalog offers it; otherwise the model SHALL stay and one notice SHALL say that the agent's model is not offered. Afterwards the model picker SHALL decide the model, also for the selected agent.
+### Requirement: A selected agent's offered model sets and locks the conversation's model
+While the selected agent note has a `model` that the model catalog offers, the conversation SHALL run on that model, and the model picker SHALL show it and SHALL NOT let the user change it, with a tooltip saying that the agent sets the model. Selecting an agent without a `model`, or "Chat", SHALL let the user change the model again; the conversation SHALL keep the model it had last.
 
 #### Scenario: An offered model
 - **GIVEN** a conversation using Auto and a valid note `Reviewer.md` with `model: gpt-5` that the catalog offers
 - **WHEN** the user selects `Reviewer`
 - **THEN** the model picker shows GPT-5 and the next message runs with it
 
-#### Scenario: The user changes the model afterwards
+#### Scenario: The model picker is locked
 - **GIVEN** `Reviewer` (`model: gpt-5`) is selected and the conversation uses GPT-5
-- **WHEN** the user picks Auto in the model picker and sends a message
-- **THEN** the message runs with Auto and `Reviewer` stays selected
+- **WHEN** the user hovers over the model picker and tries to open it
+- **THEN** the picker cannot be opened, and its tooltip says that the agent `Reviewer` sets the model
+
+#### Scenario: Unlocking
+- **GIVEN** `Reviewer` (`model: gpt-5`) is selected and the conversation uses GPT-5
+- **WHEN** the user selects "Chat"
+- **THEN** the model picker can be changed again and still shows GPT-5, and the next message runs with GPT-5
+
+### Requirement: An agent's model that is not offered leaves the model free
+When the selected agent's `model` is not offered by the model catalog, the model picker SHALL stay changeable, the conversation SHALL keep its model, one notice SHALL say that the agent's model is not offered, and the agent SHALL run without that model.
 
 #### Scenario: A model that is not offered
 - **GIVEN** a valid note `Odd.md` with `model: not-a-model`
 - **WHEN** the user selects `Odd`
-- **THEN** the conversation keeps its model, and a notice says that `not-a-model` is not offered
+- **THEN** the conversation keeps its model, the model picker can still be changed, and a notice says that `not-a-model` is not offered
 
 ### Requirement: Selecting an agent is logged by name
 The plugin SHALL log from `custom-agents` at info each agent the user selects (conversation, from, to), at warn each fallback to "Chat" (conversation, agent, reason) and each agent model that is not offered (agent, model). Session lines SHALL name the selected agent. No line SHALL hold a prompt or a description.

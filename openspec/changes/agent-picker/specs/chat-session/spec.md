@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A session opens with the conversation's selected agent
-A new session SHALL start with the conversation's selected agent. A resumed session SHALL run with the conversation's selected agent, also when it last ran with another one. When a resumed session cannot be set to that agent, the plugin SHALL start a new session instead, as for a session that cannot be resumed.
+A new session SHALL start with the conversation's selected agent. A resumed session SHALL run with the conversation's selected agent, also when it last ran with another one. When a resumed session cannot be set to its agent, the plugin SHALL start a new session instead, as for a session that cannot be resumed.
 
 #### Scenario: A new conversation with an agent
 - **GIVEN** a new conversation with `Researcher` selected
@@ -17,6 +17,19 @@ A new session SHALL start with the conversation's selected agent. A resumed sess
 - **GIVEN** a conversation with `Researcher` selected whose last session Copilot resumes but refuses to set to `researcher`
 - **WHEN** the user sends a message
 - **THEN** the message runs in a new session with `researcher`, and the reply says that the earlier turns were not resumed
+
+### Requirement: A "Chat" conversation asks Copilot about agents only after a note agent
+A conversation with "Chat" whose session has never run with a note agent SHALL resume without any request to Copilot to select or deselect an agent. One whose session has run with a note agent SHALL be set back to "Chat" when it resumes. Resuming for an edit SHALL follow the same rules.
+
+#### Scenario: A plain chat resumes without an agent request
+- **GIVEN** a conversation that has only ever used "Chat", with a closed session
+- **WHEN** the user sends a message
+- **THEN** the session is resumed and the main agent answers, and the plugin asks Copilot neither to select nor to deselect an agent
+
+#### Scenario: Back to "Chat" after a note agent
+- **GIVEN** a conversation whose session ran with `researcher`, and the user selected "Chat" since
+- **WHEN** the user sends a message
+- **THEN** the session is resumed and set back to the main agent, and the main agent answers
 
 ### Requirement: Switching the agent closes the conversation's session
 Selecting another agent in a conversation with an open session SHALL deny the session's open approval cards and close the session, as a model change does, so the next message opens it again with the new agent. The agent can only be switched while no turn runs.
@@ -52,7 +65,7 @@ The plugin SHALL offer the setting `defaultAgent` ("Default agent" in the Chat s
 #### Scenario: A default agent with a model
 - **GIVEN** "Default agent" is `Reviewer` with `model: gpt-5`, which the catalog offers, and "Default chat model" is Auto
 - **WHEN** the user starts a new conversation
-- **THEN** the conversation has `Reviewer` selected and uses GPT-5
+- **THEN** the conversation has `Reviewer` selected and uses GPT-5, and the model picker shows GPT-5 and cannot be changed while `Reviewer` is selected
 
 ### Requirement: Sessions are logged with their selected agent
 The "Session created" and "Session resumed" lines SHALL name the conversation's selected agent (`chat` for "Chat"). A resumed session that cannot be set to its agent SHALL be logged at error with the conversation, the session and the agent.
