@@ -129,3 +129,15 @@ test('chips: rendering again replaces the chips', () => {
   row.render({ items: [], removedActive: null });
   assert.equal(chips(el).length, 0);
 });
+
+test('chips: a redraw of the same state keeps the buttons, so a click that began before it still lands', () => {
+  const { row, el, calls } = rowWith({ items: [item()], removedActive: null });
+  const close = el.find('kinetic-context-remove');
+  row.render({ items: [item({ text: 'edited while typing' })], removedActive: null });
+  assert.equal(el.find('kinetic-context-remove'), close, 'the button is the same element');
+  close.click();
+  assert.deepEqual(calls, ['removeActive']);
+  row.render({ items: [item({ name: 'Other', path: 'Other.md' })], removedActive: null });
+  assert.notEqual(el.find('kinetic-context-remove'), close, 'another note is drawn anew');
+  assert.deepEqual(labels(el), ['Other']);
+});

@@ -43,7 +43,16 @@ export function chipText(item: ContextItem): string {
   return text;
 }
 
+/** What a state draws, so that a redraw of the same state can be skipped: the item's text only counts where the chip shows it (a pinned selection). */
+function drawnKey(state: ChipRowState): string {
+  const items = state.items.map((i) => [i.kind, i.origin, i.name, i.path, i.lines, i.delivery, i.chars, i.origin === 'pinned' ? i.text : '']);
+  return JSON.stringify([items, state.removedActive]);
+}
+
 export class ContextChipRow {
+  /** What the row shows now; null before the first draw. */
+  private drawn: string | null = null;
+
   constructor(
     readonly el: HTMLElement,
     private readonly ctx: Pick<RenderContext, 'setIcon' | 'notes'>,
@@ -53,8 +62,15 @@ export class ContextChipRow {
     this.render({ items: [], removedActive: null });
   }
 
-  /** Rebuilds the row; it is empty, and hidden, without a chip. */
+  /**
+   * Rebuilds the row; it is empty, and hidden, without a chip. A state the row already shows
+   * is left alone: the editor events that follow a mouse press on the close button redraw the
+   * same chips, and a button replaced between the press and the release never gets its click.
+   */
   render(state: ChipRowState): void {
+    const key = drawnKey(state);
+    if (key === this.drawn) return;
+    this.drawn = key;
     this.el.empty();
     this.el.toggleClass('is-hidden', state.items.length === 0 && state.removedActive === null);
     for (const item of state.items) this.chip(item);
