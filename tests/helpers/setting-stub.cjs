@@ -61,7 +61,9 @@ function createSettingStub() {
       this.heading = false;
       this.controls = [];
       this.settingEl = { style: {} };
-      this.descEl = { setText: (t) => { this.desc = t; } };
+      // The description element: setText sets `desc`; renderers that draw into it add children (see container).
+      this.descEl = container(false);
+      this.descEl.setText = (t) => { this.desc = t; };
       settings.push(this);
     }
     setName(name) { this.name = name; return this; }
@@ -85,9 +87,11 @@ function createSettingStub() {
    * A container element that accepts settings and nested blocks. Blocks made with
    * createDiv/createEl record their class and text in `children`; `empty()` on the
    * tab's own container drops the settings, on a block only its children.
+   * `textOf(el)` gives the text of a block and its children, code included.
    */
   function container(isRoot = true) {
     const el = {
+      tag: 'div',
       cls: '',
       text: '',
       children: [],
@@ -97,12 +101,19 @@ function createSettingStub() {
       },
       createDiv(options = {}) {
         const child = container(false);
+        child.tag = 'div';
         child.cls = options.cls ?? '';
         child.text = options.text ?? '';
         el.children.push(child);
         return child;
       },
-      createEl(tag, options = {}) { return el.createDiv(options); },
+      createEl(tag, options = {}) {
+        const child = el.createDiv(options);
+        child.tag = tag;
+        return child;
+      },
+      /** A text node: recorded as a child with tag '#text'. */
+      appendText(text) { el.children.push({ tag: '#text', cls: '', text, children: [] }); },
       createSpan(options = {}) { return el.createDiv(options); },
       listeners: {},
       addEventListener(type, fn) { (el.listeners[type] ??= []).push(fn); },
@@ -112,12 +123,15 @@ function createSettingStub() {
     return el;
   }
 
+  /** The text of a block: its own text, then its children's, as the reader sees it. */
+  const textOf = (el) => el.text + el.children.map(textOf).join('');
+
   /** The settings rendered since the last empty(), optionally only those named `name`. */
   const find = (name) => settings.filter((s) => s.name === name);
   const setting = (name, index = 0) => find(name)[index];
   const button = (text, index = 0) => settings.flatMap((s) => s.controls).filter((c) => c.kind === 'button' && c.text === text)[index];
 
-  return { Setting, settings, container, setting, button };
+  return { Setting, settings, container, setting, button, textOf };
 }
 
 /** A fake document for Browse: records the file input and lets a test pick a file. */

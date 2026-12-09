@@ -123,7 +123,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   ]);
   assert.deepEqual(under('Chat'), ['Default chat model']);
   assert.deepEqual(under('Conversations'), ['Delete conversations after']);
-  assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'New instructions note']);
+  // VERIFY-3 (instruction-notes 6.7): the notes list is a setting of its own, so it sits in a card.
+  assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'Instruction notes', 'New instructions note']);
   assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -707,9 +708,11 @@ test('crashed after the limit: Status points to Reconnect, which stays the call-
 /** The text area of "Allowed folders" and the notes block right after it. */
 function allowedFolders(tab) {
   const area = ui.setting('Allowed folders').controls.find((c) => c.kind === 'textarea');
-  const block = tab.containerEl.children.find((c) => c.cls === 'kinetic-vault-tools-folder-notes');
-  const notes = () => block.children.map((c) => [c.cls, c.text]);
-  return { area, notes };
+  // VERIFY-3 (instruction-notes 6.7): the lines sit in the setting's description, inside its card, not in a bare block.
+  assert.equal(tab.containerEl.children.find((c) => c.cls === 'kinetic-vault-tools-folder-notes'), undefined);
+  const block = ui.setting('Allowed folders').descEl.children.find((c) => c.cls === 'kinetic-vault-tools-folder-notes');
+  const notes = () => block.children.map((c) => [c.cls, ui.textOf(c)]);
+  return { area, notes, block };
 }
 
 test('Vault tools: "Agents can change notes" (off by default) and the folders field with their descriptions; a toggle change saves the section', async () => {
@@ -736,7 +739,7 @@ test('Vault tools: ignored entries are listed with their reason, under the field
   const tab = openTab(plugin);
   const { area, notes } = allowedFolders(tab);
   assert.equal(area.value, 'Projects\n../outside\n.obsidian');
-  assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault), .obsidian (config folder)']]);
+  assert.deepEqual(notes(), [['', 'Ignored: ../outside (outside the vault), .obsidian (config folder)']]);
 });
 
 test('Vault tools: with only invalid entries a mod-warning says no folder is available; it goes away when a valid entry is typed, before saving', async () => {
@@ -749,19 +752,23 @@ test('Vault tools: with only invalid entries a mod-warning says no folder is ava
   const writes = file.writes;
   area.handler('../outside\nProjects');
   assert.equal(warning(), undefined);
-  assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault)']]);
+  assert.deepEqual(notes(), [['', 'Ignored: ../outside (outside the vault)']]);
   assert.equal(file.writes, writes, 'typing does not save');
 });
 
 test('Vault tools: an entry in the Kinetic folder gets a line under the field and no warning; none without one (instruction-notes 2.2)', async () => {
   const { plugin } = await loadPlugin({ vaultToolsFolders: ['Projects', 'Kinetic/instructions'] });
   const tab = openTab(plugin);
-  const { area, notes } = allowedFolders(tab);
-  assert.deepEqual(notes(), [['setting-item-description', 'Opens part of the Kinetic folder: `Kinetic/instructions`. The rest of the vault is unchanged.']]);
+  const { area, notes, block } = allowedFolders(tab);
+  assert.deepEqual(notes(), [['', 'Opens part of the Kinetic folder: Kinetic/instructions. The rest of the vault is unchanged.']]);
+  // VERIFY-3: the folder is inline code, not a word between literal backticks.
+  assert.deepEqual(block.children[0].children.map((c) => [c.tag, c.text]), [
+    ['#text', 'Opens part of the Kinetic folder: '], ['code', 'Kinetic/instructions'], ['#text', '. The rest of the vault is unchanged.'],
+  ]);
   area.handler('Projects');
   assert.deepEqual(notes(), []);
   area.handler('Kinetic/instructions\nKinetic/agents');
-  assert.deepEqual(notes(), [['setting-item-description', 'Opens part of the Kinetic folder: `Kinetic/instructions`, `Kinetic/agents`. The rest of the vault is unchanged.']]);
+  assert.deepEqual(notes(), [['', 'Opens part of the Kinetic folder: Kinetic/instructions, Kinetic/agents. The rest of the vault is unchanged.']]);
 });
 
 test('Vault tools: a Kinetic entry alone, or with every other entry ignored, shows no "no folder" warning (instruction-notes 2.2)', async () => {
@@ -771,8 +778,8 @@ test('Vault tools: a Kinetic entry alone, or with every other entry ignored, sho
   assert.equal(notes().find(([cls]) => cls === 'mod-warning'), undefined);
   area.handler('../outside\nKinetic/instructions');
   assert.deepEqual(notes(), [
-    ['setting-item-description', 'Ignored: ../outside (outside the vault)'],
-    ['setting-item-description', 'Opens part of the Kinetic folder: `Kinetic/instructions`. The rest of the vault is unchanged.'],
+    ['', 'Ignored: ../outside (outside the vault)'],
+    ['', 'Opens part of the Kinetic folder: Kinetic/instructions. The rest of the vault is unchanged.'],
   ]);
   area.handler('../outside');
   assert.ok(notes().some(([cls]) => cls === 'mod-warning'), 'only ignored entries still warn');
@@ -947,8 +954,10 @@ async function kineticTab(notes, initial = null) {
   plugin.app.workspace.openLinkText = async (...args) => { opened.push(args); };
   const tab = openTab(plugin);
   await settle();
-  const block = (cls) => tab.containerEl.children.find((c) => c.cls === cls);
-  const items = () => block('kinetic-instruction-notes').children.map((c) => [c.cls, c.text, c.children.map((k) => k.text)]);
+  // VERIFY-3 (instruction-notes 6.7): every line sits in a setting's description, none in a bare block between the cards.
+  for (const cls of ['kinetic-instruction-notes', 'kinetic-kinetic-folder-invalid']) assert.equal(tab.containerEl.children.find((c) => c.cls === cls), undefined, cls);
+  const block = (cls) => ui.settings.flatMap((s) => s.descEl.children).find((c) => c.cls === cls);
+  const items = () => block('kinetic-instruction-notes').children.map((c) => [c.cls, ui.textOf(c), c.children.map((k) => k.text)]);
   return { plugin, tab, vault, opened, block, items };
 }
 const textsOf = (el) => el.children.map((c) => c.text);
@@ -959,7 +968,12 @@ test('Kinetic folder: the setting shows Kinetic by default, with its description
   openTab(plugin);
   await settle();
   const setting = ui.setting('Kinetic folder', 1);
-  assert.equal(setting.desc, 'The folder that holds your agent configuration: instruction notes in its `instructions` folder. The vault tools cannot see it unless "Allowed folders" names it or a folder inside it.');
+  // VERIFY-3: the folder name is inline code, not a word between literal backticks.
+  assert.deepEqual(setting.descEl.children.filter((c) => c.tag !== 'div').map((c) => [c.tag, c.text]), [
+    ['#text', 'The folder that holds your agent configuration: instruction notes in its '],
+    ['code', 'instructions'],
+    ['#text', ' folder. The vault tools cannot see it unless "Allowed folders" names it or a folder inside it.'],
+  ]);
   const field = setting.controls[0];
   assert.equal(field.value, 'Kinetic');
   assert.equal(field.placeholder, 'Kinetic');
@@ -977,10 +991,12 @@ test('Kinetic folder: an invalid value shows its reason and the default that app
   const field = ui.setting('Kinetic folder', 1).controls[0];
   for (const [typed, reason] of [['../outside', 'Outside the vault'], ['/', 'Vault root'], ['.obsidian', 'Config folder'], ['.trash/agent', '.trash']]) {
     field.handler(typed);
-    assert.deepEqual(block('kinetic-kinetic-folder-invalid').children.map((c) => [c.cls, c.text]), [['setting-item-description mod-warning', `${reason}: \`Kinetic\` applies.`]], typed);
+    assert.deepEqual(block('kinetic-kinetic-folder-invalid').children.map((c) => [c.cls, ui.textOf(c)]), [['mod-warning', `${reason}: Kinetic applies.`]], typed);
+    assert.deepEqual(block('kinetic-kinetic-folder-invalid').children[0].children.filter((c) => c.tag === 'code').map((c) => c.text), ['Kinetic'], typed);
   }
   field.handler('Config/Agent');
   assert.deepEqual(block('kinetic-kinetic-folder-invalid').children, []);
+  assert.ok(ui.setting('Kinetic folder', 1).descEl.children.includes(block('kinetic-kinetic-folder-invalid')), 'the invalid line is in the setting\'s card');
   assert.ok(tab);
 });
 
@@ -991,16 +1007,17 @@ test('Kinetic folder: the notes a new session would get, with size and status, t
     'Kinetic/instructions/B.md': '---\ntitle: x\n---\n',
   });
   assert.deepEqual(items().map(([cls, , parts]) => [cls, parts]), [
-    ['setting-item-description kinetic-instruction-note-item', ['AGENTS', ' 1,200 characters, used']],
-    ['setting-item-description kinetic-instruction-note-item', ['A', ' 30,000 characters, left out (over budget)']],
-    ['setting-item-description kinetic-instruction-note-item', ['B', ' empty']],
-    ['setting-item-description kinetic-instruction-budget', []],
+    ['kinetic-instruction-note-item', ['AGENTS', ' 1,200 characters, used']],
+    ['kinetic-instruction-note-item', ['A', ' 30,000 characters, left out (over budget)']],
+    ['kinetic-instruction-note-item', ['B', ' empty']],
+    ['kinetic-instruction-budget', []],
   ]);
   const budget = items().at(-1)[1];
   const used = Number(budget.replace(/,/g, '').split(' ')[0]);
   assert.match(budget, /^[\d,]+ of 24,000 characters used$/);
   assert.ok(used > 1200, 'the intro line and the heading count');
   assert.deepEqual(textsOf(block('kinetic-instruction-notes')).slice(-1), [budget]);
+  assert.ok(ui.setting('Instruction notes').descEl.children.includes(block('kinetic-instruction-notes')), 'the list is in the "Instruction notes" card');
 });
 
 test('Kinetic folder: a click on a note opens it; an unreadable note says so', async () => {
@@ -1011,8 +1028,11 @@ test('Kinetic folder: a click on a note opens it; an unreadable note says so', a
 });
 
 test('Kinetic folder: without the instructions folder one line says so, and the button is there; with it, no such line', async () => {
-  const { items } = await kineticTab({});
-  assert.deepEqual(items().map(([, text]) => text), ['0 of 24,000 characters used', '`Kinetic/instructions/` does not exist yet.']);
+  const { items, block } = await kineticTab({});
+  assert.deepEqual(items().map(([, text]) => text), ['0 of 24,000 characters used', 'Kinetic/instructions/ does not exist yet.']);
+  // VERIFY-3: the folder is inline code, not a path between literal backticks.
+  assert.deepEqual(items()[1][2], ['Kinetic/instructions/', ' does not exist yet.']);
+  assert.deepEqual(block('kinetic-instruction-notes').children[1].children.map((c) => c.tag), ['code', '#text']);
   assert.ok(ui.button('New instructions note'));
   const withFolder = await kineticTab({ 'Kinetic/instructions/A.md': 'x' });
   assert.ok(!withFolder.items().some(([, text]) => /does not exist/.test(text)));
