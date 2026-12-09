@@ -14,6 +14,8 @@ export interface VaultToolContext {
   /** The `vault-tools` log. */
   log: Log;
   settings(): VaultToolsSettings;
+  /** The Kinetic folder that applies now, hidden from the tools (instruction-notes, ADR 0042). */
+  kineticFolder(): string;
   now(): number;
   /** Lets other work run during a long scan (search); default: a macrotask. */
   yieldNow(): Promise<void>;
@@ -22,7 +24,7 @@ export interface VaultToolContext {
 /** The scope for the current settings. */
 export function scopeOf(ctx: VaultToolContext): ScopeContext {
   const normalize = (path: string) => ctx.port.normalize(path);
-  const base = { normalize, configDir: ctx.port.configDir };
+  const base = { normalize, configDir: ctx.port.configDir, kineticFolder: ctx.kineticFolder() };
   return { ...base, allowed: effectiveFolders(ctx.settings().vaultToolsFolders, base) };
 }
 
@@ -33,7 +35,7 @@ export function refuseWriteWhenOff(ctx: VaultToolContext, tool: string): PluginT
   return NOTE_CHANGES_OFF;
 }
 
-/** Checks a path; a refusal is logged at warn with the rule, the tool and the path. */
+/** Checks a path; a refusal is logged with the rule, the tool and the path: at debug for the Kinetic folder (the plugin hides it by design), else at warn. */
 export function checkScoped(
   ctx: VaultToolContext,
   scope: ScopeContext,
@@ -43,7 +45,9 @@ export function checkScoped(
 ): { ok: true; path: string; access: 'full' | 'pass-through' } | { ok: false; result: ToolFailure } {
   const checked: ScopeResult = checkPath(raw, kind, scope);
   if (checked.ok) return checked;
-  ctx.log.warn(`Path refused (${checked.rule}): ${tool} ${typeof raw === 'string' ? raw : JSON.stringify(raw) ?? 'undefined'}`);
+  const line = `Path refused (${checked.rule}): ${tool} ${typeof raw === 'string' ? raw : JSON.stringify(raw) ?? 'undefined'}`;
+  if (checked.rule === 'kinetic folder') ctx.log.debug(line);
+  else ctx.log.warn(line);
   return { ok: false, result: scopeRefused(checked.rule, checked.message) };
 }
 

@@ -814,6 +814,7 @@ export default class CopilotPlugin extends Plugin {
       port: this.vaultPort,
       log: this.logger.forSource('vault-tools'),
       settings: () => this.settingsStore.get('vaultTools'),
+      kineticFolder: () => this.kineticFolder(),
       conversationExists: (id) => this.conversations.data.threads.some((thread) => thread.id === id),
       reviewCount: count,
     });
@@ -888,7 +889,7 @@ export default class CopilotPlugin extends Plugin {
       },
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),
-      checkFolders: (entries) => effectiveFolders(entries, this.vaultPort),
+      checkFolders: (entries) => effectiveFolders(entries, { normalize: (path) => this.vaultPort.normalize(path), configDir: this.vaultPort.configDir, kineticFolder: this.kineticFolder() }),
       log: this.logger.forSource('runtime-connection'),
       environmentVariables: {
         available: () => this.secrets?.available ?? false,

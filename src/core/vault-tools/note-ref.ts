@@ -7,7 +7,7 @@ import { noteLink } from '../notes/note-identity';
 import type { VaultPort } from '../ports/vault';
 import { checkScoped, failed, type VaultToolContext } from './context';
 import { invalidArguments, linkNotFound, linkOtherRule, linkOutsideScope, scopeRefused, type ToolFailure } from './results';
-import { checkPath, type ScopeContext, type ScopeRule } from './scope';
+import { checkPath, listedFolders, type ScopeContext, type ScopeRule } from './scope';
 
 /** At most this many other notes are named in a result or a refusal. */
 export const OTHERS_MAX = 5;
@@ -113,7 +113,7 @@ function checkResolved(scope: ScopeContext, resolution: Resolution & { resolved:
   }
   // The refusal never names the resolved path; only notes inside the scope are named.
   if (checked.rule === 'allowed') {
-    const folders = scope.allowed.folders;
+    const folders = listedFolders(scope.allowed);
     const result = folders.length === 0
       ? scopeRefused('allowed', checked.message)
       : linkOutsideScope(parsed.written, folders, sameName.slice(0, OTHERS_MAX), Math.max(0, sameName.length - OTHERS_MAX));
@@ -196,7 +196,7 @@ export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown)
     let message: string;
     if (checked.ok) message = `${written} already names ${noteLink(checked.path)}. Use vault_edit_note to change it, or give a link with another folder for a new note`;
     else if (checked.rule === 'allowed') {
-      const folders = scope.allowed.folders;
+      const folders = listedFolders(scope.allowed);
       message = folders.length === 0 ? checked.message : `${written} already names a note outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`;
     } else if (checked.rule === 'markdown') message = checked.message;
     else message = `${written} names a file the vault tools may not reach`;

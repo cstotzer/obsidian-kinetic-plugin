@@ -56,6 +56,7 @@ const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
+    normalizePath: require('./helpers/fake-vault.cjs').normalizePath,
     Plugin: class {}, Modal: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
     FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Setting,
   },
@@ -105,7 +106,7 @@ async function loadPlugin(initial, disk) {
   const plugin = Object.create(Plugin.prototype);
   plugin.manifest = require('../manifest.json');
   const file = disk ?? pluginDisk(initial);
-  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.app = { vault: { configDir: '.obsidian' }, workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = null;
   await plugin.loadSettings(file.ports);

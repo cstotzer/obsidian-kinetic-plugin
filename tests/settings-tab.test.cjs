@@ -59,7 +59,7 @@ async function loadPlugin(initial, { listModels = async () => models } = {}) {
   plugin.logged = useRecordingLogger(plugin);
   // data.json and the conversation folder in memory (tests/helpers/plugin-disk.cjs).
   const file = pluginDisk(initial);
-  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.app = { vault: { configDir: '.obsidian' }, workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = stubRuntime({ listModels: (...args) => listModels(...args) });
   await plugin.loadSettings(file.ports);
@@ -713,7 +713,9 @@ test('Vault tools: "Agents can change notes" (off by default) and the folders fi
   assert.equal(toggle.value, false);
   assert.equal(ui.setting('Agents can change notes').desc,
     'Agents in the chat always read, list and search your notes, only within "Allowed folders". Turn this on to let them also create and edit notes: changes apply at once, without asking. Review them under "Changed notes" above the chat input, where you can decline them. New conversations get the write tools; in open conversations, changes are refused while this is off.');
-  assert.match(ui.setting('Allowed folders').desc, /Empty: the whole vault\. The config folder and \.trash are never available\./);
+  // instruction-notes 2.2: the description names the Kinetic folder (design.md Q6).
+  assert.equal(ui.setting('Allowed folders').desc,
+    'One folder per line. Empty: the whole vault apart from the Kinetic folder. The config folder and .trash are never available. A folder inside the Kinetic folder opens that part, in addition to the rest.');
   await toggle.handler(true);
   assert.equal(file.data.vaultWriteToolsEnabled, true);
   assert.equal('vaultToolsEnabled' in file.data, false);
@@ -743,6 +745,31 @@ test('Vault tools: with only invalid entries a mod-warning says no folder is ava
   assert.equal(warning(), undefined);
   assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault)']]);
   assert.equal(file.writes, writes, 'typing does not save');
+});
+
+test('Vault tools: an entry in the Kinetic folder gets a line under the field and no warning; none without one (instruction-notes 2.2)', async () => {
+  const { plugin } = await loadPlugin({ vaultToolsFolders: ['Projects', 'Kinetic/instructions'] });
+  const tab = openTab(plugin);
+  const { area, notes } = allowedFolders(tab);
+  assert.deepEqual(notes(), [['setting-item-description', 'Opens part of the Kinetic folder: `Kinetic/instructions`. The rest of the vault is unchanged.']]);
+  area.handler('Projects');
+  assert.deepEqual(notes(), []);
+  area.handler('Kinetic/instructions\nKinetic/agents');
+  assert.deepEqual(notes(), [['setting-item-description', 'Opens part of the Kinetic folder: `Kinetic/instructions`, `Kinetic/agents`. The rest of the vault is unchanged.']]);
+});
+
+test('Vault tools: a Kinetic entry alone, or with every other entry ignored, shows no "no folder" warning (instruction-notes 2.2)', async () => {
+  const { plugin } = await loadPlugin({ vaultToolsFolders: ['Kinetic/instructions'] });
+  const tab = openTab(plugin);
+  const { area, notes } = allowedFolders(tab);
+  assert.equal(notes().find(([cls]) => cls === 'mod-warning'), undefined);
+  area.handler('../outside\nKinetic/instructions');
+  assert.deepEqual(notes(), [
+    ['setting-item-description', 'Ignored: ../outside (outside the vault)'],
+    ['setting-item-description', 'Opens part of the Kinetic folder: `Kinetic/instructions`. The rest of the vault is unchanged.'],
+  ]);
+  area.handler('../outside');
+  assert.ok(notes().some(([cls]) => cls === 'mod-warning'), 'only ignored entries still warn');
 });
 
 test('Vault tools: the folders save when the field loses focus, trimmed and without empty lines', async () => {
@@ -780,7 +807,7 @@ async function loadRetentionPlugin(threads, days) {
   const disk = pluginDisk({ settingsVersion: 5, conversationRetentionDays: days }, { conversations });
   const plugin = Object.create(Plugin.prototype);
   plugin.logged = useRecordingLogger(plugin);
-  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.app = { vault: { configDir: '.obsidian' }, workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = stubRuntime({});
   plugin.chatViews.list = () => [];

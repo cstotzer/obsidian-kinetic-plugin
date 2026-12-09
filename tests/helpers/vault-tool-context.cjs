@@ -4,19 +4,21 @@
 const { recordingLogger } = require('./recording-log.cjs');
 const { fakeVault } = require('./fake-vault.cjs');
 
-function vaultToolContext({ vault = fakeVault(), enabled = true, folders = [], now = 0 } = {}) {
+function vaultToolContext({ vault = fakeVault(), enabled = true, folders = [], now = 0, kinetic = 'Kinetic' } = {}) {
   const { logger, entries } = recordingLogger();
   const settings = { vaultWriteToolsEnabled: enabled, vaultToolsFolders: folders };
   const clock = { now };
+  const settingsKinetic = { value: kinetic };
   const ctx = {
     port: vault,
     log: logger.forSource('vault-tools'),
     settings: () => settings,
+    kineticFolder: () => settingsKinetic.value,
     now: () => clock.now,
     yields: 0,
     yieldNow: async () => { ctx.yields++; },
   };
-  return { ctx, vault, settings, clock, entries, logText: () => entries.map((e) => e.text).join('\n') };
+  return { ctx, vault, settings, kinetic: settingsKinetic, clock, entries, logText: () => entries.map((e) => e.text).join('\n') };
 }
 
 module.exports = { vaultToolContext };
