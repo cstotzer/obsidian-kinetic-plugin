@@ -99,3 +99,11 @@ test('KineticFolder: resolve() never logs', () => {
   assert.deepEqual(folder.resolve().invalid, { value: '/', reason: 'vault root' });
   assert.deepEqual(entries, []);
 });
+
+test('newInstructionsNotePath: Instructions.md, then Instructions 1.md, 2.md for the names taken', () => {
+  const { newInstructionsNotePath } = loadSource('core/kinetic-folder/folder.ts');
+  assert.equal(newInstructionsNotePath('Kinetic', () => false), 'Kinetic/instructions/Instructions.md');
+  const taken = new Set(['Kinetic/instructions/Instructions.md', 'Kinetic/instructions/Instructions 1.md']);
+  assert.equal(newInstructionsNotePath('Kinetic', (p) => taken.has(p)), 'Kinetic/instructions/Instructions 2.md');
+  assert.equal(newInstructionsNotePath('Config/Agent', (p) => p === 'Config/Agent/instructions/Instructions.md'), 'Config/Agent/instructions/Instructions 1.md');
+});

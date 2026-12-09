@@ -20,7 +20,7 @@ import { InstructionChanges } from './core/chat-session/instruction-changes';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
-import { KineticFolder } from './core/kinetic-folder/folder';
+import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstructionsNotePath } from './core/kinetic-folder/folder';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
 import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
@@ -34,6 +34,7 @@ import type { VaultWatchPort } from './core/ports/vault-watch';
 import { ObsidianActiveNote, selectionLines } from './adapters/obsidian/active-note';
 import type { ActiveNotePort } from './core/ports/active-note';
 import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
+import { kineticFolderSettingsSection } from './ui/settings/kinetic-folder-section';
 import type { ChatData, ChatOptions } from './core/chat/types';
 import type { ConversationStorage } from './core/ports/conversation-storage';
 import type { CatalogModel } from './core/ports/copilot-runtime';
@@ -90,7 +91,7 @@ const SETTINGS_SECTIONS = {
 };
 
 /** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
-const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, kineticFolderSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
 
 export type PluginSettings = {
   runtime: RuntimeSettings;
@@ -275,6 +276,30 @@ export default class CopilotPlugin extends Plugin {
   /** What a new session would get, read without a log line: the chat's "Instructions:" row and the settings section (instruction-notes). */
   previewInstructionNotes(): Promise<InstructionNotes> {
     return readInstructionNotes(this.vaultPort, this.kineticFolder(), { toolsCanRead: this.vaultTools?.opensKineticFolder() ?? false });
+  }
+
+  /**
+   * "New instructions note" (instruction-notes): the next free `Instructions.md` in the instructions folder, created
+   * empty with its folders, then opened. Resolves to its path; null when it could not be created (a notice says so).
+   */
+  async createInstructionsNote(): Promise<string | null> {
+    const log = this.logger.forSource('plugin-settings');
+    const folder = this.kineticFolder();
+    try {
+      // A note that appears between the check and the create is retried under the next name.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const path = newInstructionsNotePath(folder, (candidate) => this.vaultPort.findIgnoringCase(candidate) !== null);
+        if ((await this.vaultPort.createIfAbsent(path, '')) === 'exists') continue;
+        log.info('Instructions note created', { path });
+        await this.app.workspace.openLinkText(path, '', false);
+        return path;
+      }
+      throw new Error('No free name for a new instructions note');
+    } catch (error) {
+      log.error('A new instructions note could not be created', { folder }, error);
+      new Notice('Kinetic could not create the instructions note. See the log for details.');
+      return null;
+    }
   }
 
   /** What the chat view needs from the plugin: closures read per call, so the view sees later changes (ChatViewHost). */
@@ -933,6 +958,13 @@ export default class CopilotPlugin extends Plugin {
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),
       checkFolders: (entries) => effectiveFolders(entries, { normalize: (path) => this.vaultPort.normalize(path), configDir: this.vaultPort.configDir, kineticFolder: this.kineticFolder() }),
+      kineticFolder: {
+        check: (raw) => effectiveKineticFolder(raw, this.vaultPort),
+        instructionsFolderExists: () => this.vaultPort.stat(instructionsFolderOf(this.kineticFolder()))?.type === 'folder',
+        previewNotes: () => this.previewInstructionNotes(),
+        newInstructionsNote: () => this.createInstructionsNote(),
+        openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
+      },
       log: this.logger.forSource('runtime-connection'),
       environmentVariables: {
         available: () => this.secrets?.available ?? false,

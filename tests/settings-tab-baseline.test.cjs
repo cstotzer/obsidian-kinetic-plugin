@@ -61,6 +61,8 @@ async function loadPlugin(initial, { listModels = async () => models } = {}) {
   plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
   plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
   plugin.app = { vault: { configDir: '.obsidian' }, workspace: { getLeavesOfType: () => [] } };
+  // The Kinetic folder section lists notes through the vault port (instruction-notes).
+  plugin.obsidianVault = require('./helpers/fake-vault.cjs').fakeVault({});
   plugin.availableModels = [];
   plugin.runtime = stubRuntime({ listModels: (...args) => listModels(...args) });
   await plugin.loadSettings();
