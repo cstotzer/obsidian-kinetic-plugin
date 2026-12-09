@@ -8,6 +8,8 @@ const { loadSource } = require('./helpers/load-source.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const clients = [];
+/** The fake SDK session's `rpc`: its tool list is CopilotClient.offered. */
+const fakeRpc = () => ({ tools: { getCurrentMetadata: async () => ({ tools: CopilotClient.offered }) } });
 class CopilotClient {
   constructor(options) {
     this.options = options;
@@ -36,13 +38,14 @@ class CopilotClient {
   }
   async createSession(config) {
     this.calls.push('createSession');
+    CopilotClient.lastConfig = config;
     if (CopilotClient.sessionError) throw CopilotClient.sessionError;
-    return { config };
+    return { config, rpc: fakeRpc() };
   }
   async resumeSession(id, config) {
     this.calls.push('resumeSession');
     if (CopilotClient.sessionError) throw CopilotClient.sessionError;
-    return { id, config };
+    return { id, config, rpc: fakeRpc() };
   }
   async deleteSession(id) {
     this.calls.push(`deleteSession ${id}`);
@@ -57,6 +60,9 @@ class CopilotClient {
   }
 }
 CopilotClient.startError = null;
+/** The tool list every fake session reports. */
+CopilotClient.offered = [{ name: 'lexical_code_search' }, { name: 'itprobe-echo_text', mcpServerName: 'itprobe' }];
+CopilotClient.lastConfig = null;
 CopilotClient.nextChild = null;
 CopilotClient.holdStart = null;
 /** When set, createSession and resumeSession reject with it (github-mcp-asks, task 1.2). */
@@ -371,6 +377,52 @@ test('log: the tool filter at debug per session, and the hook decisions at debug
   assert.ok(after.includes('debug Hook: task → ask'));
   assert.ok(after.includes('debug Hook: sql → allow'));
   assert.ok(after.includes('info Decision: hook sql → allowed by hook'));
+});
+
+// ── Unknown tools (block-unknown-cli-tools, task 3.3; ADR 0041) ──
+
+const VAULT_TOOL = { name: 'vault_read_note', description: 'Reads a note.', parameters: {}, execute: async () => ({ ok: true, forModel: '' }) };
+const ask = (hook, toolName) => hook({ toolName, toolArgs: {}, toolCallId: `call-${toolName}` }, { sessionId: 's' });
+
+test('a created and a resumed chat session deny an unknown tool and let plugin and MCP tools through', async () => {
+  const { runtime, entries } = await permissionRuntime();
+  const options = { kind: 'chat', model: 'auto', systemMessage: 'sys', tools: [VAULT_TOOL] };
+  for (const session of [await runtime.createSession(options), await runtime.resumeSession('s-8', options)]) {
+    const hook = session.sdk.config.hooks.handlers.onPreToolUse;
+    assert.deepEqual(await ask(hook, 'lexical_code_search'), { permissionDecision: 'deny', permissionDecisionReason: TOOL_NOT_AVAILABLE_FEEDBACK });
+    assert.equal(await ask(hook, 'vault_read_note'), undefined);
+    assert.equal(await ask(hook, 'itprobe-echo_text'), undefined);
+  }
+  // The warning is once per session.
+  assert.equal(entries.filter((e) => e.level === 'warn' && e.source === 'tool-permissions' && e.text === 'Denied a tool the plugin does not know: lexical_code_search').length, 2);
+});
+
+test('a denied unknown tool reaches the session\'s listeners as a failed ending', async () => {
+  const { runtime } = await permissionRuntime();
+  const session = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  session.sdk.on = () => () => {};
+  const events = [];
+  session.on((event) => events.push(event));
+  await ask(session.sdk.config.hooks.handlers.onPreToolUse, 'lexical_code_search');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'tool-ending');
+  assert.equal(events[0].toolCallId, 'call-lexical_code_search');
+  assert.equal(events[0].ending, 'failed');
+  assert.equal(events[0].reason, 'not available in this plugin');
+  assert.equal(events[0].reasonCode, 'unknown-tool');
+});
+
+test('the hook of a chat session whose create failed denies an MCP name and keeps the built-ins', async () => {
+  const { runtime } = await permissionRuntime();
+  CopilotClient.sessionError = new Error('create failed');
+  try {
+    await assert.rejects(runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' }), /create failed/);
+  } finally {
+    CopilotClient.sessionError = null;
+  }
+  const hook = CopilotClient.lastConfig.hooks.handlers.onPreToolUse;
+  assert.equal((await ask(hook, 'itprobe-echo_text')).permissionDecision, 'deny');
+  assert.equal(await ask(hook, 'web_fetch'), undefined);
 });
 
 // ── Managed ask rules (github-mcp-asks, task 1.2; design.md Decisions 2 and 4) ──

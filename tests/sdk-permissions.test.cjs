@@ -10,6 +10,8 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 const permissions = loadSource('adapters/sdk/permissions.ts');
 const { toAsk, toDecision, availableToolsFor, excludedToolsFor, CHAT_AVAILABLE_TOOLS, createPreToolUseHook, createPermissionHandler } = permissions;
 const { TOOL_NOT_AVAILABLE_FEEDBACK } = loadSource('core/permissions/feedback.ts');
+const { KnownTools } = loadSource('core/permissions/known-tools.ts');
+const { chatStaticToolNames } = permissions;
 
 const fixture = (name) => require(`./fixtures/permission-requests/${name}.json`);
 const askFor = (name) => {
@@ -200,13 +202,17 @@ test('managedPolicyFor: chat gets the ask rules as a copy; action gets no policy
 
 // ── Hook ───────────────────────────────────────────────────────────────────
 
-function hookSetup({ noteThrows = false, debugThrows = false } = {}) {
+const MCP_TOOL = { name: 'itprobe-echo_text', mcpServer: 'itprobe' };
+
+function hookSetup({ noteThrows = false, debugThrows = false, offered = [MCP_TOOL, { name: 'lexical_code_search' }], pluginTools = ['vault_read_note'], checkThrows = false } = {}) {
   const { logger, entries } = recordingLogger('debug');
   const log = logger.forSource('tool-permissions');
   if (debugThrows) log.debug = () => { throw new Error('log broken'); };
   const notes = [];
-  const broker = { noteHookDecision: (tool, decision, toolCallId) => { notes.push(toolCallId === undefined ? [tool, decision] : [tool, decision, toolCallId]); if (noteThrows) throw new Error('note broken'); } };
-  return { hook: createPreToolUseHook(broker, log), notes, entries };
+  const broker = { noteHookDecision: (...args) => { while (args[args.length - 1] === undefined) args.pop(); notes.push(args); if (noteThrows) throw new Error('note broken'); } };
+  const known = new KnownTools({ statics: chatStaticToolNames(pluginTools), read: async () => offered, log });
+  if (checkThrows) known.check = async () => { throw new Error('check broken'); };
+  return { hook: createPreToolUseHook(broker, log, known), notes, entries };
 }
 const input = (toolName, extra = {}) => ({ toolName, toolArgs: {}, sessionId: 's', timestamp: new Date(0), workingDirectory: '/w', ...extra });
 
@@ -248,6 +254,52 @@ test('a hook whose note throws still answers', async () => {
   const { hook } = hookSetup({ noteThrows: true });
   // sql: the note throws inside the try → the catch path: no opinion for a tool other than task.
   assert.equal(await hook(input('sql'), { sessionId: 's' }), undefined);
+});
+
+test('the static names: the filter\'s built-ins, the todo tools and the plugin tools', () => {
+  assert.deepEqual([...chatStaticToolNames(['vault_read_note'])].sort(), [
+    'list_agents', 'read_agent', 'sql', 'task', 'update_todo', 'vault_read_note', 'web_fetch', 'write_agent',
+  ]);
+});
+
+test('a tool the plugin does not know is denied, told to the agent and noted with its call id', async () => {
+  const { hook, notes, entries } = hookSetup();
+  assert.deepEqual(await hook(input('lexical_code_search', { toolCallId: 'call-1', toolArgs: { query: 'secret query' } }), { sessionId: 's' }),
+    { permissionDecision: 'deny', permissionDecisionReason: TOOL_NOT_AVAILABLE_FEEDBACK });
+  assert.deepEqual(notes, [['lexical_code_search', 'deny', 'call-1', 'unknown-tool']]);
+  assert.deepEqual(entries.map((e) => `${e.level} ${e.text}`), [
+    'warn Denied a tool the plugin does not know: lexical_code_search',
+    'debug Hook: lexical_code_search → deny',
+  ]);
+});
+
+test('known tools get no opinion: a built-in of the filter, a plugin tool, an MCP tool of the list', async () => {
+  const { hook, notes, entries } = hookSetup();
+  for (const name of ['web_fetch', 'read_agent', 'vault_read_note', 'itprobe-echo_text']) {
+    assert.equal(await hook(input(name), { sessionId: 's' }), undefined, name);
+  }
+  assert.deepEqual(notes, []);
+  assert.ok(!entries.some((e) => e.level === 'warn'));
+});
+
+test('with an unreadable list an MCP tool is denied; web_fetch and plugin tools are not', async () => {
+  const { hook } = hookSetup({ offered: null });
+  assert.equal((await hook(input('itprobe-echo_text'), { sessionId: 's' })).permissionDecision, 'deny');
+  assert.equal(await hook(input('web_fetch'), { sessionId: 's' }), undefined);
+  assert.equal(await hook(input('vault_read_note'), { sessionId: 's' }), undefined);
+});
+
+test('a throwing hook denies a name not known without the list, and no static name but task', async () => {
+  const { hook, notes } = hookSetup({ checkThrows: true });
+  assert.deepEqual(await hook(input('itprobe-echo_text', { toolCallId: 'call-2' }), { sessionId: 's' }),
+    { permissionDecision: 'deny', permissionDecisionReason: TOOL_NOT_AVAILABLE_FEEDBACK });
+  assert.deepEqual(notes, [['itprobe-echo_text', 'deny', 'call-2']]);
+  assert.equal(await hook(input('web_fetch'), { sessionId: 's' }), undefined);
+});
+
+test('an unknown tool stays denied when noting it fails', async () => {
+  const { hook } = hookSetup({ noteThrows: true });
+  assert.equal((await hook(input('lexical_code_search'), { sessionId: 's' })).permissionDecision, 'deny');
 });
 
 // ── Handler ────────────────────────────────────────────────────────────────

@@ -24,7 +24,7 @@ export interface EndingInfo {
 /** A fixed token for the `Tool ending` log line; never display text. */
 export type EndingReasonCode =
   | 'excluded' | 'unknown' | 'action-session' | 'refused'
-  | 'plugin-error' | 'hook-error' | 'tool-failed'
+  | 'plugin-error' | 'hook-error' | 'unknown-tool' | 'tool-failed'
   | 'cancelled' | 'turn-ended' | 'closed' | 'left' | 'render-failed';
 
 /** The row's short reason is cut here. */
@@ -59,6 +59,7 @@ export const DETAIL_NO_COMMENT = 'No comment.';
 export const REASON_CARD_NOT_SHOWN = 'card could not be shown';
 export const DETAIL_CARD_NOT_SHOWN = 'The approval request could not be shown, so the call was denied.';
 export const REASON_FAILED_INSIDE = 'failed inside the plugin';
+export const REASON_NOT_AVAILABLE = 'not available in this plugin';
 export const REASON_UNKNOWN_ENDING = 'ended without a known reason';
 export const REASON_FAILED = 'failed';
 
@@ -110,6 +111,11 @@ export function endingFromRule(reason: DenyRuleReason, feedback: string): Ending
 /** The plugin denied the call by failing (deciding threw, the hook threw). */
 export function pluginFailure(detail?: string): EndingInfo {
   return { ending: 'failed', reason: REASON_FAILED_INSIDE, ...(detail !== undefined ? { detail } : {}) };
+}
+
+/** The pre-tool hook refused a tool the plugin does not know (ADR 0041): on purpose, but the call ends as failed. */
+export function unknownTool(detail: string): EndingInfo {
+  return { ending: 'failed', reason: REASON_NOT_AVAILABLE, detail };
 }
 
 /** A plugin tool's result: a failure is *refused* when the tool says so, else *failed*; null for a success. */

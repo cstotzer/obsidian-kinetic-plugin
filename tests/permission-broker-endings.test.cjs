@@ -60,6 +60,12 @@ test('the hook\'s denial (the hook threw): failed inside the plugin, hook-error,
   assert.deepEqual({ ...ended[0], detail: undefined }, { toolCallId: 'c1', kind: 'hook', ending: 'failed', reasonCode: 'hook-error', reason: 'failed inside the plugin', detail: undefined });
 });
 
+test('the hook\'s denial of a tool the plugin does not know: failed, not available in this plugin, unknown-tool', () => {
+  const { broker, ended } = makeBroker();
+  broker.noteHookDecision('lexical_code_search', 'deny', 'c1', 'unknown-tool');
+  assert.deepEqual(ended, [{ toolCallId: 'c1', kind: 'hook', ending: 'failed', reasonCode: 'unknown-tool', reason: 'not available in this plugin', detail: feedback.TOOL_NOT_AVAILABLE_FEEDBACK }]);
+});
+
 test('no ended event for an allow, a covered call or a card (open, answered or denied by denyOpen)', async () => {
   const { broker, ended } = makeBroker();
   await broker.handle(ask('custom-tool', 'vault_read_note'));
