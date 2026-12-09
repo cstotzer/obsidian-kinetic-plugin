@@ -72,6 +72,8 @@ export class Conversations {
     // A current conversation without messages is the new one (conversation-delete, Decision 6).
     const current = this.current();
     if (current && ownMessages(current).length === 0) {
+      // It takes the default agent as a new one would (agent-picker); its model is kept unless that agent sets one.
+      if (this.applyNewDefaults(current)) void this.save(current.id);
       this.show(current);
       new Notice('New conversation started');
       return;
@@ -79,6 +81,22 @@ export class Conversations {
     void this.leave('new-conversation');
     this.addEmptyThread();
     new Notice('New conversation started');
+  }
+
+  /** An empty conversation reused as the new one gets "Default agent" and that agent's offered `model`; true when it changed. */
+  private applyNewDefaults(thread: ChatThread): boolean {
+    const { agent, model } = this.deps.newConversation();
+    let changed = false;
+    if (thread.agent !== agent) {
+      if (agent === undefined) delete thread.agent;
+      else thread.agent = agent;
+      changed = true;
+    }
+    if (model !== undefined && thread.model !== model) {
+      thread.model = model;
+      changed = true;
+    }
+    return changed;
   }
 
   /** Adds an empty conversation, shows it and saves it. */
