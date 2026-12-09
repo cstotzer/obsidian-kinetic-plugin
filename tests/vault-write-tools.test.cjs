@@ -494,6 +494,25 @@ test('kinetic: edit and create in the Kinetic folder are refused, naming the fol
   assert.ok(!t.logText().includes('warn Path refused (kinetic folder)'), t.logText());
 });
 
+test('kinetic: a link into the folder is refused by the Kinetic-folder rule, naming the folder, and logged at debug (instruction-notes verify 6.5)', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': PLAN, 'Kinetic/instructions/House rules.md': 'rules' } });
+  const created = await create(t, { path: '[[Kinetic/instructions/New]]', content: 'x' });
+  assert.equal(created.ok, false);
+  assert.equal(created.reason, 'refused: kinetic folder');
+  assert.match(created.forModel, /`Kinetic` holds the user's agent configuration/);
+  assert.equal(t.vault.stat('Kinetic/instructions/New.md'), null);
+  const edited = await edit(t, { path: '[[House rules]]', old_text: 'rules', new_text: 'other' });
+  assert.equal(edited.reason, 'refused: kinetic folder');
+  assert.match(edited.forModel, /`Kinetic` holds the user's agent configuration/);
+  assert.ok(!edited.forModel.includes('Kinetic/instructions/House rules'), edited.forModel);
+  const named = await create(t, { path: '[[House rules]]', content: 'x' });
+  assert.equal(named.ok, false);
+  assert.match(named.forModel, /`Kinetic` holds the user's agent configuration/);
+  assert.ok(!/may not reach/.test(named.forModel), named.forModel);
+  assert.ok(!t.logText().includes('warn Path refused (kinetic folder)'), t.logText());
+  assert.match(t.logText(), /debug Path refused \(kinetic folder\): vault_create_note \[\[Kinetic\/instructions\/New\]\] → Kinetic\/instructions\/New\.md/);
+});
+
 test('kinetic: an opened part can be edited, the rest of the folder cannot', async () => {
   const t = setup({ notes: { 'Kinetic/instructions/House rules.md': 'rules', 'Kinetic/agents/W.md': 'w' }, folders: ['Kinetic/instructions'] });
   assert.equal((await edit(t, { path: 'Kinetic/instructions/House rules.md', old_text: 'rules', new_text: 'other' })).ok, true);

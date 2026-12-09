@@ -110,11 +110,11 @@ test('a path outside the instruction notes changes nothing, also if a batch carr
   assert.deepEqual(entries, []);
 });
 
-test('empty notes are not got: editing one is no marker; an unreadable and a left-out note are got', () => {
+test('every note the session found is got, also an empty one: editing it is a change (instruction-notes verify 6.4)', () => {
   const { changes, watch, markers } = setup();
   changes.begin('t', [{ path: 'Kinetic/instructions/Draft.md', size: 0, status: 'empty' }, { path: AGENTS, size: 0, status: 'unreadable' }, { path: RULES, size: 30000, status: 'left-out' }]);
   watch.deliver([{ event: 'modify', path: 'Kinetic/instructions/Draft.md' }, { event: 'modify', path: AGENTS }, { event: 'modify', path: RULES }]);
-  assert.deepEqual(markers(), { [AGENTS]: 'changed', [RULES]: 'changed' });
+  assert.deepEqual(markers(), { 'Kinetic/instructions/Draft.md': 'changed', [AGENTS]: 'changed', [RULES]: 'changed' });
 });
 
 test('every open session has its own record; a new session starts clean; a closed one is gone', () => {

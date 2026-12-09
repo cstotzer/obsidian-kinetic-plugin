@@ -29,6 +29,11 @@ test('view: empty notes are not listed, markers are attached, added notes follow
   ]);
 });
 
+test('view: an empty note that changed since the session started is listed with its marker (instruction-notes verify 6.4)', () => {
+  const view = instructionsView('session', [entry('AGENTS.md', 5), entry('Kinetic/instructions/Draft.md', 0, 'empty')], new Map([['Kinetic/instructions/Draft.md', 'changed']]));
+  assert.deepEqual(view.notes.map((n) => [n.path, n.status, n.changed ?? null]), [['AGENTS.md', 'used', null], ['Kinetic/instructions/Draft.md', 'used', 'changed']]);
+});
+
 test('row: "Instructions:" then each note as a link with its shortest label, never .md or a path', () => {
   const { el } = rowFor(instructionsView('preview', [entry('AGENTS.md', 5), entry('Kinetic/instructions/House rules.md', 9)], new Map()));
   assert.ok(el.classes.has('kinetic-instructions-row'));

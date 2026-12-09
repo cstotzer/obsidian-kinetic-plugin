@@ -1,6 +1,7 @@
 // The value the chat's "Instructions:" row shows (instruction-notes, design.md Q4):
 // the notes of the open session, or of a preview read, with the markers of the
-// changes since the session started. Empty notes are not in the row.
+// changes since the session started. Empty notes are not in the row, unless one
+// changed since the session started (a new session would read it).
 
 import type { InstructionChange } from './instruction-changes';
 import type { InstructionNoteEntry } from './instruction-notes';
@@ -32,8 +33,11 @@ export function instructionsView(
   const listed = new Set<string>();
   for (const note of notes) {
     listed.add(note.path);
-    if (note.status === 'empty') continue;
     const changed = changes.get(note.path);
+    if (note.status === 'empty') {
+      if (changed) rows.push({ path: note.path, size: 0, status: 'used', changed });
+      continue;
+    }
     rows.push({ path: note.path, size: note.size, status: note.status, ...(changed ? { changed } : {}) });
   }
   const added = [...changes].filter(([path]) => !listed.has(path)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

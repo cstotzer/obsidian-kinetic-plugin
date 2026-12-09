@@ -21,7 +21,7 @@ export function isInstructionPath(path: string, kineticFolder: string): boolean 
 }
 
 interface Record {
-  /** The notes the session found (used, left out or unreadable): a change to one of them is `changed` or `removed`. */
+  /** The notes the session found (used, left out, unreadable or empty): a change to one of them is `changed` or `removed`. */
   got: Set<string>;
   changes: Map<string, InstructionChange>;
 }
@@ -46,7 +46,7 @@ export class InstructionChanges {
 
   /** A session of `threadId` started with `notes`: a fresh record, no markers. */
   begin(threadId: string, notes: readonly InstructionNoteEntry[]): void {
-    this.records.set(threadId, { got: new Set(notes.filter((n) => n.status !== 'empty').map((n) => n.path)), changes: new Map() });
+    this.records.set(threadId, { got: new Set(notes.map((n) => n.path)), changes: new Map() });
   }
 
   /** The session of `threadId` closed: its record is gone. */
