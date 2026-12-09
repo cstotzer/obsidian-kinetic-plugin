@@ -2017,3 +2017,18 @@ test('agent: without an agentSnapshot every conversation runs with "Chat" (a sto
   assert.equal('selectedAgent' in runtime.created[0], false);
   assert.equal(t.agent, 'researcher');
 });
+
+// writable-folders 1.1: a note agent has no tool objects of its own; it names tools of the session, so its write calls run the session's handlers (and so its write scope).
+test('note agents: a write tool in a note agent\'s list is the session\'s one tool of that name, so delegation shares its handler', async () => {
+  const writer = noteAgent('writer', ['vault_read_note', 'vault_create_note', 'vault_edit_note']);
+  const tools = [readTool('vault_read_note'), { name: 'vault_create_note', access: 'write', handler: async () => ({ ok: true, text: 'create' }) }, { name: 'vault_edit_note', access: 'write', handler: async () => ({ ok: true, text: 'edit' }) }];
+  const { manager, runtime } = setup({ agents: () => [writer], tools: () => tools, agentBuiltinTools: BUILTINS });
+  await manager.getOrCreateSession(thread('shared'));
+  const [options] = runtime.created;
+  assert.deepEqual(options.agents[0].tools, ['vault_read_note', 'vault_create_note', 'vault_edit_note']);
+  for (const name of options.agents[0].tools) {
+    const same = options.tools.filter((tool) => tool.name === name);
+    assert.equal(same.length, 1, `${name} is offered once`);
+    assert.equal(same[0], tools.find((tool) => tool.name === name), `${name} is the plugin's own object`);
+  }
+});

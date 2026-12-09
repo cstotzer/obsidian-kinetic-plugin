@@ -519,3 +519,28 @@ test('kinetic: an opened part can be edited, the rest of the folder cannot', asy
   const refused = await edit(t, { path: 'Kinetic/agents/W.md', old_text: 'w', new_text: 'x' });
   assert.equal(refused.reason, 'refused: allowed');
 });
+
+// ── writable-folders 1.1: the read scope narrows writes today (baseline) ─────
+
+test('allowed folders: an edit inside an allowed folder applies, one in another folder is refused "allowed", nothing written there', async () => {
+  const t = setup({ notes: { 'Projects/Plan.md': PLAN, 'Archive/Old.md': PLAN }, folders: ['Projects'] });
+  const inside = await edit(t, { path: 'Projects/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' });
+  assert.equal(inside.ok, true);
+  assert.equal(t.vault.textOf('Projects/Plan.md'), '# Plan\nStatus: final\n');
+  const outside = await edit(t, { path: 'Archive/Old.md', old_text: 'Status: draft', new_text: 'Status: final' }, 'c2');
+  assert.equal(outside.ok, false);
+  assert.equal(outside.reason, 'refused: allowed');
+  assert.equal(t.vault.textOf('Archive/Old.md'), PLAN);
+});
+
+test('allowed folders: with every entry ignored, an edit and a create are refused "allowed" and nothing is written', async () => {
+  const t = setup({ folders: ['../outside', '.obsidian'] });
+  const edited = await edit(t);
+  assert.equal(edited.reason, 'refused: allowed');
+  assert.match(edited.forModel, /every entry in "Allowed folders" is invalid/);
+  const created = await create(t, { path: 'VT/New.md', content: 'x' });
+  assert.equal(created.reason, 'refused: allowed');
+  assert.deepEqual(t.vault.writes, []);
+  assert.equal(t.vault.stat('VT/New.md'), null);
+  assert.equal(t.tools.journal.size, 0);
+});
