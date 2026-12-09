@@ -89,9 +89,4 @@ CI (`.github/workflows/ci.yml`) checks every pull request: version checks, lint,
 
 Pull requests that bump `@microsoft/copilot-sdk` or `obsidian` also get a risk comment from Claude (`.github/workflows/bump-review.yml`). It is advice: act on it, but it does not replace the integration tests.
 
-`.github/workflows/release.yml` runs CI first, then releases `main.js`, `manifest.json` and `styles.css`:
-
-- **Stable** (`x.y.z`): merge a version-bump PR into `main`; the release is a draft to edit and publish. A hotfix is bumped on `hotfix/x.y.z` and run by hand there.
-- **Pre-release for BRAT** (`x.y.z-beta.N`): run the workflow by hand on `main` or any branch with the version. It goes only into the released `manifest.json`; a new number for every build.
-- The repo carries only stable versions. `0.0.0` is the placeholder until the first release; pushing it releases nothing.
-- A bump changes `package.json`, `package-lock.json`, `manifest.json` and `versions.json` together (`.github/scripts/check-versions.mjs` checks them). Do not bump versions inside OpenSpec changes.
+BRAT pre-releases first (`x.y.z-beta.N`), community plugin list later. **Every change's PR bumps the version semantically** (pre-1.0: a feature raises the minor, a fix the patch) in `package.json`, `package-lock.json`, `manifest.json` and `versions.json`, on its own branch, as the last commit before the PR, and reports the new version; the change's ARCHIVE does it, not APPLY or VERIFY. A BRAT beta (`x.y.z-beta.N`, the next stable version plus `-beta.N`) is cut from the branch **before** the bump with the Release workflow; a fix found after the bump reverts the bump, is fixed, gets the next beta and is bumped again. `main` only ever carries a stable version (`0.0.0` until the first one); a beta's version lives only in the released `manifest.json`. Merging a bump into `main` creates a draft release that the maintainer publishes. How to cut a beta, hotfixes and the repository settings: `docs/ci-and-releases.md`.
