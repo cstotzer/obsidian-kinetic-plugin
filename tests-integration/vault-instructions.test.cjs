@@ -165,6 +165,31 @@ test('vault-instructions-note canary: organizationText reaches the model and sta
     }
   });
 
+  // instruction-notes (design.md Q1): several notes in one organizationText, each under a heading
+  // with its link, after one intro line. Built here by hand; APPLY switches it to the core
+  // function and adds the budget case (tasks.md 3.3).
+  await t.test('instruction-notes: two notes in the planned format both reach the model', async () => {
+    const start = canary();
+    const end = canary();
+    const text = [
+      'The user keeps standing instructions as notes in the vault. Each note below starts with a heading that links to it; follow them in this order. Notes in `Kinetic/` are not available to the vault tools; do not try to read them.',
+      '## [[AGENTS]]',
+      `Always start every reply with the single word ${start} on its own first line.`,
+      '## [[Kinetic/instructions/House rules]]',
+      instruction(end),
+    ].join('\n\n');
+    const session = await client.createSession(config(text));
+    created.push(session.sessionId);
+    try {
+      const { text: reply } = await turn(session, PROMPT);
+      t.diagnostic(`two notes: ${JSON.stringify(reply)}`);
+      assert.match(reply, new RegExp(`^\\s*${start}`), 'the first note did not reach the model');
+      assert.match(reply, new RegExp(`${end}\\s*$`), 'the second note did not reach the model');
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
+  });
+
   for (const id of created) await client.deleteSession(id).catch(() => {});
 });
 
