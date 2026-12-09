@@ -3,11 +3,13 @@
 // and "Allowed folders". The ignored
 // entries and, when every entry is ignored, a warning show under the field
 // and update while the user types; the list saves when the field loses focus.
+// They sit in the field's description, so inside its card (instruction-notes 6.7).
 
 import { Setting } from 'obsidian';
 import { folderEntries, vaultToolsTabSection } from '../../core/vault-tools/settings';
 import type { EffectiveFolders } from '../../core/vault-tools/scope';
 import type { SettingsTabSection } from './context';
+import { appendInlineCode } from './inline-code';
 
 export const VAULT_WRITE_TOGGLE_DESCRIPTION =
   'Agents in the chat always read, list and search your notes, only within "Allowed folders". '
@@ -50,7 +52,7 @@ export const vaultToolsSettingsSection: SettingsTabSection = {
       });
 
     let typed = vaultTools.vaultToolsFolders.join('\n');
-    new Setting(containerEl)
+    const foldersSetting = new Setting(containerEl)
       .setName('Allowed folders')
       .setDesc(ALLOWED_FOLDERS_DESCRIPTION)
       .addTextArea((area) => {
@@ -69,14 +71,14 @@ export const vaultToolsSettingsSection: SettingsTabSection = {
       });
 
     // Under the field: the ignored entries, and the warning when nothing is left.
-    const notes = containerEl.createDiv({ cls: 'kinetic-vault-tools-folder-notes' });
+    const notes = foldersSetting.descEl.createDiv({ cls: 'kinetic-vault-tools-folder-notes' });
     const showNotes = () => {
       notes.empty();
       const folders = context.checkFolders(linesOf(typed));
       const ignored = ignoredText(folders);
-      if (ignored) notes.createDiv({ cls: 'setting-item-description', text: ignored });
+      if (ignored) notes.createDiv({ text: ignored });
       const opens = kineticEntriesText(folders);
-      if (opens) notes.createDiv({ cls: 'setting-item-description', text: opens });
+      if (opens) appendInlineCode(notes.createDiv(), opens);
       if (folders.hadEntries && folders.folders.length === 0 && folders.kinetic.length === 0) notes.createDiv({ cls: 'mod-warning', text: NO_FOLDER_WARNING });
     };
     showNotes();

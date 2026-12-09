@@ -18,8 +18,10 @@ class Notice {
 
 // Settings tab controls, by setting name.
 const controls = [];
+/** A DOM block that takes children and text and records nothing. */
+const fakeBlock = () => ({ empty() {}, createDiv: () => fakeBlock(), createEl: () => fakeBlock(), appendText() {} });
 class Setting {
-  constructor() { this.settingEl = { style: {} }; this.name = ''; }
+  constructor() { this.settingEl = { style: {} }; this.descEl = fakeBlock(); this.name = ''; }
   setName(name) { this.name = name; return this; }
   setDesc() { return this; }
   setHeading() { return this; }
@@ -159,8 +161,7 @@ async function openChat(plugin) {
 async function settingsTab(plugin) {
   controls.length = 0;
   const tab = plugin.createSettingTab();
-  const block = () => ({ empty() {}, createDiv: () => block(), createEl: () => block() });
-  tab.containerEl = block();
+  tab.containerEl = fakeBlock();
   tab.display();
   return (kind, name, index = 0) => controls.filter((c) => c.kind === kind && c.name === name)[index];
 }

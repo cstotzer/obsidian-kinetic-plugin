@@ -3,12 +3,15 @@
 // instruction notes a new session would get with their size and status, the budget
 // line, the line for a missing folder, and the one call-to-action button "New
 // instructions note". The notes come from the same preview read as the chat's row.
+// Every line sits in a setting's description, so inside its card (VERIFY-3, 6.7), and
+// text between backticks shows as inline code.
 
 import { Setting } from 'obsidian';
 import { INSTRUCTIONS_BUDGET, formatCount, type InstructionNoteEntry, type InstructionStatus } from '../../core/chat-session/instruction-notes';
 import { instructionsFolderOf, type EffectiveKineticFolder } from '../../core/kinetic-folder/folder';
 import { KINETIC_FOLDER_DEFAULT, kineticFolderTabSection } from '../../core/kinetic-folder/settings';
 import type { SettingsTabSection } from './context';
+import { appendInlineCode } from './inline-code';
 
 export const KINETIC_FOLDER_DESCRIPTION =
   'The folder that holds your agent configuration: instruction notes in its `instructions` folder. '
@@ -47,9 +50,8 @@ export const kineticFolderSettingsSection: SettingsTabSection = {
     const kinetic = context.kineticFolder;
 
     let typed = settings.kineticFolder;
-    new Setting(containerEl)
+    const folderSetting = new Setting(containerEl)
       .setName('Kinetic folder')
-      .setDesc(KINETIC_FOLDER_DESCRIPTION)
       .addText((text) => {
         text.setPlaceholder(KINETIC_FOLDER_DEFAULT).setValue(typed).onChange((value) => {
           typed = value;
@@ -63,20 +65,21 @@ export const kineticFolderSettingsSection: SettingsTabSection = {
         });
       });
 
-    const invalidEl = containerEl.createDiv({ cls: 'kinetic-kinetic-folder-invalid' });
+    appendInlineCode(folderSetting.descEl, KINETIC_FOLDER_DESCRIPTION);
+    const invalidEl = folderSetting.descEl.createDiv({ cls: 'kinetic-kinetic-folder-invalid' });
     const showInvalid = () => {
       invalidEl.empty();
       const line = invalidKineticFolderText(kinetic.check(typed));
-      if (line) invalidEl.createDiv({ cls: 'setting-item-description mod-warning', text: line });
+      if (line) appendInlineCode(invalidEl.createDiv({ cls: 'mod-warning' }), line);
     };
     showInvalid();
 
     // The notes a new session would get: read once per render, drawn when the read returns.
-    const notesEl = containerEl.createDiv({ cls: 'kinetic-instruction-notes' });
+    const notesEl = new Setting(containerEl).setName('Instruction notes').descEl.createDiv({ cls: 'kinetic-instruction-notes' });
     void kinetic.previewNotes().then((result) => {
       notesEl.empty();
       for (const note of result.notes) {
-        const item = notesEl.createDiv({ cls: 'setting-item-description kinetic-instruction-note-item' });
+        const item = notesEl.createDiv({ cls: 'kinetic-instruction-note-item' });
         const link = item.createEl('a', { cls: 'internal-link', text: nameOf(note.path), attr: { href: note.path } });
         link.addEventListener('click', (event) => {
           event.preventDefault();
@@ -84,8 +87,8 @@ export const kineticFolderSettingsSection: SettingsTabSection = {
         });
         item.createSpan({ text: ` ${noteStatusText(note)}` });
       }
-      notesEl.createDiv({ cls: 'setting-item-description kinetic-instruction-budget', text: budgetLineText(result.used) });
-      if (!kinetic.instructionsFolderExists()) notesEl.createDiv({ cls: 'setting-item-description', text: missingFolderText(kinetic.check(settings.kineticFolder).folder) });
+      notesEl.createDiv({ cls: 'kinetic-instruction-budget', text: budgetLineText(result.used) });
+      if (!kinetic.instructionsFolderExists()) appendInlineCode(notesEl.createDiv(), missingFolderText(kinetic.check(settings.kineticFolder).folder));
     }).catch((error: unknown) => context.log.error('The instruction notes could not be listed', error));
 
     new Setting(containerEl)
