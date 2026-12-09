@@ -28,7 +28,7 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 ## 5. Checks
 
 - [x] 5.1 `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` all pass; record the counts here. APPLY-1 (2026-12-10, on `main` at `a0fa672`, rebased): `npm test` 2881 tests, 2881 pass, 0 fail (2834 before this change); `npm run lint` clean; `npm run typecheck` clean; `npm run build:release` complete. No integration test (the write scope is plugin code).
-- [ ] 5.2 UI checks in the dev Obsidian (VERIFY; AGENTS.md "Manual checks in Obsidian", `obsidian-ui` MCP, its own port if another dev instance runs), screenshots `.ui-checks/writable-folders-<step>.png`, steps and results recorded here:
+- [x] 5.2 UI checks in the dev Obsidian (VERIFY; AGENTS.md "Manual checks in Obsidian", `obsidian-ui` MCP, its own port if another dev instance runs), screenshots `.ui-checks/writable-folders-<step>.png`, steps and results recorded here:
   1. `settings`: the "Vault tools" section shows "Writable folders" under "Allowed folders" with its description.
   2. `ignored`: "Allowed folders" `Wiki/test`, "Writable folders" `Wiki/test/pages` and `Archive`: the line lists `Archive (outside the allowed folders)`; typing `Archive` into "Allowed folders" without leaving it removes the line.
   3. `warning`: "Writable folders" only `Archive` with "Allowed folders" `Wiki/test`: the warning shows.
@@ -36,7 +36,21 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
   5. `empty`: clear "Writable folders": an edit in `Wiki/test/raw` applies again (the old behaviour); decline it.
   6. Log: the `vault-tools` warn line `Path refused (writable): vault_edit_note Wiki/test/raw/…` in the log file, with no note text; `browser_console_messages` shows no errors.
   (human): none expected.
-- [ ] 5.3 Known gaps: confirm the list at the top of this file (fixed, partly fixed, applies, found) against what APPLY and VERIFY found, so the register can be updated after the merge.
+
+  VERIFY-1 (2026-12-10, head `a97dcf7`): dev Obsidian 1.15.1 on port 9222 (`npm run dev:obsidian -- start`, `npm run build`, `-- reload`), dev vault `data-engineering-wiki-main`, `obsidian-ui` MCP; settings opened with `app.setting.open()`/`openTabById('kinetic')` (a separate settings window), fields filled with `browser_type`, saved by clicking the other field (blur); `data.json` read after each save. Scratch notes `Wiki/test/raw/Source.md` ("Status: draft") and the empty folder `Wiki/test/pages`, created on disk. Model Claude Haiku 5.5.
+  1. `settings` (`.ui-checks/writable-folders-settings.png`): "Writable folders" under "Allowed folders", description and placeholder as in D5. Pass.
+  2. `ignored` (`writable-folders-ignored.png`, `writable-folders-ignored-typing.png`): "Allowed folders" `Wiki/test`, "Writable folders" `Wiki/test/pages` + `Archive` shows "Ignored: Archive (outside the allowed folders)"; typing `Archive` into "Allowed folders" (focus still there) removes the line. Pass.
+  3. `warning` (`writable-folders-warning.png`): "Writable folders" only `Archive`: the ignored line and the orange "No folder is writable: …" warning. Pass.
+  4. `chat-write` (`writable-folders-chat-write.png`): "Writable folders" `Wiki/test/pages` saved (`vaultWritableFolders: ["Wiki/test/pages"]`); new conversation: `vault_create_note` for `Wiki/test/pages/Topic` applied and listed in Changed notes; `vault_edit_note` on `Wiki/test/raw/Source` shows "refused: writable", the reply quotes "… is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: `Wiki/test/pages`"; `Source.md` unchanged on disk. Pass.
+  5. `empty` (`writable-folders-empty.png`, `writable-folders-empty-declined.png`): "Writable folders" cleared and saved (`[]`); in the same conversation the edit of `Source` applied ("Status: final" on disk; the model first declined to retry on its own, citing the earlier refusal, and made the call once told the setting changed); declined from Changed notes, `Source.md` back to "Status: draft". Pass.
+  6. Log (level already debug): `WARN [vault-tools] Path refused (writable): vault_edit_note [[Wiki/test/raw/Source]] → Wiki/test/raw/Source.md` in `~/Library/Logs/kinetic/data-engineering-wiki-main-4757dd.log`; no log line holds "Status: final" or the created note's text; `browser_console_messages`: 0 errors (1 warning: the same refusal line through the console sink). Pass.
+  Cleanup: `Topic` declined (removed), scratch notes and folders deleted, the conversation deleted from the history (confirm dialog), "Allowed folders" and "Writable folders" restored to empty ("Writable folders" is now stored as `[]`, its default), log level unchanged (debug), `npm run dev:obsidian -- stop`.
+- [x] 5.3 Known gaps: confirm the list at the top of this file (fixed, partly fixed, applies, found) against what APPLY and VERIFY found, so the register can be updated after the merge.
+  VERIFY-1: confirmed. Fixes none, partly fixes none; applies, unchanged and open: the CLI's "The user rejected this tool call" prefix row (the UI check's reply quoted only the plugin's text, so it did not show there this time; the row stays open). Found: none.
+
+## Verify notes
+
+- VERIFY-1 judged APPLY's three deviations from design.md as implementation details with the same behaviour, no fix and no UPDATE: (1) `checkWritable(path, writable)` without the unused `scope` (D2's sketch has three arguments; the read scope is applied before and folded into `WritableFolders`); (2) `checkWritableScoped(…, { link?, placement? })` builds the create-from-link hint itself instead of taking `logName` (D2, Q1; text as D4); (3) task 1.1's identity test checks that each tool name in a note agent's list resolves to exactly one session tool, the plugin's own object (a note agent's `tools` are names, not objects; D6 holds), and task 2.5 runs the refusal through that object.
 
 ## Workflow follow-up
 
