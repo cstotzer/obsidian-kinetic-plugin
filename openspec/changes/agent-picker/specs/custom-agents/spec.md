@@ -29,7 +29,7 @@ Each conversation SHALL have one selected agent: "Chat", Copilot's main agent wi
 - **THEN** a card asks to start the sub-agent first, as before
 
 ### Requirement: The chat shows the selected agent and lets the user switch
-A button left of the model picker SHALL show the conversation's selected agent by its icon, with its display name as tooltip and accessible name. Clicking it SHALL open a menu with "Chat" first, then the valid agent notes by display name, the selected one checked; invalid notes SHALL NOT be listed. The button SHALL be disabled while a turn runs.
+A button left of the model picker SHALL show the conversation's selected agent by its icon and its display name next to the icon, with "Agent: <display name>" as tooltip and accessible name. Clicking it SHALL open a menu with "Chat" first, then the valid agent notes by display name, the selected one checked; invalid notes SHALL NOT be listed. The button SHALL be disabled while a turn runs.
 
 #### Scenario: The menu
 - **GIVEN** valid agent notes `Researcher.agent.md` and `Wiki curator.md`, an invalid `Draft.md`, and "Chat" selected
@@ -41,14 +41,31 @@ A button left of the model picker SHALL show the conversation's selected agent b
 - **WHEN** the user hovers over the agent button
 - **THEN** the tooltip reads "Agent: Researcher", and the button's accessible name says the same
 
+#### Scenario: The button shows the agent's name next to its icon
+- **GIVEN** the conversation's selected agent is `Researcher`
+- **WHEN** the chat view is shown
+- **THEN** the agent button shows the note agents' icon and "Researcher" next to it
+- **AND WHEN** the user selects "Chat"
+- **THEN** the button shows the "Chat" icon and "Chat" next to it
+
+#### Scenario: A long name is shortened
+- **GIVEN** the selected agent's display name is too long for the button
+- **WHEN** the chat view is shown
+- **THEN** the button shows the start of the name ending in an ellipsis, on one line, and the tooltip and accessible name carry the full name
+
+#### Scenario: A narrow chat view
+- **GIVEN** the chat view is narrower than the width the design names
+- **WHEN** the chat view is shown
+- **THEN** the button shows only the agent's icon, and the tooltip and accessible name carry the full name
+
 #### Scenario: During a turn
 - **WHEN** a reply is streaming
-- **THEN** the agent button cannot be clicked until the turn has ended
+- **THEN** the agent button cannot be clicked until the turn has ended, and it still shows the agent's icon and name
 
 #### Scenario: Another conversation
 - **GIVEN** conversation A has `Researcher` selected and conversation B "Chat"
 - **WHEN** the user switches from A to B in the history
-- **THEN** the button shows "Chat"
+- **THEN** the button shows the "Chat" icon and "Chat"
 
 ### Requirement: Switching the agent keeps the conversation
 Selecting another agent SHALL store it with the conversation. In a conversation with messages it SHALL keep the transcript, add a line naming the new agent, and make the next message continue the conversation with the new agent, with the earlier turns known and the current agent notes. The line SHALL be saved and shown again, and SHALL NOT be sent to the model. In an empty conversation only the choice SHALL change.

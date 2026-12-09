@@ -55,7 +55,7 @@ Reading: `selected` on create is reliable; on resume the CLI keeps the persisted
 
 **Non-Goals**
 
-- The chat-area overhaul, per-agent scopes (A9), skills (A2), agents for editor actions, agent runs without a chat (A11), a per-reply agent label, a "Changed" marker for agent notes, editing agents from the menu, an `icon` field.
+- The chat-area overhaul, per-agent scopes (A9), skills (A2), agents for editor actions, agent runs without a chat (A11), a per-reply agent label (the name is shown on the agent button only, Q7), a "Changed" marker for agent notes, editing agents from the menu, an `icon` field.
 
 ## Decisions
 
@@ -72,7 +72,7 @@ Christoph's answers are quoted from `runs/agent-picker.md` in the PM repo. "Reco
 | 5 | Picking an agent with `model` switches the conversation's model when offered; ~~user can change it afterwards~~; not offered: keep it, one notice | Accepted (👍 20:28:19Z); "the user can change it afterwards" replaced at gate P by Q6 (the agent's model wins and locks the picker, accepted by Christoph on 2026-12-09) |
 | 6 | Stored as an optional field on the conversation; missing = "Chat" | Recommended, not objected to |
 | 7 | Gone or invalid at the next create or resume → "Chat", one notice, saved | Recommended, not objected to |
-| 8 | The glyph shows the agent (icon, tooltip, accessible name); the menu checks it; a switch adds a transcript line not sent to the model | Recommended, not objected to; the line's shape is Q2 |
+| 8 | The glyph shows the agent (icon, tooltip, accessible name); the menu checks it; a switch adds a transcript line not sent to the model | Recommended, not objected to; the line's shape is Q2. Extended at gate V: the button also shows the display name next to the icon (Q7, accepted by Christoph on 2026-12-09) |
 | 9 | The selected agent's tools stay within the session's (`limitAgentTools`); "Chat" keeps today's | Recommended, not objected to; probe confirms |
 | 10 | Logging as in "Log points" | Recommended, not objected to |
 | 11 | Integration cases (`tests-integration/agent-picker.test.cjs`) | Recommended, not objected to; written as the probe in PROPOSE |
@@ -135,7 +135,7 @@ Accepted at gate P on 2026-12-09 as proposed (routine; round input item 5), with
 | Locked model picker | the model select is disabled with the tooltip "Model set by the agent <display name>" (`kinetic-model-locked` on the row's select) |
 | Command | `/agent`, `inputHint: '[name]'`, `input: 'optional'`, `whileBusy: 'unavailable'`; new optional `Command.argumentCompletions?(partial): readonly { value: string; label: string }[]` |
 | Item kind | `agent` (`AgentSwitchItem`) |
-| CSS | `kinetic-agent-picker` (the button), `kinetic-agent-switch` (the line) |
+| CSS | `kinetic-agent-picker` (the button), `kinetic-agent-picker-label` (the name on the button, Q7), `kinetic-agent-switch` (the line) |
 | Log texts | "Agent selected", "Selected agent falls back to Chat", "Agent model not offered", "Selected agent could not be set" |
 
 ### Q6. The selected agent's `model` — Accepted
@@ -152,6 +152,21 @@ The CLI switches the session to the selected agent's `model` at every select (pr
 
 Alternatives: (a) pass the selected agent without `model`, so the picker decides (the PROPOSE pick; replaced: the note would not set the model while selected); (b) keep `model` and call `rpc.model.switchTo(thread.model)` after each select (two calls, a model change event per open the user did not make); (c) this decision.
 
+### Q7. The agent's name on the button — Accepted (gate V)
+
+Accepted by Christoph on 2026-12-09 at gate V, after trying `0.4.0-beta.1`: he asked "small little change can we display the current Agent's next to the glyp or is that a spec change?" (22:21:50Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5NfMFZaS6ohR8ntrq1XTGsG`) and chose to fold it into this change ("route 1", 22:23:31Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5Q2xjKkzMGCthRAwgByW5WM`). The CSS values and the narrow-view rule below are this round's picks (Proposed).
+
+**The agent button shows the selected agent's icon and its display name next to it** ("Chat" for "Chat"). The tooltip (`title`) and `aria-label` stay "Agent: <display name>". The name is a `span.kinetic-agent-picker-label` inside the button, after the icon, set from the same display name as the tooltip and refreshed wherever the button is refreshed today: on a switch (menu or `/agent`), on a fallback to "Chat", on a conversation switch, and on the registry's `onChange` (a note rename or a changed `name` shows the new display name). The per-reply agent label stays out of scope.
+
+**Truncation rule (Proposed):**
+
+| Case | Rule |
+| --- | --- |
+| Long name | `.kinetic-agent-picker-label`: one line (`white-space: nowrap`), `overflow: hidden`, `text-overflow: ellipsis`, `max-width: 120px` (below the model select's 160px, so the row keeps room for the model); font as the model select (`var(--font-ui-smaller)`, `var(--font-interface)`); a small gap after the icon (`var(--size-2-1)`) |
+| Narrow chat view | the label is hidden (`display: none`) and the icon stays when the chat view is narrower than **320px**: the chat view's root (`.kinetic-chat-view`) becomes a size container (`container-type: inline-size; container-name: kinetic-chat-view`) and `@container kinetic-chat-view (max-width: 320px)` hides the label. The tooltip and accessible name keep the full name in every case |
+| Turn running | the button is disabled as today and keeps the icon and the label (the disabled opacity applies to both) |
+| Names | every new class, container name and property starts with `kinetic-` (ADR 0040; `tests/css-prefix.test.cjs`) |
+
 ### Placement (ADR 0011)
 
 - `src/core/custom-agents/selection.ts`: the "Chat" entry, pickable agents, resolve with fallback, input matching, the model rule, the switch decision and its info log. Pure.
@@ -160,7 +175,7 @@ Alternatives: (a) pass the selected agent without `model`, so the picker decides
 - `src/core/chat-session/session-manager.ts`: resolves the selection per open (fallback through a callback to the view: notice + save), `selectedAgent` and `deselectAgent` in the options, the `agentSession` marker (Q1), the agent's model rule at open (Q6: `thread.model`, the selected agent's `model` kept when offered, dropped when not), log fields.
 - `src/core/commands/`: argument completions on `Command`, `/agent` in `plugin-commands.ts` with an action `selectAgent(input)` / `openAgentMenu()`.
 - `src/adapters/sdk/copilot-runtime.ts`: `agents.selected`; select after a resume with a note agent, deselect only when `deselectAgent`; error translation and log.
-- `src/ui/chat/agent-picker.ts`: the button, `Menu`, `setIcon`; `src/ui/chat/chat-view.ts` wires it into the model row and locks the model select (Q6); a renderer for the `agent` item; `src/ui/chat/command-menu.ts` shows argument completions; `src/ui/settings/chat-section.ts` the dropdown.
+- `src/ui/chat/agent-picker.ts`: the button, its name label (Q7), `Menu`, `setIcon`; `styles.css` the label's truncation and narrow-view rule; `src/ui/chat/chat-view.ts` wires it into the model row and locks the model select (Q6); a renderer for the `agent` item; `src/ui/chat/command-menu.ts` shows argument completions; `src/ui/settings/chat-section.ts` the dropdown.
 - `src/main.ts`: passes the registry's snapshot and change events to the views and settings.
 
 Platform: no OS difference (no new process, path or transport).
@@ -190,6 +205,8 @@ No line holds a prompt or a description. Each new or changed line gets a recordi
 ## Open Questions
 
 Q1–Q6 were accepted at gate P on 2026-12-09. One pick of this round stays **Proposed** for the next gate P: in Q6, the model a conversation keeps when the picker unlocks (pick: the agent's model). The marker's lifetime in Q1 (kept through deselects and rewinds of its session) is this round's reading of Christoph's "b" and is open to the same review.
+
+UPDATE-2 (gate V) adds Q7, accepted by Christoph; its values stay **Proposed** for the next gate P: the label's maximum width (120px) and the narrow-view rule (the label hides below a 320px chat view, the icon stays).
 
 ## Risks / Trade-offs
 
