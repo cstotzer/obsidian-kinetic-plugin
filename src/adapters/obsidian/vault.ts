@@ -6,8 +6,8 @@
 // vault.create and vault.createFolder; the undo of a created note
 // (vault-undo design.md, Decision 3) through fileManager.trashFile.
 
-import { TFile, TFolder, getAllTags, getFrontMatterInfo, normalizePath, prepareFuzzySearch, prepareSimpleSearch, resolveSubpath, type App } from 'obsidian';
-import type { PreparedSearch, VaultEntryType, VaultPort } from '../../core/ports/vault';
+import { TFile, TFolder, getAllTags, getFrontMatterInfo, normalizePath, parseYaml, prepareFuzzySearch, prepareSimpleSearch, resolveSubpath, type App } from 'obsidian';
+import type { PreparedSearch, VaultEntryType, VaultFrontmatter, VaultPort } from '../../core/ports/vault';
 
 const isNote = (file: TFile) => file.extension.toLowerCase() === 'md';
 
@@ -41,6 +41,20 @@ export class ObsidianVault implements VaultPort {
 
   withoutFrontmatter(text: string): string {
     return text.slice(getFrontMatterInfo(text).contentStart);
+  }
+
+  frontmatter(text: string): VaultFrontmatter {
+    const info = getFrontMatterInfo(text);
+    if (!info.exists) return { found: false };
+    try {
+      const data: unknown = parseYaml(info.frontmatter);
+      // An empty block parses to null: no properties, not an error.
+      if (data === null || data === undefined) return { found: true, data: {} };
+      if (typeof data === 'object' && !Array.isArray(data)) return { found: true, data: data as Record<string, unknown> };
+    } catch {
+      // A YAML error: the caller reads the flat lines of `raw`.
+    }
+    return { found: true, error: true, raw: info.frontmatter };
   }
 
   listFolder(path: string): { folders: string[]; notes: string[] } | null {

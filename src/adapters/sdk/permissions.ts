@@ -84,13 +84,20 @@ const HOOK_ALLOWED: ReadonlySet<string> = new Set(['sql', 'update_todo']);
 const BUILTIN_PREFIX = 'builtin:';
 
 /**
+ * The built-in tool names the chat filter offers by name, without the `builtin:` prefix. The tool map of
+ * agent notes keeps exactly these (custom-agents, ADR 0043), so an agent never lists a built-in the filter hides.
+ */
+export const CHAT_BUILTIN_TOOL_NAMES: readonly string[] = Object.freeze(
+  CHAT_AVAILABLE_TOOLS.filter((tool) => tool.startsWith(BUILTIN_PREFIX)).map((tool) => tool.slice(BUILTIN_PREFIX.length)),
+);
+
+/**
  * The names a chat session knows without its tool list (ADR 0041): the
  * built-ins the filter offers by name, the hook's own todo tools and the
  * session's plugin tools.
  */
 export function chatStaticToolNames(pluginToolNames: readonly string[]): ReadonlySet<string> {
-  const builtins = CHAT_AVAILABLE_TOOLS.filter((tool) => tool.startsWith(BUILTIN_PREFIX)).map((tool) => tool.slice(BUILTIN_PREFIX.length));
-  return new Set([...builtins, ...HOOK_ALLOWED, ...pluginToolNames]);
+  return new Set([...CHAT_BUILTIN_TOOL_NAMES, ...HOOK_ALLOWED, ...pluginToolNames]);
 }
 
 /** The CLI's text for a hook request without a reason. */

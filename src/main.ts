@@ -20,6 +20,10 @@ import { InstructionChanges } from './core/chat-session/instruction-changes';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
+import { AgentRegistry } from './core/custom-agents/registry';
+import { agentLabelOf, agentsFolderOf, newAgentNotePath } from './core/custom-agents/paths';
+import { NEW_AGENT_TEMPLATE } from './core/custom-agents/template';
+import { CHAT_BUILTIN_TOOL_NAMES } from './adapters/sdk/permissions';
 import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstructionsNotePath } from './core/kinetic-folder/folder';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
 import { ObsidianReviewCount } from './adapters/obsidian/review-count';
@@ -35,6 +39,7 @@ import { ObsidianActiveNote, selectionLines } from './adapters/obsidian/active-n
 import type { ActiveNotePort } from './core/ports/active-note';
 import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
 import { kineticFolderSettingsSection } from './ui/settings/kinetic-folder-section';
+import { agentsSettingsSection } from './ui/settings/agents-section';
 import type { ChatData, ChatOptions } from './core/chat/types';
 import type { ConversationStorage } from './core/ports/conversation-storage';
 import type { CatalogModel } from './core/ports/copilot-runtime';
@@ -91,7 +96,7 @@ const SETTINGS_SECTIONS = {
 };
 
 /** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
-const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, kineticFolderSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, kineticFolderSettingsSection, agentsSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
 
 export type PluginSettings = {
   runtime: RuntimeSettings;
@@ -152,6 +157,7 @@ export default class CopilotPlugin extends Plugin {
   private kineticFolderInstance?: KineticFolder;
   private vaultWatcherInstance?: ObsidianVaultWatcher;
   private instructionChangesInstance?: InstructionChanges;
+  private agentRegistryInstance?: AgentRegistry;
   private noteNameIndex?: NoteNameIndex;
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
@@ -179,6 +185,20 @@ export default class CopilotPlugin extends Plugin {
 
   /** Whether the agent's read tool may read the note at `path`: a too-large context item goes as a reference only then (vault-context). */
   canReadNote = (path: string): boolean => this.vaultTools?.canReadNote(path) ?? false;
+
+  /** The label of an agent-note link in the Agents section: the shortest unique label without a final `.agent` unless another note has that label (vault-agents 5.3, design.md Q4). */
+  agentLabel(path: string): string {
+    const names = this.noteNames;
+    return agentLabelOf(names.identity(path).label, (shortened) => {
+      const wanted = shortened.toLowerCase();
+      const file = wanted.slice(wanted.lastIndexOf('/') + 1);
+      return names.notes().some((other) => {
+        if (other === path) return false;
+        const base = other.replace(/\.md$/i, '').toLowerCase();
+        return base.slice(base.lastIndexOf('/') + 1) === file && names.identity(other).label.toLowerCase() === wanted;
+      });
+    });
+  }
 
   /** The index every surface takes a note's canonical link and label from (note-link-display, ADR 0032). Built on first use. */
   get noteNames(): NoteNameIndex {
@@ -216,6 +236,22 @@ export default class CopilotPlugin extends Plugin {
       watch: this.vaultWatcher,
       kineticFolder: () => this.kineticFolder(),
       log: this.logger.forSource('chat-session'),
+    }));
+  }
+
+  /**
+   * The agent notes as the next chat session gets them (custom-agents): valid agents and invalid notes with reasons.
+   * Built on first use; watches `<Kinetic folder>/agents/` until unload.
+   */
+  get agents(): AgentRegistry {
+    return (this.agentRegistryInstance ??= new AgentRegistry({
+      vault: this.vaultPort,
+      watch: this.vaultWatcher,
+      kineticFolder: () => this.kineticFolder(),
+      builtinTools: new Set(CHAT_BUILTIN_TOOL_NAMES),
+      // The catalog is unknown until it loads; an empty one counts as unknown.
+      models: () => (this.availableModels.length > 0 ? this.availableModels.map((model) => model.id) : null),
+      log: this.logger.forSource('custom-agents'),
     }));
   }
 
@@ -302,6 +338,30 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
+  /**
+   * "New agent" (custom-agents): the next free `New agent.md` in the agents folder, created from the template with its
+   * folders, then opened. Resolves to its path; null when it could not be created (a notice says so).
+   */
+  async newAgentNote(): Promise<string | null> {
+    const log = this.logger.forSource('custom-agents');
+    const folder = this.kineticFolder();
+    try {
+      // A note that appears between the check and the create is retried under the next name.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const path = newAgentNotePath(folder, (candidate) => this.vaultPort.findIgnoringCase(candidate) !== null);
+        if ((await this.vaultPort.createIfAbsent(path, NEW_AGENT_TEMPLATE)) === 'exists') continue;
+        log.info('Agent note created', { path });
+        await this.app.workspace.openLinkText(path, '', false);
+        return path;
+      }
+      throw new Error('No free name for a new agent note');
+    } catch (error) {
+      log.error('A new agent note could not be created', { folder }, error);
+      new Notice('Kinetic could not create the agent note. See the log for details.');
+      return null;
+    }
+  }
+
   /** What the chat view needs from the plugin: closures read per call, so the view sees later changes (ChatViewHost). */
   chatViewHost(): ChatViewHost {
     return {
@@ -314,6 +374,15 @@ export default class CopilotPlugin extends Plugin {
       instructionNotes: () => this.instructionNotes(),
       previewInstructionNotes: () => this.previewInstructionNotes(),
       instructionChanges: () => this.instructionChanges,
+      customAgents: () => ({
+        agents: () => this.agents.agents(),
+        // The notes are read as they are now before a session opens; the count is read after the wait.
+        settled: async () => {
+          await this.agents.settled();
+          return { invalid: this.agents.snapshot().invalid.length };
+        },
+        builtinTools: new Set(CHAT_BUILTIN_TOOL_NAMES),
+      }),
       log: (source) => this.logger.forSource(source),
       chatSession: () => this.settingsStore.get('chatSession'),
       onVaultToolsChange: (listener) => {
@@ -347,6 +416,10 @@ export default class CopilotPlugin extends Plugin {
     // An invalid "Kinetic folder" warns when the plugin loads and on each change (instruction-notes, ADR 0042).
     this.kineticFolder();
     this.settingsStore.subscribe('kineticFolder', () => { this.kineticFolder(); });
+    // Agent notes (custom-agents): the registry watches its folder, reads again when "Kinetic folder" changes, and loads once the vault is indexed.
+    const agents = this.agents;
+    this.settingsStore.subscribe('kineticFolder', () => agents.reload({ kind: 'kinetic folder' }));
+    this.app.workspace.onLayoutReady(() => agents.reload({ kind: 'load' }));
     // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
     for (const event of ['create', 'delete', 'rename'] as const) {
       this.registerEvent(this.app.vault.on(event as 'rename', (file?: TAbstractFile, oldPath?: string) => {
@@ -415,6 +488,15 @@ export default class CopilotPlugin extends Plugin {
       name: 'Toggle chat',
       callback: () => {
         void this.chatViews.toggle();
+      },
+    });
+
+    // "New agent" (custom-agents): the same as the Agents section's button; no default hotkey.
+    addBuiltInCommand({
+      id: 'new-agent',
+      name: 'New agent',
+      callback: () => {
+        void this.newAgentNote();
       },
     });
 
@@ -656,6 +738,8 @@ export default class CopilotPlugin extends Plugin {
     }
     this.availableModels = availableModels;
     this.logger.forSource('runtime-connection').info('Successfully fetched models:', this.availableModels.length);
+    // An agent note's `model` is compared with the catalog once it is known (custom-agents).
+    this.agentRegistryInstance?.reload({ kind: 'models' });
     this.chatViews.populateModelSelects();
   }
 
@@ -697,6 +781,7 @@ export default class CopilotPlugin extends Plugin {
     this.editorActionsInstance?.abortAll();
 
     this.instructionChangesInstance?.dispose();
+    this.agentRegistryInstance?.dispose();
     // Close chat sessions, then stop the CLI with a bounded wait; then write
     // what is pending to the log file (later lines reach the console only).
     // Obsidian does not await onunload(), so this runs on in the background.
@@ -964,6 +1049,20 @@ export default class CopilotPlugin extends Plugin {
         previewNotes: () => this.previewInstructionNotes(),
         newInstructionsNote: () => this.createInstructionsNote(),
         openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
+      },
+      agents: {
+        refresh: () => {
+          this.agents.reload({ kind: 'section' });
+          return this.agents.settled();
+        },
+        snapshot: () => this.agents.snapshot(),
+        onChange: (listener) => this.agents.onChange(listener),
+        kineticFolder: () => this.kineticFolder(),
+        folderExists: () => this.vaultPort.stat(agentsFolderOf(this.kineticFolder()))?.type === 'folder',
+        models: () => (this.availableModels.length > 0 ? this.availableModels.map((model) => model.id) : null),
+        label: (path) => this.agentLabel(path),
+        openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
+        newAgentNote: () => this.newAgentNote(),
       },
       log: this.logger.forSource('runtime-connection'),
       environmentVariables: {

@@ -1,0 +1,190 @@
+// custom-agents: agent note paths and the lenient parser (vault-agents 2.2; design.md "Parser in detail").
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { fakeVault } = require('./helpers/fake-vault.cjs');
+
+const { isAgentPath, agentTitleOf, agentsFolderOf, newAgentNotePath } = loadSource('core/custom-agents/paths.ts');
+const { NEW_AGENT_TEMPLATE } = loadSource('core/custom-agents/template.ts');
+const { mapAgentTools } = loadSource('core/vault-tools/agent-tool-map.ts');
+const { parseAgentNote } = loadSource('core/custom-agents/agent-note.ts');
+const { CHAT_NOTE_LINKS_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
+
+const vault = fakeVault();
+const parse = (text, path = 'Kinetic/agents/Researcher.agent.md') => parseAgentNote(text, { path, vault });
+const note = (front, body = 'Do the work.') => `---\n${front}\n---\n${body}`;
+
+test('isAgentPath: Markdown notes anywhere below <folder>/agents/, any case of .md; nothing else', () => {
+  assert.equal(agentsFolderOf('Kinetic'), 'Kinetic/agents');
+  assert.equal(isAgentPath('Kinetic/agents/Wiki keeper.md', 'Kinetic'), true);
+  assert.equal(isAgentPath('Kinetic/agents/review/Reviewer.agent.md', 'Kinetic'), true);
+  assert.equal(isAgentPath('Kinetic/agents/Upper.MD', 'Kinetic'), true);
+  assert.equal(isAgentPath('Config/Agent/agents/Writer.md', 'Config/Agent'), true);
+  assert.equal(isAgentPath('Kinetic/agents/Writer.md', 'Config/Agent'), false, 'another Kinetic folder');
+  for (const path of ['Kinetic/agents.md', 'Kinetic/agentsX/A.md', 'Kinetic/agents/pic.png', 'Projects/A.agent.md', 'Kinetic/instructions/A.md', 'Kinetic/agents/', 'Kinetic/agents/.md']) {
+    assert.equal(isAgentPath(path, 'Kinetic'), false, path);
+  }
+});
+
+test('agentTitleOf: drops .md and a final .agent, keeps the rest', () => {
+  assert.equal(agentTitleOf('Kinetic/agents/Reviewer.agent.md'), 'Reviewer');
+  assert.equal(agentTitleOf('Kinetic/agents/a/Wiki keeper.md'), 'Wiki keeper');
+  assert.equal(agentTitleOf('Kinetic/agents/Upper.AGENT.MD'), 'Upper');
+  assert.equal(agentTitleOf('Kinetic/agents/my.agent.notes.md'), 'my.agent.notes');
+  assert.equal(agentTitleOf('Kinetic/agents/.agent.md'), '.agent');
+});
+
+test('the fields reach the parse: name default, description, tools, model, infer, and the prompt with the link rule', () => {
+  const parsed = parse(note('description: "Finds notes on a topic"\ntools: [read, search]\nmodel: gpt-5', 'Research the topic.'));
+  assert.equal(parsed.readable, true);
+  assert.equal(parsed.title, 'Researcher');
+  assert.equal(parsed.name, null);
+  assert.equal(parsed.description, 'Finds notes on a topic');
+  assert.deepEqual(parsed.tools, ['read', 'search']);
+  assert.equal(parsed.model, 'gpt-5');
+  assert.equal(parsed.infer, null);
+  assert.equal(parsed.body, 'Research the topic.');
+  assert.equal(parsed.prompt, `Research the topic.\n\n${CHAT_NOTE_LINKS_INSTRUCTION}`);
+  assert.deepEqual(parsed.warnings, []);
+});
+
+test('name as typed is read; an empty name counts as absent', () => {
+  assert.equal(parse(note('name: Wiki keeper\ndescription: d\ntools: []')).name, 'Wiki keeper');
+  assert.equal(parse(note('name: ""\ndescription: d\ntools: []')).name, null);
+});
+
+test('tools: a string splits on commas, a block list is read, [] is an empty list, a wrong type warns and counts as missing', () => {
+  assert.deepEqual(parse(note('description: d\ntools: "read, edit"')).tools, ['read', 'edit']);
+  assert.deepEqual(parse(note('description: d\ntools: read, edit')).tools, ['read', 'edit']);
+  assert.deepEqual(parse(note('description: d\ntools:\n  - read\n  - search')).tools, ['read', 'search']);
+  assert.deepEqual(parse(note('description: d\ntools: []')).tools, []);
+  const wrong = parse(note('description: d\ntools: true'));
+  assert.equal(wrong.tools, null);
+  assert.deepEqual(wrong.warnings, [{ kind: 'field-ignored', field: 'tools' }]);
+});
+
+test('infer: a boolean is read; any other value is ignored with a warning', () => {
+  assert.equal(parse(note('description: d\ntools: []\ninfer: false')).infer, false);
+  assert.equal(parse(note('description: d\ntools: []\ninfer: true')).infer, true);
+  const text = parse(note('description: d\ntools: []\ninfer: "no"'));
+  assert.equal(text.infer, null);
+  assert.deepEqual(text.warnings, [{ kind: 'field-ignored', field: 'infer' }]);
+});
+
+test('ignored and unknown fields warn once each by name, in the order they appear; the agent is still read', () => {
+  const parsed = parse(note('description: d\nhandoffs:\n  - label: x\nmcp-servers: none\ncolor: blue\ntools: [read]'));
+  assert.equal(parsed.readable, true);
+  assert.deepEqual(parsed.warnings.map((w) => w.field), ['handoffs', 'mcp-servers', 'color']);
+  assert.ok(parsed.warnings.every((w) => w.kind === 'field-ignored'));
+});
+
+test('a field of the wrong type warns: description, model and name as non-strings', () => {
+  const parsed = parse(note('name: true\ndescription: true\nmodel: true\ntools: []'));
+  assert.deepEqual(parsed.warnings, [
+    { kind: 'field-ignored', field: 'name' },
+    { kind: 'field-ignored', field: 'description' },
+    { kind: 'field-ignored', field: 'model' },
+    { kind: 'no-description' },
+  ]);
+});
+
+test('a missing or empty description warns', () => {
+  assert.deepEqual(parse(note('tools: [read]')).warnings, [{ kind: 'no-description' }]);
+  assert.deepEqual(parse(note('description: ""\ntools: [read]')).warnings, [{ kind: 'no-description' }]);
+});
+
+test('flat lines when the YAML does not parse: name, description and tools without brackets', () => {
+  const parsed = parse(note('name: Writer\ndescription: Drafts notes\nbroken: [unclosed\ntools: edit, read', 'Write.'), 'Kinetic/agents/Writer.md');
+  assert.equal(parsed.readable, true);
+  assert.equal(parsed.name, 'Writer');
+  assert.equal(parsed.description, 'Drafts notes');
+  assert.deepEqual(parsed.tools, ['edit', 'read']);
+  assert.equal(parsed.body, 'Write.');
+});
+
+test('flat lines: quoted values lose their quotes, [a, b] is a list, indented lines and block lists are not read', () => {
+  const parsed = parse(note('name: "Quoted name"\ndescription: \'It works\'\nmodel: "gpt-5"\ntools: [read, "search"]\ninfer: false\nbroken: [unclosed\n  - nested\n  indented: no', 'Body.'));
+  assert.equal(parsed.name, 'Quoted name');
+  assert.equal(parsed.description, 'It works');
+  assert.equal(parsed.model, 'gpt-5');
+  assert.deepEqual(parsed.tools, ['read', 'search']);
+  assert.equal(parsed.infer, false);
+  assert.deepEqual(parsed.warnings.map((w) => w.field), ['broken']);
+  const block = parse(note('description: d\ntools:\n  - read\nbroken: [unclosed'));
+  assert.equal(block.tools, null, 'a block list is not read by the fallback');
+});
+
+test('unreadable: the YAML fails and no flat name, description or tools line is found', () => {
+  assert.deepEqual(parse(note('broken: [unclosed\njust text')), { readable: false, title: 'Researcher' });
+  assert.deepEqual(parse(note('model: gpt-5\nbroken: [unclosed')), { readable: false, title: 'Researcher' });
+});
+
+test('--- with no closing line is no frontmatter: no tools, the whole text is the body', () => {
+  const parsed = parse('---\ntools: [read]\nYou are an agent.');
+  assert.equal(parsed.readable, true);
+  assert.equal(parsed.tools, null);
+  assert.ok(parsed.body.startsWith('---'));
+});
+
+test('no frontmatter at all: no tools, the text is the prompt', () => {
+  const parsed = parse('You are an agent.');
+  assert.equal(parsed.tools, null);
+  assert.equal(parsed.name, null);
+  assert.equal(parsed.body, 'You are an agent.');
+  assert.deepEqual(parsed.warnings, [{ kind: 'no-description' }]);
+});
+
+test('an empty body gives an empty prompt, not just the link rule', () => {
+  const parsed = parse('---\ndescription: d\ntools: []\n---\n\n  \n');
+  assert.equal(parsed.body, '');
+  assert.equal(parsed.prompt, '');
+});
+
+test('the body is trimmed and the frontmatter is not part of it', () => {
+  const parsed = parse('---\ndescription: d\ntools: []\n---\n\n\n  First line\nSecond\n\n');
+  assert.equal(parsed.body, 'First line\nSecond');
+});
+
+test('NEW_AGENT_TEMPLATE parses as a valid agent: the title is the name, read and search map to vault tools', () => {
+  const parsed = parse(NEW_AGENT_TEMPLATE, 'Kinetic/agents/New agent.md');
+  assert.equal(parsed.readable, true);
+  assert.equal(parsed.name, null, 'no name field: the title names the agent');
+  assert.equal(parsed.title, 'New agent');
+  assert.ok(parsed.description.length > 0);
+  assert.deepEqual(parsed.tools, ['read', 'search']);
+  assert.ok(parsed.prompt.length > 0);
+  assert.deepEqual(parsed.warnings, []);
+  const mapped = mapAgentTools(parsed.tools, new Set());
+  assert.ok(mapped.tools.length > 0);
+  assert.deepEqual(mapped.dropped, []);
+});
+
+test('newAgentNotePath: New agent.md, then New agent 1.md, 2.md; taken in any case', () => {
+  const taken = new Set();
+  const exists = (p) => [...taken].some((t) => t.toLowerCase() === p.toLowerCase());
+  assert.equal(newAgentNotePath('Kinetic', exists), 'Kinetic/agents/New agent.md');
+  taken.add('Kinetic/agents/new AGENT.md');
+  assert.equal(newAgentNotePath('Kinetic', exists), 'Kinetic/agents/New agent 1.md');
+  taken.add('Kinetic/agents/New agent 1.md');
+  assert.equal(newAgentNotePath('Config/Agent', (p) => taken.has(p)), 'Config/Agent/agents/New agent.md');
+  assert.equal(newAgentNotePath('Kinetic', exists), 'Kinetic/agents/New agent 2.md');
+});
+
+test('agentLabelOf: drops a final .agent in any case unless another note has the shorter label', () => {
+  const { agentLabelOf } = loadSource('core/custom-agents/paths.ts');
+  const free = () => false;
+  assert.equal(agentLabelOf('Researcher.agent', free), 'Researcher');
+  assert.equal(agentLabelOf('Researcher.AGENT', free), 'Researcher');
+  assert.equal(agentLabelOf('a/Researcher.agent', free), 'a/Researcher');
+  assert.equal(agentLabelOf('Researcher', free), 'Researcher');
+  assert.equal(agentLabelOf('my.agent.notes', free), 'my.agent.notes');
+  assert.equal(agentLabelOf('.agent', free), '.agent');
+  // Researcher.md next to Researcher.agent.md: distinct labels.
+  assert.equal(agentLabelOf('Researcher.agent', (s) => s.toLowerCase() === 'researcher'), 'Researcher.agent');
+  // The clash is compared without case.
+  assert.equal(agentLabelOf('Researcher.agent', (s) => s === 'Researcher'), 'Researcher.agent');
+  // The helper hands isTaken the shortened label.
+  const seen = [];
+  agentLabelOf('x/Y.agent', (s) => { seen.push(s); return false; });
+  assert.deepEqual(seen, ['x/Y']);
+});

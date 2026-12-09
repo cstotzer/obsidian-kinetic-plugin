@@ -52,6 +52,7 @@ const { BUILT_IN_ACTIONS } = loadSource('core/actions/actions.ts');
 const { CopilotSettingTab } = loadSource('ui/settings/settings-tab.ts', mocks);
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const { NEW_AGENT_TEMPLATE } = loadSource('core/custom-agents/template.ts');
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 const models = [{ id: 'auto', name: 'Auto' }, { id: 'gpt-x', name: 'GPT X' }];
 
@@ -88,7 +89,7 @@ function openTab(plugin, context = {}) {
 const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
 /** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
 function under(heading) {
-  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics'];
+  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics'];
   const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
   const names = [];
   for (const s of ui.settings.slice(start + 1)) {
@@ -98,7 +99,7 @@ function under(heading) {
   return names;
 }
 /** The call-to-action buttons of the Copilot CLI section: one at most (ADR 0014); "New instructions note" belongs to its own section. */
-const copilotCliCtas = () => buttons().filter((b) => b.cta && b.text !== 'New instructions note').map((b) => b.text);
+const copilotCliCtas = () => buttons().filter((b) => b.cta && b.text !== 'New instructions note' && b.text !== 'New agent').map((b) => b.text);
 const buttons = () => ui.settings.flatMap((s) => s.controls).filter((c) => c.kind === 'button');
 const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dropdown');
 
@@ -112,8 +113,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
   // MODIFIED by vault-read-tools: "Vault tools" between Chat and Editor actions.
   // MODIFIED by conversation-retention: "Conversations" between Chat and Vault tools.
-  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
-  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics']);
+  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
+  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics']);
   assert.equal(headings().at(-1), 'Diagnostics');
   // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
   // MODIFIED by cli-environment-and-discovery: the three environment settings after the path field.
@@ -125,6 +126,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   assert.deepEqual(under('Conversations'), ['Delete conversations after']);
   // VERIFY-3 (instruction-notes 6.7): the notes list is a setting of its own, so it sits in a card.
   assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'Instruction notes', 'New instructions note']);
+  // vault-agents 5.1: the Agents section sits after the Kinetic folder and before Vault tools.
+  assert.deepEqual(under('Agents'), ['Agent notes', 'New agent']);
   assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -134,12 +137,12 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   assert.deepEqual(under('Diagnostics'), ['Log level', 'Log-file path', 'Open log folder']);
 });
 
-test('button styles: only Reconnect and New instructions note are call to action; Delete and Restore are destructive; the rest default', async () => {
+test('button styles: only Reconnect, New instructions note and New agent are call to action; Delete and Restore are destructive; the rest default', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true });
   plugin.availableModels = models;
   openTab(plugin);
   const all = buttons();
-  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect', 'New instructions note']);
+  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect', 'New instructions note', 'New agent']);
   const destructive = all.filter((b) => b.destructive).map((b) => b.text);
   assert.equal(destructive.filter((t) => t === 'Delete').length, BUILT_IN_ACTIONS.length);
   assert.ok(destructive.includes('Restore default actions'));
@@ -1063,4 +1066,99 @@ test('Kinetic folder: a note that cannot be created shows a notice and logs an e
   assert.deepEqual(opened, []);
   assert.deepEqual(notices, ['Kinetic could not create the instructions note. See the log for details.']);
   assert.equal(plugin.logged.filter((e) => e.source === 'plugin-settings' && e.level === 'error').length, 1);
+});
+
+// ── vault-agents 5.1: the Agents section ──────────────────────────────────────
+
+const agentNote = (name, extra = '') => `---\ndescription: d\ntools:\n  - read\n${name ? `name: ${name}\n` : ''}${extra}---\nDo the work.\n`;
+
+async function agentsTab(notes) {
+  const world = await kineticTab(notes);
+  await settle();
+  const list = world.block('kinetic-agent-list');
+  const rows = () => list.children.map((c) => [c.cls, ui.textOf(c)]);
+  return { ...world, list, rows };
+}
+
+test('Agents: the spec\'s three notes in path order, valid with name, tools and model, invalid with their reason', async () => {
+  const { rows } = await agentsTab({
+    'Kinetic/agents/Researcher.md': agentNote('', 'model: gpt-5\n'),
+    'Kinetic/agents/Broken.md': '---\ndescription: d\n---\nText\n',
+    'Kinetic/agents/Writer.md': agentNote('', 'handoffs: x\n'),
+  });
+  const text = rows();
+  assert.deepEqual(text.map(([cls]) => cls), ['kinetic-agent-item kinetic-agent-invalid', 'kinetic-agent-item', 'kinetic-agent-item']);
+  assert.match(text[0][1], /^Broken invalid: no tools list$/);
+  assert.match(text[1][1], /^Researcher researcher tools: vault_read_note.*model: gpt-5/);
+  assert.match(text[2][1], /^Writer writer tools: .*ignored: handoffs$/);
+});
+
+test('Agents: labels are the shortest unique label, never a path or .md', async () => {
+  const { list } = await agentsTab({ 'Kinetic/agents/Researcher.md': agentNote('') });
+  const link = list.children[0].children[0];
+  assert.equal(link.text, 'Researcher');
+  assert.ok(!/\.md|\//.test(link.text));
+});
+
+test('Agents: a click on a note opens it', async () => {
+  const { list, opened } = await agentsTab({ 'Kinetic/agents/Researcher.md': agentNote('') });
+  list.children[0].children[0].fire('click');
+  assert.deepEqual(opened, [['Kinetic/agents/Researcher.md', '', false]]);
+});
+
+test('Agents: a name taken by an earlier note names the winner as a link', async () => {
+  const { list } = await agentsTab({
+    'Kinetic/agents/A.md': agentNote('same'),
+    'Kinetic/agents/B.md': agentNote('same'),
+  });
+  const invalid = list.children[1];
+  assert.match(ui.textOf(invalid), /^B invalid: the name same is taken by A$/);
+  assert.equal(invalid.children.at(-1).children.at(-1).text, 'A');
+});
+
+test('Agents: a reserved name says so', async () => {
+  const { rows } = await agentsTab({ 'Kinetic/agents/explore.md': agentNote('explore') });
+  assert.match(rows()[0][1], /the name explore is reserved/);
+});
+
+test('Agents: a missing folder says so; an empty one says there are no notes', async () => {
+  const missing = await agentsTab({});
+  assert.deepEqual(missing.list.children.map((c) => ui.textOf(c)), ['Kinetic/agents/ does not exist yet.']);
+  const empty = await agentsTab({ 'Kinetic/agents/readme.txt': 'x' });
+  assert.deepEqual(empty.list.children.map((c) => ui.textOf(c)), ['No agent notes yet.']);
+});
+
+test('Agents: a model missing from the catalog is flagged', async () => {
+  const { rows } = await agentsTab({ 'Kinetic/agents/R.md': agentNote('', 'model: no-such-model\n') });
+  assert.match(rows()[0][1], /model: no-such-model \(not in the model list\)/);
+});
+
+test('Agents: "New agent" creates New agent.md from the template with its folders, opens it and logs one info line; a second click takes the next name', async () => {
+  const { plugin, vault, opened } = await kineticTab({});
+  ui.button('New agent').handler();
+  await settle();
+  assert.deepEqual(vault.writes, [['create', 'Kinetic/agents/New agent.md']]);
+  assert.equal(vault.stat('Kinetic/agents').type, 'folder');
+  assert.equal(vault.textOf('Kinetic/agents/New agent.md'), NEW_AGENT_TEMPLATE);
+  assert.deepEqual(opened, [['Kinetic/agents/New agent.md', '', false]]);
+  const info = plugin.logged.filter((e) => e.source === 'custom-agents' && e.level === 'info' && /Agent note created/.test(e.text));
+  assert.equal(info.length, 1);
+  assert.ok(info[0].text.includes('Kinetic/agents/New agent.md'));
+  ui.button('New agent').handler();
+  await settle();
+  assert.deepEqual(vault.writes.at(-1), ['create', 'Kinetic/agents/New agent 1.md']);
+  assert.equal(vault.textOf('Kinetic/agents/New agent.md'), NEW_AGENT_TEMPLATE, 'the first note is unchanged');
+  // The section lists both as valid.
+  assert.deepEqual(ui.setting('Agent notes').descEl.children.find((c) => c.cls === 'kinetic-agent-list').children.map((c) => c.cls), ['kinetic-agent-item', 'kinetic-agent-item']);
+});
+
+test('Agents: a note that cannot be created shows a notice and logs an error on custom-agents; nothing opens', async () => {
+  const { plugin, vault, opened } = await kineticTab({});
+  vault.failWrite = new Error('disk full');
+  notices.length = 0;
+  ui.button('New agent').handler();
+  await settle();
+  assert.deepEqual(opened, []);
+  assert.deepEqual(notices, ['Kinetic could not create the agent note. See the log for details.']);
+  assert.equal(plugin.logged.filter((e) => e.source === 'custom-agents' && e.level === 'error' && /could not be created/.test(e.text)).length, 1);
 });

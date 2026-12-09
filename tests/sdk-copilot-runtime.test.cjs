@@ -979,6 +979,43 @@ test('sub-agents: a chat session maps agents to definitions (infer, no model, a 
   assert.notStrictEqual(agents.excludedBuiltinAgents, hidden, 'excludedBuiltinAgents is a copy');
 });
 
+test('sub-agents: a definition never gets tools null or a modelPolicy, also with an empty tool list (vault-agents 1.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [{ ...probeAgent(), tools: [] }, probeAgent()], hiddenBuiltinAgents: [] });
+  for (const definition of chat.sdk.config.agents.definitions) {
+    assert.ok(Array.isArray(definition.tools), 'tools is a list');
+    assert.ok(!('modelPolicy' in definition));
+  }
+  assert.deepEqual(chat.sdk.config.agents.definitions[0].tools, []);
+});
+
+test('sub-agents: model and infer false are mapped when the definition has them; a definition without them leaves model out and infers (vault-agents 4.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const note = { name: 'researcher', displayName: 'Researcher', description: 'Finds notes.', prompt: 'Research.', tools: ['vault_read_note'], model: 'gpt-5', infer: false };
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [note, probeAgent()], hiddenBuiltinAgents: [] });
+  const [withModel, plain] = chat.sdk.config.agents.definitions;
+  assert.deepEqual(withModel, { name: 'researcher', displayName: 'Researcher', description: 'Finds notes.', prompt: 'Research.', tools: ['vault_read_note'], model: 'gpt-5', infer: false });
+  assert.ok(!('modelPolicy' in withModel));
+  assert.notStrictEqual(withModel.tools, note.tools, 'tools is a copy');
+  assert.ok(!('model' in plain), 'the Notes Explorer inherits the chat model');
+  assert.equal(plain.infer, true);
+});
+
+test('sub-agents: infer true is kept, and an empty description is left out of the definition (vault-agents 4.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [{ ...probeAgent(), name: 'quiet', description: '', infer: true }], hiddenBuiltinAgents: [] });
+  const [definition] = chat.sdk.config.agents.definitions;
+  assert.ok(!('description' in definition));
+  assert.equal(definition.infer, true);
+});
+
+test('sub-agents: resumeSession maps model and infer the same way (vault-agents 4.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const note = { ...probeAgent(), name: 'researcher', model: 'gpt-5', infer: false };
+  const resumed = await runtime.resumeSession('s-5', { kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [note, probeAgent()], hiddenBuiltinAgents: [] });
+  assert.deepEqual(resumed.sdk.config.agents.definitions.map((d) => [d.name, d.model, d.infer]), [['researcher', 'gpt-5', false], ['notes-explorer', undefined, true]]);
+});
+
 test('sub-agents: a chat session with only hidden built-ins gets excludedBuiltinAgents and no definitions', async () => {
   const { runtime } = await permissionRuntime();
   const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [], hiddenBuiltinAgents: ['explore'] });

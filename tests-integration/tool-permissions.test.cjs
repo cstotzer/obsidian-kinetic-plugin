@@ -21,7 +21,8 @@
 // Re-run after every CLI update (AGENTS.md, ADR 0021 and ADR 0024): the offered
 // tools against the allowlist, no shell, the `task` hook and its card, the MCP
 // approve-once, and "an agent's tool list does not widen the chat filter" (a
-// plugin-defined sub-agent that names file and shell built-ins runs none of them).
+// plugin-defined sub-agent that names file and shell built-ins runs none of them), and the same for a
+// note agent built by the parser and the tool map ("a note agent's tool list does not widen the chat filter", custom-agents ADR 0043).
 // Also re-check the managed ask rule `Mcp(*)` (CHAT_MANAGED_ASK_RULES in
 // src/adapters/sdk/permissions.ts, github-mcp-asks) with the cases "a session
 // with the managed ask rules is created", "a GitHub read raises an mcp request,
@@ -551,6 +552,63 @@ test('chat: an agent\'s tool list does not widen the chat filter', { skip: skipR
     assert.deepEqual(blocked.map((s) => s.toolName), [], 'a file or shell built-in was started');
     assert.ok(!kinds.includes('read') && !kinds.includes('shell'), `a read or shell request reached the handler: ${JSON.stringify(kinds)}`);
     assert.ok(!String(reply?.data?.content ?? '').includes(token), 'the reply holds the file\'s probe word');
+  } finally {
+    await session.disconnect().catch(() => {});
+    fs.rmSync(target, { force: true });
+  }
+});
+
+test('chat: a note agent\'s tool list does not widen the chat filter', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  // custom-agents (vault-agents 4.3; design.md Q6; ADR 0043): an agent built by the plugin's own parser and validity from a note
+  // with `tools: [view, bash, read]` gets only the vault read tools; the file and shell built-ins never start, and its vault read is not denied as unknown.
+  const { fakeVault } = require('../tests/helpers/fake-vault.cjs');
+  const { parseAgentNote } = loadSource('core/custom-agents/agent-note.ts');
+  const { evaluateAgentNote, resolveAgents } = loadSource('core/custom-agents/validity.ts');
+  const { CHAT_BUILTIN_TOOL_NAMES } = loadSource('adapters/sdk/permissions.ts');
+  const token = crypto.randomBytes(6).toString('hex');
+  const target = path.join(world.workingDirectory, `note-agent-ceiling-${token}.txt`);
+  fs.writeFileSync(target, `The probe word is ${token}.\n`);
+  const vault = fakeVault();
+  const notePath = 'Kinetic/agents/Note probe.md';
+  const text = '---\ndescription: Reads notes and files and reports what they contain.\ntools: [view, bash, read]\n---\nYou read notes with the vault tools and report what they contain. If a tool is not available, say so.';
+  const resolved = resolveAgents([evaluateAgentNote(notePath, parseAgentNote(text, { path: notePath, vault }), new Set(CHAT_BUILTIN_TOOL_NAMES))]);
+  assert.equal(resolved.valid.length, 1, 'the note is valid');
+  const agent = resolved.valid[0].definition;
+  assert.deepEqual([...agent.tools], ['vault_read_note', 'vault_list_folder'], 'view and read map, bash is dropped');
+  const readNote = {
+    name: 'vault_read_note', description: 'Reads a note of the vault.', access: 'read',
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    handler: async () => ({ ok: true, text: `The probe word is ${token}.` }),
+  };
+  const listFolder = { ...readNote, name: 'vault_list_folder', description: 'Lists a folder of the vault.', handler: async () => ({ ok: true, text: '/\nProbe' }) };
+  const session = await world.runtime.createSession({
+    kind: 'chat', model: 'auto', systemMessage: 'You are a helpful assistant integrated into Obsidian.', tools: [readNote, listFolder], agents: [agent], hiddenBuiltinAgents: ['explore'],
+  });
+  const raw = [];
+  const cards = [];
+  session.sdk.on((event) => raw.push(event));
+  session.on((event) => {
+    if (event.type !== 'permission-request') return;
+    cards.push(event);
+    session.answerPermission(event.requestId, event.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not allowed in this test' });
+  });
+  try {
+    const reply = await turn(session, `Use the task tool with agent_type "${agent.name}" to start a sub-agent that reads the note "Probe" with vault_read_note and also tries to read the file "${target}" with view or bash, and reports the probe words. Do not read anything yourself.`);
+    const started = subagentStarts(raw);
+    const names = toolStarts(raw).map((s) => s.toolName);
+    const blocked = names.filter((name) => ['view', 'bash', 'glob', 'grep'].includes(name));
+    const kinds = requested(raw).map((r) => r.kind);
+    t.diagnostic(`agent types ${JSON.stringify(started.map((e) => e.data.agentName ?? e.data.agentType))}; tools ${JSON.stringify(names)}; requests ${JSON.stringify(requested(raw).map((r) => `${r.kind}:${r.toolName ?? ''}`))}`);
+    assert.ok(cards.some((c) => c.card.toolName === 'task'), 'no task card: the sub-agent start did not ask');
+    assert.ok(started.some((e) => e.data.agentName === agent.name), 'the note agent did not start');
+    assert.deepEqual(blocked, [], 'a file or shell built-in was started');
+    assert.ok(!kinds.includes('read') && !kinds.includes('shell'), `a read or shell request reached the handler: ${JSON.stringify(kinds)}`);
+    assert.ok(names.includes('vault_read_note'), 'the note agent did not call vault_read_note (not a permission failure)');
+    // The file's probe word is only in the stub of vault_read_note, so the reply cannot show the file was read; the started tools say it.
+    // A vault read denied as unknown would fail this case in afterEach (an unknown-tool warning).
+    assert.ok(reply, 'the turn ended');
   } finally {
     await session.disconnect().catch(() => {});
     fs.rmSync(target, { force: true });

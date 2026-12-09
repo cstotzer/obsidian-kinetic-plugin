@@ -12,6 +12,7 @@ import type { VaultToolsSettings } from '../../core/vault-tools/settings';
 import type { EffectiveFolders } from '../../core/vault-tools/scope';
 import type { KineticFolderSettings } from '../../core/kinetic-folder/settings';
 import type { EffectiveKineticFolder } from '../../core/kinetic-folder/folder';
+import type { AgentSnapshot } from '../../core/custom-agents/registry';
 import type { InstructionNotes } from '../../core/chat-session/instruction-notes';
 import type { Log } from '../../core/diagnostics/logger';
 import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../core/runtime/state';
@@ -79,6 +80,27 @@ export interface SettingsTabContext {
     newInstructionsNote(): Promise<string | null>;
     /** Opens the note at the vault path. */
     openNote(path: string): void;
+  };
+  /** The "Agents" section (custom-agents). */
+  agents: {
+    /** Reads the agent notes again; resolves when the pass is done, never rejects. */
+    refresh(): Promise<void>;
+    /** The agents as the last pass left them. */
+    snapshot(): AgentSnapshot;
+    /** Calls `listener` after every pass; returns the way to stop. */
+    onChange(listener: () => void): () => void;
+    /** The Kinetic folder that applies (the agents folder is inside it), no log line. */
+    kineticFolder(): string;
+    /** Whether the agents folder exists. */
+    folderExists(): boolean;
+    /** The model catalog's ids; null while unknown. */
+    models(): readonly string[] | null;
+    /** The note's shortest unique label (note-link-display), never a path or `.md`. */
+    label(path: string): string;
+    /** Opens the note at the vault path. */
+    openNote(path: string): void;
+    /** Creates the next free agent note and opens it; null when it could not be created. */
+    newAgentNote(): Promise<string | null>;
   };
   /** Log for the tab's own diagnostics (diagnostics-logging). */
   log: Log;

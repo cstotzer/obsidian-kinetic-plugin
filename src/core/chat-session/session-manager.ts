@@ -128,6 +128,17 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   tools?: () => readonly PluginTool[];
   /** The sub-agents for a new chat session (ADR 0024); called per new session. Default: none. */
   agents?: () => readonly AgentDefinition[];
+  /**
+   * Resolves when the agent notes are read as they are now (custom-agents), with the number of invalid ones;
+   * awaited with the instruction notes before a session opens or resumes, and never rejects. Default: nothing to wait for, 0.
+   */
+  agentsSettled?: () => Promise<{ invalid: number }>;
+  /**
+   * The built-in tool names the chat filter offers (custom-agents, design.md Q6). When set, each sub-agent's tools are
+   * intersected per session with the session's plugin tools and these, and what is removed goes into the "Session created" line.
+   * Default: the agents' tools are passed as they are.
+   */
+  agentBuiltinTools?: ReadonlySet<string>;
   /** The system message for a new chat session; called per new session. Default: CHAT_SYSTEM_MESSAGE. */
   systemMessage?: () => string;
   /**
@@ -155,6 +166,12 @@ export type RewindOutcome =
   | { kind: 'failed'; reason: string }
   /** The conversation's last session cannot be resumed: the edit continues as a reset. */
   | { kind: 'not-resumable' };
+
+/** What the agent notes were when a session opened (custom-agents): the invalid count and the tools the session's filter removed per agent. */
+interface AgentsAtOpen {
+  invalid: number;
+  removed: Record<string, string[]>;
+}
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -221,7 +238,9 @@ export class ChatSessionManager {
     }
 
     const instructions = await this.readInstructions(signal);
-    const options = this.sessionOptions(thread, instructions);
+    const invalidAgents = await this.settleAgents(signal);
+    const { options, agentToolsRemoved } = this.sessionOptions(thread, instructions);
+    const agentState: AgentsAtOpen = { invalid: invalidAgents, removed: agentToolsRemoved };
 
     // A session dropped after an unconfirmed cancel may still be busy: not resumed in this view (Decision 4).
     const ids = thread.sessionIds ?? [];
@@ -234,7 +253,7 @@ export class ChatSessionManager {
     if (lastId) {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);
-        this.register(thread, session, options, true, instructions);
+        this.register(thread, session, options, true, instructions, agentState);
         this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
         // A list the session still has shows again (Decision 7).
         void this.todoTrackers.get(thread.id)?.changed();
@@ -248,7 +267,7 @@ export class ChatSessionManager {
 
     try {
       const session = await runtime.createSession(options, signal);
-      this.register(thread, session, options, false, instructions);
+      this.register(thread, session, options, false, instructions, agentState);
       this.fresh.delete(thread.id);
       this.options.onSessionCreated?.(thread.id, session.id);
       return { session, resumed: false, notResumed };
@@ -267,24 +286,56 @@ export class ChatSessionManager {
     return notes;
   }
 
+  /** Waits for the agent notes to be read (custom-agents) and gives the number of invalid ones; an aborted turn opens none. */
+  private async settleAgents(signal?: AbortSignal): Promise<number> {
+    if (!this.options.agentsSettled) return 0;
+    let invalid = 0;
+    try {
+      invalid = (await this.options.agentsSettled()).invalid;
+    } catch (error) {
+      this.log.warn('Agent notes could not be awaited', error);
+    }
+    if (signal?.aborted) throw abortError();
+    return invalid;
+  }
+
   /**
    * The options of a new or resumed chat session. Streaming, the denied tools and the working directory
    * (ADR 0009) are set by the runtime. Tools, sub-agents and system message are read per session, so a
    * settings change applies to the next session, resumed or new.
    */
-  private sessionOptions(thread: ChatThread, instructions: InstructionNotes | null): SessionOptions {
+  private sessionOptions(thread: ChatThread, instructions: InstructionNotes | null): { options: SessionOptions; agentToolsRemoved: Record<string, string[]> } {
     const tools = this.options.tools?.() ?? [];
-    const agents = this.options.agents?.() ?? [];
+    const { agents, removed: agentToolsRemoved } = this.limitAgentTools(this.options.agents?.() ?? [], tools);
     const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
     const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
     const linkReminder = this.options.linkReminder ? this.options.linkReminder() : CHAT_NOTE_LINKS_REMINDER;
     // The hook takes the block staged for the turn, once (turn-review, Decision 7); the prompt itself stays the user's text.
     const promptContext = this.options.turnNotes ? () => this.takeStaged(thread.id) : undefined;
-    return { kind: 'chat', model: thread.model, systemMessage, ...(instructions?.text ? { instructions: instructions.text } : {}), tools, agents, hiddenBuiltinAgents, ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) };
+    return { options: { kind: 'chat', model: thread.model, systemMessage, ...(instructions?.text ? { instructions: instructions.text } : {}), tools, agents, hiddenBuiltinAgents, ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) }, agentToolsRemoved };
+  }
+
+  /**
+   * Keeps each sub-agent to the tools this session offers (custom-agents, design.md Q6): its plugin tools (without
+   * the write tools while "Agents can change notes" is off) and the chat filter's built-ins. An agent left with none
+   * keeps an empty list, never a missing one (ADR 0024). Without `agentBuiltinTools` the agents pass unchanged.
+   */
+  private limitAgentTools(agents: readonly AgentDefinition[], tools: readonly PluginTool[]): { agents: readonly AgentDefinition[]; removed: Record<string, string[]> } {
+    const builtins = this.options.agentBuiltinTools;
+    if (!builtins) return { agents, removed: {} };
+    const offered = new Set([...tools.map((tool) => tool.name), ...builtins]);
+    const removed: Record<string, string[]> = {};
+    const limited = agents.map((agent) => {
+      const gone = agent.tools.filter((tool) => !offered.has(tool));
+      if (gone.length === 0) return agent;
+      removed[agent.name] = gone;
+      return { ...agent, tools: agent.tools.filter((tool) => offered.has(tool)) };
+    });
+    return { agents: limited, removed };
   }
 
   /** Keeps an opened session for its thread, with its todo tracker and plugin tool names, and logs it at debug. */
-  private register(thread: ChatThread, session: CopilotSession, options: SessionOptions, resumed: boolean, instructions: InstructionNotes | null): void {
+  private register(thread: ChatThread, session: CopilotSession, options: SessionOptions, resumed: boolean, instructions: InstructionNotes | null, agentState: AgentsAtOpen): void {
     const tools = options.tools ?? [];
     const agents = options.agents ?? [];
     const systemMessage = options.systemMessage ?? '';
@@ -292,7 +343,10 @@ export class ChatSessionManager {
     this.pluginToolNames.set(thread.id, new Set(tools.map((tool) => tool.name)));
     this.log.debug('Session created', {
       conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length,
-      tools: tools.length, agents: agents.map((agent) => agent.name), hiddenBuiltinAgents: [...(options.hiddenBuiltinAgents ?? [])],
+      tools: tools.length, agents: agents.map((agent) => agent.name), invalidAgents: agentState.invalid,
+      // Names and tool names only, never an agent's prompt or description.
+      ...(Object.keys(agentState.removed).length > 0 ? { agentToolsRemoved: agentState.removed } : {}),
+      hiddenBuiltinAgents: [...(options.hiddenBuiltinAgents ?? [])],
       // By route and length, never the text.
       instructions: instructions?.text ? 'organization-text' : 'none',
       instructionNotes: (instructions?.notes ?? []).map(({ path, size, status }) => ({ path, size, status })),
@@ -457,10 +511,11 @@ export class ChatSessionManager {
     const lastId = this.fresh.has(thread.id) ? undefined : ids[ids.length - 1];
     if (!lastId) return null;
     const instructions = await this.readInstructions(signal);
-    const options = this.sessionOptions(thread, instructions);
+    const invalidAgents = await this.settleAgents(signal);
+    const { options, agentToolsRemoved } = this.sessionOptions(thread, instructions);
     try {
       const session = await runtime.resumeSession(lastId, options, signal);
-      this.register(thread, session, options, true, instructions);
+      this.register(thread, session, options, true, instructions, { invalid: invalidAgents, removed: agentToolsRemoved });
       this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
       void this.todoTrackers.get(thread.id)?.changed();
       return session;

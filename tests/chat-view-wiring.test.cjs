@@ -545,3 +545,50 @@ test('wiring: a conversation switch reads the preview again; an open session sho
   assert.ok(reads > before);
   assert.equal(rowOf(ui).findAll('kinetic-instructions-changed').length, 0);
 });
+
+// ── custom-agents (vault-agents 4.2): the host's agents reach the session manager ──
+
+test('wiring: a new session gets the Notes Explorer, then the valid agent notes limited to the session\'s tools, after the agent notes settled', async () => {
+  const options = [];
+  const sessions = [];
+  const order = [];
+  const { logger } = recordingLogger();
+  const readTool = { name: 'vault_read_note', access: 'read' };
+  const explorer = { name: 'notes-explorer', displayName: 'Notes Explorer', description: 'd', prompt: 'p', tools: ['vault_read_note'] };
+  const writer = { name: 'writer', displayName: 'Writer', description: 'd', prompt: 'p', tools: ['vault_read_note', 'vault_create_note', 'web_fetch'] };
+  const vaultTools = { ...reviewWorld().vaultTools, tools: () => [readTool], agents: () => [explorer] };
+  const runtime = {
+    state: { status: 'ready' }, beginActivity: () => () => {},
+    createSession: async (sessionOptions) => { order.push('create'); options.push(sessionOptions); const session = fakeSession(); sessions.push(session); return session; },
+  };
+  const ui = await openView({
+    vaultTools,
+    hostValues: {
+      runtime, logger,
+      customAgents: { agents: () => { order.push('agents'); return [writer]; }, settled: async () => { order.push('settled'); return { invalid: 2 }; }, builtinTools: new Set(['web_fetch', 'task']) },
+    },
+  });
+  ui.type('hello');
+  await ui.enter();
+  await settle();
+  assert.deepEqual(order, ['settled', 'agents', 'create']);
+  assert.deepEqual(options[0].agents.map((a) => [a.name, [...a.tools]]), [['notes-explorer', ['vault_read_note']], ['writer', ['vault_read_note', 'web_fetch']]]);
+  for (const session of sessions) session.emit('session.idle');
+  await ui.finish();
+});
+
+test('wiring: without agent notes the session gets the Notes Explorer as before, with its tools unchanged', async () => {
+  const options = [];
+  const { logger } = recordingLogger();
+  const explorer = { name: 'notes-explorer', displayName: 'Notes Explorer', description: 'd', prompt: 'p', tools: ['vault_read_note', 'vault_list_folder'] };
+  const vaultTools = { ...reviewWorld().vaultTools, agents: () => [explorer] };
+  const sessions = [];
+  const runtime = { state: { status: 'ready' }, beginActivity: () => () => {}, createSession: async (sessionOptions) => { options.push(sessionOptions); const session = fakeSession(); sessions.push(session); return session; } };
+  const ui = await openView({ vaultTools, hostValues: { runtime, logger } });
+  ui.type('hello');
+  await ui.enter();
+  await settle();
+  assert.deepEqual(options[0].agents, [explorer]);
+  for (const session of sessions) session.emit('session.idle');
+  await ui.finish();
+});
