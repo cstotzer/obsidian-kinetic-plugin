@@ -462,17 +462,18 @@ test('wiring: /help shows a saved command block, never sent; the input is mounte
   assert.deepEqual(menu.state(), { busy: false, hasConversation: true });
 });
 
-// ── vault-instructions-note (task 4.1): the notice for a cut AGENTS note ──
+// ── instruction-notes: the notice for notes left out over the budget ──
 
-test('wiring: a cut instructions note shows one notice with the note as a link; an uncut one shows none', async () => {
+test('wiring: left-out instruction notes show one notice with each note as a link, size and budget; none left out shows none', async () => {
   const parts = [];
   globalThis.createFragment = () => ({ appendText: (text) => parts.push(text), appendChild: (el) => parts.push(el) });
   globalThis.createEl = require('./helpers/fake-dom.cjs').createEl;
-  for (const cut of [false, true]) {
+  for (const leftOut of [false, true]) {
     notices.length = 0;
     parts.length = 0;
-    const note = { path: 'AGENTS.md', text: 'x', length: cut ? 9000 : 1, cut };
-    const ui = await openView({ hostValues: { instructionsNote: async () => note, notePaths: ['AGENTS.md'] } });
+    const notes = [{ path: 'AGENTS.md', size: 1, status: 'used' }, ...(leftOut ? [{ path: 'Kinetic/instructions/A.md', size: 30000, status: 'left-out' }] : [])];
+    const instructions = { text: 'x', notes, used: 300 };
+    const ui = await openView({ hostValues: { instructionNotes: async () => instructions, notePaths: ['AGENTS.md', 'Kinetic/instructions/A.md'] } });
     ui.type('hello');
     ui.enter();
     await settle();
@@ -481,12 +482,66 @@ test('wiring: a cut instructions note shows one notice with the note as a link; 
     await ui.finish();
     await ui.finish();
     // The other notices are plain strings; the one with a note link is a fragment.
-    assert.equal(notices.filter((n) => typeof n !== 'string').length, cut ? 1 : 0, `cut: ${cut}`);
-    if (!cut) continue;
+    assert.equal(notices.filter((n) => typeof n !== 'string').length, leftOut ? 1 : 0, `left out: ${leftOut}`);
+    if (!leftOut) continue;
     const [before, link, after] = parts;
     assert.equal(parts.length, 3);
-    assert.equal(before, 'Only the first 8,000 characters of ');
-    assert.equal(link.getAttribute('data-note-path'), 'AGENTS.md');
-    assert.equal(after, ' reach Copilot as instructions; the rest is left out.');
+    assert.equal(before, "Left out of this conversation's instructions, over the budget of 24,000 characters: ");
+    assert.equal(link.getAttribute('data-note-path'), 'Kinetic/instructions/A.md');
+    assert.equal(after, ' (30,000 characters).');
   }
+});
+
+// ── instruction-notes: the "Instructions:" row ──
+
+const notesOf = (...entries) => ({ text: 'x', notes: entries.map(([path, size, status = 'used']) => ({ path, size, status })), used: 1 });
+const rowOf = (ui) => ui.content.find('kinetic-instructions-row');
+const rowLinks = (ui) => rowOf(ui).findAll('kinetic-instructions-note').map((n) => n.querySelector('a').textContent);
+
+test('wiring: the row sits under the toolbar and shows the preview without a session; no notes hides it', async () => {
+  const ui = await openView({ hostValues: { previewInstructionNotes: async () => notesOf(['AGENTS.md', 5], ['Kinetic/instructions/House rules.md', 9]), notePaths: ['AGENTS.md', 'Kinetic/instructions/House rules.md'] } });
+  await settle();
+  assert.equal(ui.content.children.indexOf(rowOf(ui)), 1);
+  assert.deepEqual(rowLinks(ui), ['AGENTS', 'House rules']);
+  const none = await openView();
+  await settle();
+  assert.ok(rowOf(none).classes.has('is-hidden'));
+});
+
+test('wiring: the preview is read on open, on a watcher batch and on a settings change, not on a redraw; a click on a row link opens the note', async () => {
+  let reads = 0;
+  let current = notesOf(['AGENTS.md', 5]);
+  const ui = await openView({ hostValues: { previewInstructionNotes: async () => { reads++; return current; }, notePaths: ['AGENTS.md', 'Kinetic/instructions/New.md'] } });
+  await settle();
+  assert.equal(reads, 1);
+  current = notesOf(['AGENTS.md', 5], ['Kinetic/instructions/New.md', 3]);
+  ui.view.host.instructionChanges().batch();
+  await settle();
+  assert.equal(reads, 2);
+  assert.deepEqual(rowLinks(ui), ['AGENTS', 'New']);
+  rowOf(ui).dispatch('click', { target: rowOf(ui).findAll('kinetic-instructions-note')[0].querySelector('a') });
+  assert.deepEqual(ui.opened, [['AGENTS.md', '', false]]);
+});
+
+test('wiring: a conversation switch reads the preview again; an open session shows its own notes with markers and no read', async () => {
+  let reads = 0;
+  const session = notesOf(['AGENTS.md', 5], ['Kinetic/instructions/House rules.md', 9]);
+  const ui = await openView({ hostValues: { instructionNotes: async () => session, previewInstructionNotes: async () => { reads++; return notesOf(['AGENTS.md', 5]); }, notePaths: ['AGENTS.md', 'Kinetic/instructions/House rules.md'] } });
+  await settle();
+  assert.deepEqual(rowLinks(ui), ['AGENTS']);
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  const before = reads;
+  assert.deepEqual(rowLinks(ui), ['AGENTS', 'House rules']);
+  assert.equal(rowOf(ui).findAll('kinetic-instructions-changed').length, 0);
+  const thread = ui.view.host.chatData().currentThreadId;
+  ui.view.host.instructionChanges().changed(thread, new Map([['Kinetic/instructions/House rules.md', 'changed']]));
+  await settle();
+  assert.equal(rowOf(ui).findAll('kinetic-instructions-changed').length, 1);
+  assert.equal(reads, before);
+  ui.view.conversations.createNew();
+  await settle();
+  assert.ok(reads > before);
+  assert.equal(rowOf(ui).findAll('kinetic-instructions-changed').length, 0);
 });

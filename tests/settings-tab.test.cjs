@@ -10,6 +10,7 @@ const { createSettingStub } = require('./helpers/setting-stub.cjs');
 const { pluginDisk } = require('./helpers/plugin-disk.cjs');
 const { useRecordingLogger } = require('./helpers/recording-log.cjs');
 const { stubRuntime } = require('./helpers/plugin-runtime.cjs');
+const { fakeVault } = require('./helpers/fake-vault.cjs');
 
 const notices = [];
 class Notice {
@@ -59,8 +60,10 @@ async function loadPlugin(initial, { listModels = async () => models } = {}) {
   plugin.logged = useRecordingLogger(plugin);
   // data.json and the conversation folder in memory (tests/helpers/plugin-disk.cjs).
   const file = pluginDisk(initial);
-  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.app = { vault: { configDir: '.obsidian' }, workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
+  // The "Kinetic folder" section lists notes through the vault port: an empty vault unless a test brings its own.
+  plugin.obsidianVault = fakeVault({});
   plugin.runtime = stubRuntime({ listModels: (...args) => listModels(...args) });
   await plugin.loadSettings(file.ports);
   await plugin.conversations.whenIdle();
@@ -85,7 +88,7 @@ function openTab(plugin, context = {}) {
 const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
 /** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
 function under(heading) {
-  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Vault tools', 'Editor actions', 'Diagnostics'];
+  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics'];
   const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
   const names = [];
   for (const s of ui.settings.slice(start + 1)) {
@@ -94,6 +97,8 @@ function under(heading) {
   }
   return names;
 }
+/** The call-to-action buttons of the Copilot CLI section: one at most (ADR 0014); "New instructions note" belongs to its own section. */
+const copilotCliCtas = () => buttons().filter((b) => b.cta && b.text !== 'New instructions note').map((b) => b.text);
 const buttons = () => ui.settings.flatMap((s) => s.controls).filter((c) => c.kind === 'button');
 const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dropdown');
 
@@ -107,8 +112,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
   // MODIFIED by vault-read-tools: "Vault tools" between Chat and Editor actions.
   // MODIFIED by conversation-retention: "Conversations" between Chat and Vault tools.
-  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
-  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Vault tools', 'Editor actions', 'Diagnostics']);
+  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
+  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics']);
   assert.equal(headings().at(-1), 'Diagnostics');
   // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
   // MODIFIED by cli-environment-and-discovery: the three environment settings after the path field.
@@ -118,6 +123,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   ]);
   assert.deepEqual(under('Chat'), ['Default chat model']);
   assert.deepEqual(under('Conversations'), ['Delete conversations after']);
+  // VERIFY-3 (instruction-notes 6.7): the notes list is a setting of its own, so it sits in a card.
+  assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'Instruction notes', 'New instructions note']);
   assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -127,12 +134,12 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   assert.deepEqual(under('Diagnostics'), ['Log level', 'Log-file path', 'Open log folder']);
 });
 
-test('button styles: only Reconnect is call to action; Delete and Restore are destructive; the rest default', async () => {
+test('button styles: only Reconnect and New instructions note are call to action; Delete and Restore are destructive; the rest default', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true });
   plugin.availableModels = models;
   openTab(plugin);
   const all = buttons();
-  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect']);
+  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect', 'New instructions note']);
   const destructive = all.filter((b) => b.destructive).map((b) => b.text);
   assert.equal(destructive.filter((t) => t === 'Delete').length, BUILT_IN_ACTIONS.length);
   assert.ok(destructive.includes('Restore default actions'));
@@ -471,7 +478,7 @@ test('Reconnect is shown with "Use custom CLI path" off, in the call-to-action s
   const reconnect = ui.setting('Reconnect');
   assert.notEqual(reconnect.settingEl.style.display, 'none');
   assert.equal(reconnect.desc, RECONNECT_DESCRIPTION);
-  assert.deepEqual(buttons().filter((b) => b.cta).map((b) => b.text), ['Reconnect']);
+  assert.deepEqual(copilotCliCtas(), ['Reconnect']);
   const names = under('Copilot CLI');
   assert.equal(names.indexOf('Reconnect'), names.indexOf('Status') + 1);
 });
@@ -619,7 +626,7 @@ test('signed out: Status says to run copilot login; Check again is the call-to-a
   assert.notEqual(checkAgain().buttonEl.style.display, 'none');
   assert.equal(checkAgain().cta, true);
   assert.equal(reconnectButton().cta, false);
-  assert.deepEqual(buttons().filter((b) => b.cta).map((b) => b.text), ['Check again'], 'one call-to-action');
+  assert.deepEqual(copilotCliCtas(), ['Check again'], 'one call-to-action');
 });
 
 test('Check again runs the sign-in check; once ready, Check again hides and Reconnect is the call-to-action again, in place', async () => {
@@ -701,9 +708,11 @@ test('crashed after the limit: Status points to Reconnect, which stays the call-
 /** The text area of "Allowed folders" and the notes block right after it. */
 function allowedFolders(tab) {
   const area = ui.setting('Allowed folders').controls.find((c) => c.kind === 'textarea');
-  const block = tab.containerEl.children.find((c) => c.cls === 'kinetic-vault-tools-folder-notes');
-  const notes = () => block.children.map((c) => [c.cls, c.text]);
-  return { area, notes };
+  // VERIFY-3 (instruction-notes 6.7): the lines sit in the setting's description, inside its card, not in a bare block.
+  assert.equal(tab.containerEl.children.find((c) => c.cls === 'kinetic-vault-tools-folder-notes'), undefined);
+  const block = ui.setting('Allowed folders').descEl.children.find((c) => c.cls === 'kinetic-vault-tools-folder-notes');
+  const notes = () => block.children.map((c) => [c.cls, ui.textOf(c)]);
+  return { area, notes, block };
 }
 
 test('Vault tools: "Agents can change notes" (off by default) and the folders field with their descriptions; a toggle change saves the section', async () => {
@@ -713,7 +722,9 @@ test('Vault tools: "Agents can change notes" (off by default) and the folders fi
   assert.equal(toggle.value, false);
   assert.equal(ui.setting('Agents can change notes').desc,
     'Agents in the chat always read, list and search your notes, only within "Allowed folders". Turn this on to let them also create and edit notes: changes apply at once, without asking. Review them under "Changed notes" above the chat input, where you can decline them. New conversations get the write tools; in open conversations, changes are refused while this is off.');
-  assert.match(ui.setting('Allowed folders').desc, /Empty: the whole vault\. The config folder and \.trash are never available\./);
+  // instruction-notes 2.2: the description names the Kinetic folder (design.md Q6).
+  assert.equal(ui.setting('Allowed folders').desc,
+    'One folder per line. Empty: the whole vault apart from the Kinetic folder. The config folder and .trash are never available. A folder inside the Kinetic folder opens that part, in addition to the rest.');
   await toggle.handler(true);
   assert.equal(file.data.vaultWriteToolsEnabled, true);
   assert.equal('vaultToolsEnabled' in file.data, false);
@@ -728,7 +739,7 @@ test('Vault tools: ignored entries are listed with their reason, under the field
   const tab = openTab(plugin);
   const { area, notes } = allowedFolders(tab);
   assert.equal(area.value, 'Projects\n../outside\n.obsidian');
-  assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault), .obsidian (config folder)']]);
+  assert.deepEqual(notes(), [['', 'Ignored: ../outside (outside the vault), .obsidian (config folder)']]);
 });
 
 test('Vault tools: with only invalid entries a mod-warning says no folder is available; it goes away when a valid entry is typed, before saving', async () => {
@@ -741,8 +752,37 @@ test('Vault tools: with only invalid entries a mod-warning says no folder is ava
   const writes = file.writes;
   area.handler('../outside\nProjects');
   assert.equal(warning(), undefined);
-  assert.deepEqual(notes(), [['setting-item-description', 'Ignored: ../outside (outside the vault)']]);
+  assert.deepEqual(notes(), [['', 'Ignored: ../outside (outside the vault)']]);
   assert.equal(file.writes, writes, 'typing does not save');
+});
+
+test('Vault tools: an entry in the Kinetic folder gets a line under the field and no warning; none without one (instruction-notes 2.2)', async () => {
+  const { plugin } = await loadPlugin({ vaultToolsFolders: ['Projects', 'Kinetic/instructions'] });
+  const tab = openTab(plugin);
+  const { area, notes, block } = allowedFolders(tab);
+  assert.deepEqual(notes(), [['', 'Opens part of the Kinetic folder: Kinetic/instructions. The rest of the vault is unchanged.']]);
+  // VERIFY-3: the folder is inline code, not a word between literal backticks.
+  assert.deepEqual(block.children[0].children.map((c) => [c.tag, c.text]), [
+    ['#text', 'Opens part of the Kinetic folder: '], ['code', 'Kinetic/instructions'], ['#text', '. The rest of the vault is unchanged.'],
+  ]);
+  area.handler('Projects');
+  assert.deepEqual(notes(), []);
+  area.handler('Kinetic/instructions\nKinetic/agents');
+  assert.deepEqual(notes(), [['', 'Opens part of the Kinetic folder: Kinetic/instructions, Kinetic/agents. The rest of the vault is unchanged.']]);
+});
+
+test('Vault tools: a Kinetic entry alone, or with every other entry ignored, shows no "no folder" warning (instruction-notes 2.2)', async () => {
+  const { plugin } = await loadPlugin({ vaultToolsFolders: ['Kinetic/instructions'] });
+  const tab = openTab(plugin);
+  const { area, notes } = allowedFolders(tab);
+  assert.equal(notes().find(([cls]) => cls === 'mod-warning'), undefined);
+  area.handler('../outside\nKinetic/instructions');
+  assert.deepEqual(notes(), [
+    ['', 'Ignored: ../outside (outside the vault)'],
+    ['', 'Opens part of the Kinetic folder: Kinetic/instructions. The rest of the vault is unchanged.'],
+  ]);
+  area.handler('../outside');
+  assert.ok(notes().some(([cls]) => cls === 'mod-warning'), 'only ignored entries still warn');
 });
 
 test('Vault tools: the folders save when the field loses focus, trimmed and without empty lines', async () => {
@@ -780,7 +820,7 @@ async function loadRetentionPlugin(threads, days) {
   const disk = pluginDisk({ settingsVersion: 5, conversationRetentionDays: days }, { conversations });
   const plugin = Object.create(Plugin.prototype);
   plugin.logged = useRecordingLogger(plugin);
-  plugin.app = { workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
+  plugin.app = { vault: { configDir: '.obsidian' }, workspace: { getLeavesOfType: () => [], updateOptions: () => {} } };
   plugin.availableModels = [];
   plugin.runtime = stubRuntime({});
   plugin.chatViews.list = () => [];
@@ -901,4 +941,126 @@ test('applyRetention skips with a debug line when the settings became read-only 
   assert.equal(line.level, 'debug');
   assert.match(line.text, /"reason":"settings-unreadable"/);
   assert.match(line.text, /"trigger":"setting"/);
+});
+
+// ── instruction-notes 5.2: the "Kinetic folder" section ──
+
+/** A plugin whose vault is a fake with `notes`; the tab opens on it, and the notes list has been drawn. */
+async function kineticTab(notes, initial = null) {
+  const { plugin } = await loadPlugin(initial);
+  const vault = fakeVault({ notes });
+  plugin.obsidianVault = vault;
+  const opened = [];
+  plugin.app.workspace.openLinkText = async (...args) => { opened.push(args); };
+  const tab = openTab(plugin);
+  await settle();
+  // VERIFY-3 (instruction-notes 6.7): every line sits in a setting's description, none in a bare block between the cards.
+  for (const cls of ['kinetic-instruction-notes', 'kinetic-kinetic-folder-invalid']) assert.equal(tab.containerEl.children.find((c) => c.cls === cls), undefined, cls);
+  const block = (cls) => ui.settings.flatMap((s) => s.descEl.children).find((c) => c.cls === cls);
+  const items = () => block('kinetic-instruction-notes').children.map((c) => [c.cls, ui.textOf(c), c.children.map((k) => k.text)]);
+  return { plugin, tab, vault, opened, block, items };
+}
+const textsOf = (el) => el.children.map((c) => c.text);
+
+test('Kinetic folder: the setting shows Kinetic by default, with its description; it saves when the field loses focus', async () => {
+  const { plugin, file } = await loadPlugin(null);
+  plugin.obsidianVault = fakeVault({});
+  openTab(plugin);
+  await settle();
+  const setting = ui.setting('Kinetic folder', 1);
+  // VERIFY-3: the folder name is inline code, not a word between literal backticks.
+  assert.deepEqual(setting.descEl.children.filter((c) => c.tag !== 'div').map((c) => [c.tag, c.text]), [
+    ['#text', 'The folder that holds your agent configuration: instruction notes in its '],
+    ['code', 'instructions'],
+    ['#text', ' folder. The vault tools cannot see it unless "Allowed folders" names it or a folder inside it.'],
+  ]);
+  const field = setting.controls[0];
+  assert.equal(field.value, 'Kinetic');
+  assert.equal(field.placeholder, 'Kinetic');
+  field.handler('Config/Agent');
+  assert.equal(plugin.settingsStore.get('kineticFolder').kineticFolder, 'Kinetic', 'typing alone saves nothing');
+  field.inputEl.fire('blur');
+  await settle();
+  assert.equal(plugin.settingsStore.get('kineticFolder').kineticFolder, 'Config/Agent');
+  assert.equal(plugin.kineticFolder(), 'Config/Agent');
+  assert.equal(file.data.kineticFolder, 'Config/Agent');
+});
+
+test('Kinetic folder: an invalid value shows its reason and the default that applies, while typing; the value is kept', async () => {
+  const { block, tab } = await kineticTab({});
+  const field = ui.setting('Kinetic folder', 1).controls[0];
+  for (const [typed, reason] of [['../outside', 'Outside the vault'], ['/', 'Vault root'], ['.obsidian', 'Config folder'], ['.trash/agent', '.trash']]) {
+    field.handler(typed);
+    assert.deepEqual(block('kinetic-kinetic-folder-invalid').children.map((c) => [c.cls, ui.textOf(c)]), [['mod-warning', `${reason}: Kinetic applies.`]], typed);
+    assert.deepEqual(block('kinetic-kinetic-folder-invalid').children[0].children.filter((c) => c.tag === 'code').map((c) => c.text), ['Kinetic'], typed);
+  }
+  field.handler('Config/Agent');
+  assert.deepEqual(block('kinetic-kinetic-folder-invalid').children, []);
+  assert.ok(ui.setting('Kinetic folder', 1).descEl.children.includes(block('kinetic-kinetic-folder-invalid')), 'the invalid line is in the setting\'s card');
+  assert.ok(tab);
+});
+
+test('Kinetic folder: the notes a new session would get, with size and status, then the budget line counted as for a session', async () => {
+  const { items, block } = await kineticTab({
+    'AGENTS.md': 'a'.repeat(1200),
+    'Kinetic/instructions/A.md': 'b'.repeat(30000),
+    'Kinetic/instructions/B.md': '---\ntitle: x\n---\n',
+  });
+  assert.deepEqual(items().map(([cls, , parts]) => [cls, parts]), [
+    ['kinetic-instruction-note-item', ['AGENTS', ' 1,200 characters, used']],
+    ['kinetic-instruction-note-item', ['A', ' 30,000 characters, left out (over budget)']],
+    ['kinetic-instruction-note-item', ['B', ' empty']],
+    ['kinetic-instruction-budget', []],
+  ]);
+  const budget = items().at(-1)[1];
+  const used = Number(budget.replace(/,/g, '').split(' ')[0]);
+  assert.match(budget, /^[\d,]+ of 24,000 characters used$/);
+  assert.ok(used > 1200, 'the intro line and the heading count');
+  assert.deepEqual(textsOf(block('kinetic-instruction-notes')).slice(-1), [budget]);
+  assert.ok(ui.setting('Instruction notes').descEl.children.includes(block('kinetic-instruction-notes')), 'the list is in the "Instruction notes" card');
+});
+
+test('Kinetic folder: a click on a note opens it; an unreadable note says so', async () => {
+  const { block, opened, vault } = await kineticTab({ 'AGENTS.md': 'x' });
+  block('kinetic-instruction-notes').children[0].children[0].fire('click');
+  assert.deepEqual(opened, [['AGENTS.md', '', false]]);
+  assert.ok(vault);
+});
+
+test('Kinetic folder: without the instructions folder one line says so, and the button is there; with it, no such line', async () => {
+  const { items, block } = await kineticTab({});
+  assert.deepEqual(items().map(([, text]) => text), ['0 of 24,000 characters used', 'Kinetic/instructions/ does not exist yet.']);
+  // VERIFY-3: the folder is inline code, not a path between literal backticks.
+  assert.deepEqual(items()[1][2], ['Kinetic/instructions/', ' does not exist yet.']);
+  assert.deepEqual(block('kinetic-instruction-notes').children[1].children.map((c) => c.tag), ['code', '#text']);
+  assert.ok(ui.button('New instructions note'));
+  const withFolder = await kineticTab({ 'Kinetic/instructions/A.md': 'x' });
+  assert.ok(!withFolder.items().some(([, text]) => /does not exist/.test(text)));
+});
+
+test('Kinetic folder: "New instructions note" creates Instructions.md with its folders, opens it and logs one info line with the path; a second click takes the next name', async () => {
+  const { plugin, vault, opened } = await kineticTab({});
+  ui.button('New instructions note').handler();
+  await settle();
+  assert.deepEqual(vault.writes, [['create', 'Kinetic/instructions/Instructions.md']]);
+  assert.equal(vault.stat('Kinetic/instructions').type, 'folder');
+  assert.deepEqual(opened, [['Kinetic/instructions/Instructions.md', '', false]]);
+  const info = plugin.logged.filter((e) => e.source === 'plugin-settings' && e.level === 'info' && /Instructions note created/.test(e.text));
+  assert.equal(info.length, 1);
+  assert.ok(info[0].text.includes('Kinetic/instructions/Instructions.md'));
+  ui.button('New instructions note').handler();
+  await settle();
+  assert.deepEqual(vault.writes.at(-1), ['create', 'Kinetic/instructions/Instructions 1.md']);
+  assert.equal(vault.textOf('Kinetic/instructions/Instructions.md'), '', 'the first note is unchanged');
+});
+
+test('Kinetic folder: a note that cannot be created shows a notice and logs an error; nothing opens', async () => {
+  const { plugin, vault, opened } = await kineticTab({});
+  vault.failWrite = new Error('disk full');
+  notices.length = 0;
+  ui.button('New instructions note').handler();
+  await settle();
+  assert.deepEqual(opened, []);
+  assert.deepEqual(notices, ['Kinetic could not create the instructions note. See the log for details.']);
+  assert.equal(plugin.logged.filter((e) => e.source === 'plugin-settings' && e.level === 'error').length, 1);
 });

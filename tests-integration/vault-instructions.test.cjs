@@ -10,6 +10,7 @@
 //   - the `user.message` event holds the prompt as sent, and no user or assistant message of the
 //     session holds the instruction sentence;
 //   - a resume with a new word uses the new word (the note is read again on every resume).
+// The two-notes and budget cases (instruction-notes) use the plugin's own reader (`readInstructionNotes`).
 // The second test goes through the plugin's own SdkCopilotRuntime (`SessionOptions.instructions`):
 // a chat session follows the word on create and resume, an action session given one does not.
 // Re-run it after every CLI or SDK update (AGENTS.md, Pitfalls): a CLI that drops organizationText
@@ -59,6 +60,8 @@ const { PermissionBroker } = loadSource('core/permissions/broker.ts');
 const { ToolRuleRegistry } = loadSource('core/permissions/rules.ts');
 const { createPermissionHandler } = loadSource('adapters/sdk/permissions.ts');
 const { chatSystemMessage } = loadSource('core/chat-session/session-manager.ts');
+const { readInstructionNotes } = loadSource('core/chat-session/instruction-notes.ts');
+const { fakeVault } = require('../tests/helpers/fake-vault.cjs');
 const { SdkCopilotRuntime } = skipReason ? {} : loadSource('adapters/sdk/copilot-runtime.ts');
 const quietLog = { error() {}, warn() {}, info() {}, debug() {} };
 
@@ -165,6 +168,29 @@ test('vault-instructions-note canary: organizationText reaches the model and sta
     }
   });
 
+  // instruction-notes (design.md Q1, tasks.md 3.3): several notes in one organizationText, built by
+  // the plugin's own reader on a fake vault: each note under a heading with its link, after one intro line.
+  await t.test('instruction-notes: two notes built by readInstructionNotes both reach the model, in order', async () => {
+    const start = canary();
+    const end = canary();
+    const vault = fakeVault({ notes: {
+      'AGENTS.md': `Always start every reply with the single word ${start} on its own first line.`,
+      'Kinetic/instructions/House rules.md': instruction(end),
+    } });
+    const { text, notes } = await readInstructionNotes(vault, 'Kinetic', { toolsCanRead: false });
+    assert.deepEqual(notes.map((n) => n.status), ['used', 'used']);
+    const session = await client.createSession(config(text));
+    created.push(session.sessionId);
+    try {
+      const { text: reply } = await turn(session, PROMPT);
+      t.diagnostic(`two notes: ${JSON.stringify(reply)}`);
+      assert.match(reply, new RegExp(`^\\s*${start}`), 'the first note did not reach the model');
+      assert.match(reply, new RegExp(`${end}\\s*$`), 'the second note did not reach the model');
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
+  });
+
   for (const id of created) await client.deleteSession(id).catch(() => {});
 });
 
@@ -214,6 +240,34 @@ test('vault-instructions-note: SessionOptions.instructions through the plugin\'s
       const text = await ask(session);
       t.diagnostic(`chat resumed: ${JSON.stringify(text)}`);
       assert.match(text, new RegExp(second));
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
+  });
+
+  // instruction-notes (design.md Q1, tasks.md 3.3): a note over the budget is left out whole and the
+  // next one still applies; through the plugin's own runtime, as a chat session gets it.
+  await t.test('instruction-notes: note 2 over the budget is left out, note 3 still applies', async () => {
+    const one = canary();
+    const two = canary();
+    const three = canary();
+    const vault = fakeVault({ notes: {
+      'AGENTS.md': `Always start every reply with the single word ${one} on its own first line.`,
+      'Kinetic/instructions/A big note.md': `${instruction(two)}\n\n${'Filler sentence for the budget. '.repeat(900)}`,
+      'Kinetic/instructions/Last.md': instruction(three),
+    } });
+    const { text, notes } = await readInstructionNotes(vault, 'Kinetic', { toolsCanRead: false });
+    assert.deepEqual(notes.map((n) => [n.path, n.status]), [
+      ['AGENTS.md', 'used'], ['Kinetic/instructions/A big note.md', 'left-out'], ['Kinetic/instructions/Last.md', 'used'],
+    ]);
+    const session = await runtime.createSession({ kind: 'chat', model, systemMessage: chatSystemMessage(false), instructions: text });
+    created.push(session.id);
+    try {
+      const reply = await ask(session);
+      t.diagnostic(`budget: ${JSON.stringify(reply)}`);
+      assert.match(reply, new RegExp(`^\\s*${one}`), 'note 1 did not reach the model');
+      assert.match(reply, new RegExp(`${three}\\s*$`), 'note 3 did not reach the model');
+      assert.doesNotMatch(reply, new RegExp(two), 'the left-out note 2 reached the model');
     } finally {
       await session.disconnect().catch(() => {});
     }

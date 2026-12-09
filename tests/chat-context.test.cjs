@@ -8,7 +8,7 @@ const { fakeChatInput } = require('./helpers/fake-chat-input.cjs');
 
 const { ChatContext } = loadSource('ui/chat/chat-context.ts');
 
-function setup({ autoIncludeContext = true, note = null } = {}) {
+function setup({ autoIncludeContext = true, note = null, canReadNote = () => true } = {}) {
   const activeNote = activeNoteStub(note);
   const data = { autoIncludeContext };
   const recording = recordingLogger();
@@ -17,7 +17,7 @@ function setup({ autoIncludeContext = true, note = null } = {}) {
   const input = fakeChatInput();
   const chipRow = { renders: [], render(state) { this.renders.push(state); }, get last() { return this.renders.at(-1); } };
   const context = new ChatContext(
-    { activeNote: () => activeNote, canReadNote: () => true, models: () => [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }], onVaultToolsChange: (listener) => { scope.add(listener); return () => scope.delete(listener); }, log: (source) => logger.forSource(source) },
+    { activeNote: () => activeNote, canReadNote, models: () => [{ id: 'auto', name: 'Auto', maxPromptTokens: 128_000 }], onVaultToolsChange: (listener) => { scope.add(listener); return () => scope.delete(listener); }, log: (source) => logger.forSource(source) },
     { data: () => data, currentModel: () => 'auto', chipRow: () => chipRow, input: () => input },
   );
   return { context, activeNote, data, chipRow, input, scope, recording };
@@ -133,4 +133,37 @@ test('chat context: a redraw logs where the selection was read from, once per ch
   assert.match(lines[1].text, /selectionChars.*12/);
   assert.match(lines[1].text, /preview/);
   assert.doesNotMatch(lines.map((e) => e.text).join(), /Plan|secret/);
+});
+
+test('baseline: with the real VaultTools.canRead the active note outside "Allowed folders" is shown as unreadable, not as a readable chip (instruction-notes 1.1)', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const tools = new VaultTools({ port: fakeVault({ notes: { 'Projects/Plan.md': '', 'Journal/Day.md': '' } }), log: recordingLogger().logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: ['Projects'] }) });
+  const { noteSnapshot: snap } = require('./helpers/active-note-stub.cjs');
+  const run = (path) => {
+    const { context, chipRow } = setup({ note: snap({ path, name: path.split('/').pop().replace('.md', '') }), canReadNote: (p) => tools.canReadNote(p) });
+    context.refresh();
+    return chipRow.last.items.map((item) => item.readable);
+  };
+  assert.deepEqual(run('Projects/Plan.md'), [true]);
+  assert.deepEqual(run('Journal/Day.md'), [false]);
+});
+
+test('instruction-notes 2.3: with the real VaultTools.canRead an active note in the Kinetic folder is not readable by the agent: a small one goes inline, a large one is left out, and a note outside the folder is a reference', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { noteSnapshot: snap } = require('./helpers/active-note-stub.cjs');
+  const tools = new VaultTools({
+    port: fakeVault({ notes: { 'Kinetic/instructions/House rules.md': '', 'Projects/Big.md': '' } }),
+    log: recordingLogger().logger.forSource('vault-tools'),
+    settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: [] }),
+  });
+  const run = (path, text) => {
+    const { context, chipRow } = setup({ note: snap({ path, name: path.split('/').pop().replace('.md', ''), text }), canReadNote: (p) => tools.canReadNote(p) });
+    context.refresh();
+    return chipRow.last.items.map((item) => [item.delivery, item.readable]);
+  };
+  assert.deepEqual(run('Kinetic/instructions/House rules.md', 'small'), [['inline', false]]);
+  assert.deepEqual(run('Kinetic/instructions/House rules.md', 'x'.repeat(100_000)), [['left-out', false]]);
+  assert.deepEqual(run('Projects/Big.md', 'x'.repeat(100_000)), [['reference', true]]);
 });

@@ -10,6 +10,9 @@ import type { ActionSettings } from '../../core/actions/settings';
 import type { DiagnosticsSettings } from '../../core/diagnostics/settings';
 import type { VaultToolsSettings } from '../../core/vault-tools/settings';
 import type { EffectiveFolders } from '../../core/vault-tools/scope';
+import type { KineticFolderSettings } from '../../core/kinetic-folder/settings';
+import type { EffectiveKineticFolder } from '../../core/kinetic-folder/folder';
+import type { InstructionNotes } from '../../core/chat-session/instruction-notes';
 import type { Log } from '../../core/diagnostics/logger';
 import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../core/runtime/state';
 
@@ -18,6 +21,7 @@ export type TabSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
   conversationHistory: ConversationRetentionSettings;
+  kineticFolder: KineticFolderSettings;
   vaultTools: VaultToolsSettings;
   actions: ActionSettings;
   diagnostics: DiagnosticsSettings;
@@ -63,6 +67,19 @@ export interface SettingsTabContext {
   openLogFolder(): Promise<void>;
   /** "Allowed folders" entries as vault tools use them: the usable folders and the ignored entries (vault-tools). */
   checkFolders(entries: readonly string[]): EffectiveFolders;
+  /** The Kinetic folder section (instruction-notes). */
+  kineticFolder: {
+    /** The folder a typed value gives, or the default with the reason; no log line. */
+    check(raw: string): EffectiveKineticFolder;
+    /** Whether the instructions folder of the folder that applies exists. */
+    instructionsFolderExists(): boolean;
+    /** The notes a new session would get, with their status and the budget used; never rejects, logs nothing. */
+    previewNotes(): Promise<InstructionNotes>;
+    /** Creates the next free `Instructions.md`, opens it and logs its path; resolves to the path, null when it failed. */
+    newInstructionsNote(): Promise<string | null>;
+    /** Opens the note at the vault path. */
+    openNote(path: string): void;
+  };
   /** Log for the tab's own diagnostics (diagnostics-logging). */
   log: Log;
   /** "Environment variables" (KEY=value lines) in Obsidian's secret storage; not in data.json. */

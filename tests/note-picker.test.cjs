@@ -296,3 +296,34 @@ test('headings of an accepted note list its own headings with a same-named note 
     assert.deepEqual(picker.headings(option.link, '').map((h) => h.heading), [expected]);
   }
 });
+
+test('baseline: with the real VaultTools.canRead a note outside "Allowed folders" is not offered (instruction-notes 1.1)', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const vault = fakeVault({ notes: md('Projects/Plan.md', 'Journal/Day.md') });
+  const rec = recordingLogger();
+  const tools = new VaultTools({ port: vault, log: rec.logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: ['Projects'] }) });
+  const { picker } = setup({ notes: md('Projects/Plan.md', 'Journal/Day.md'), scope: (p) => tools.canReadNote(p) });
+  assert.deepEqual(paths(picker.notes('')), ['Projects/Plan.md']);
+});
+
+test('instruction-notes 2.3: with the real VaultTools.canRead the picker offers no note in the Kinetic folder, and AGENTS stays', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const files = md('Projects/Plan.md', 'Kinetic/instructions/House rules.md', 'Kinetic/agents/Writer.md', 'AGENTS.md');
+  const vault = fakeVault({ notes: files });
+  const state = { kinetic: 'Kinetic', folders: [] };
+  const tools = new VaultTools({
+    port: vault,
+    log: recordingLogger().logger.forSource('vault-tools'),
+    settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: state.folders }),
+    kineticFolder: () => state.kinetic,
+  });
+  const { picker } = setup({ notes: files, scope: (p) => tools.canReadNote(p) });
+  assert.deepEqual(paths(picker.notes('')), ['AGENTS.md', 'Projects/Plan.md']);
+  state.folders = ['Kinetic/instructions'];
+  picker.invalidate();
+  assert.deepEqual(paths(picker.notes('')), ['AGENTS.md', 'Kinetic/instructions/House rules.md', 'Projects/Plan.md']);
+  state.folders = [];
+  state.kinetic = 'Projects';
+  picker.invalidate();
+  assert.deepEqual(paths(picker.notes('')), ['AGENTS.md', 'Kinetic/agents/Writer.md', 'Kinetic/instructions/House rules.md']);
+});

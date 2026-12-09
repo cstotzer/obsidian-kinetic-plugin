@@ -22,6 +22,7 @@ const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
+    normalizePath: require('./helpers/fake-vault.cjs').normalizePath,
     Plugin: class {}, PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
     FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Setting: ui.Setting, Modal: class {},
   },
@@ -59,7 +60,9 @@ async function loadPlugin(initial, { listModels = async () => models } = {}) {
   const file = { data: initial === undefined ? null : structuredClone(initial), writes: 0 };
   plugin.loadData = async () => { await tick(); return file.data === null ? null : structuredClone(file.data); };
   plugin.saveData = async (data) => { await tick(); file.data = structuredClone(data); file.writes++; };
-  plugin.app = { workspace: { getLeavesOfType: () => [] } };
+  plugin.app = { vault: { configDir: '.obsidian' }, workspace: { getLeavesOfType: () => [] } };
+  // The Kinetic folder section lists notes through the vault port (instruction-notes).
+  plugin.obsidianVault = require('./helpers/fake-vault.cjs').fakeVault({});
   plugin.availableModels = [];
   plugin.runtime = stubRuntime({ listModels: (...args) => listModels(...args) });
   await plugin.loadSettings();

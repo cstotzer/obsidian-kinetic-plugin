@@ -62,7 +62,7 @@ const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: FakeFuzzySuggestModal, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {}, Keymap: { isModEvent: () => false },
+    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: FakeFuzzySuggestModal, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {}, normalizePath: require('./helpers/fake-vault.cjs').normalizePath, Keymap: { isModEvent: () => false },
     PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
@@ -74,6 +74,7 @@ const mocks = {
   './core/chat-session/session-manager': {},
   './ui/chat/chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' },
   './chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' },
+  './adapters/obsidian/vault-watcher': { ObsidianVaultWatcher: class { register() {} watch() { return () => {}; } unload() {} } },
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
@@ -96,7 +97,7 @@ function createPlugin() {
   const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], hoverSources: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
   plugin.manifest = require('../manifest.json');
   plugin.app = {
-    vault: { getName: () => 'Vault', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
+    vault: { getName: () => 'Vault', configDir: '.obsidian', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
     workspace: { getLeavesOfType: () => [], on: () => ({}), getActiveFile: () => registered.activeFile },
     loadLocalStorage: (key) => registered.localStorage[key] ?? null,
     saveLocalStorage: (key, value) => { if (value === null) delete registered.localStorage[key]; else registered.localStorage[key] = value; },
@@ -1076,19 +1077,97 @@ test('note picker: a vault create, delete or rename and a vault-tools settings c
   await plugin.runtime.shutdown();
 });
 
-// ── vault-instructions-note (task 4.1; design.md P3): the note is read whatever the vault tools allow ──
+// ── instruction-notes: the notes are read whatever the vault tools allow ──
 
-test('instructionsNote reads the root AGENTS note through the vault port, with Allowed folders set to a subfolder and without the vault tools', async () => {
+test('instructionNotes reads the root AGENTS note and the instructions folder through the vault port, with Allowed folders set to a subfolder and without the vault tools', async () => {
   const { fakeVault } = require('./helpers/fake-vault.cjs');
   const { plugin, gate } = createPlugin();
-  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'AGENTS.md': 'Be brief.', 'Projects/Plan.md': 'plan' } }) });
+  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'AGENTS.md': 'Be brief.', 'Projects/Plan.md': 'plan', 'Kinetic/instructions/House rules.md': 'Rules.' } }) });
   await plugin.onload();
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Projects']; });
   assert.equal(plugin.vaultTools.canReadNote('AGENTS.md'), false, 'outside the Allowed folders');
-  const expected = { path: 'AGENTS.md', text: 'Be brief.', length: 9, cut: false };
-  assert.deepEqual(await plugin.chatViewHost().instructionsNote(), expected);
+  const read = async () => (await plugin.chatViewHost().instructionNotes()).notes.map((n) => [n.path, n.status]);
+  const expected = [['AGENTS.md', 'used'], ['Kinetic/instructions/House rules.md', 'used']];
+  assert.deepEqual(await read(), expected);
   plugin.vaultTools = null;
-  assert.deepEqual(await plugin.chatViewHost().instructionsNote(), expected);
+  assert.deepEqual(await read(), expected);
   gate.resolve();
+  await plugin.runtime.shutdown();
+});
+
+test('instructionNotes follows "Kinetic folder", and the intro drops its last clause when Allowed folders opens part of the folder', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, gate } = createPlugin();
+  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'Config/Agent/instructions/Rules.md': 'MANGO', 'Kinetic/instructions/Old.md': 'old' } }) });
+  await plugin.onload();
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Config/Agent'; });
+  const closed = await plugin.chatViewHost().instructionNotes();
+  assert.deepEqual(closed.notes.map((n) => n.path), ['Config/Agent/instructions/Rules.md']);
+  assert.match(closed.text, /Notes in `Config\/Agent\/` are not available to the vault tools/);
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Config/Agent/instructions']; });
+  assert.doesNotMatch((await plugin.chatViewHost().instructionNotes()).text, /not available/);
+  gate.resolve();
+  await plugin.runtime.shutdown();
+});
+
+test('previewInstructionNotes logs nothing, also for a note left out', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, gate } = createPlugin();
+  const recorded = useRecordingLogger(plugin);
+  const firstSink = diag.sinks.length;
+  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'AGENTS.md': 'x'.repeat(30000) } }) });
+  await plugin.onload();
+  const before = loggedSince(recorded, firstSink).length;
+  const preview = await plugin.chatViewHost().previewInstructionNotes();
+  assert.deepEqual(preview.notes.map((n) => n.status), ['left-out']);
+  assert.equal(loggedSince(recorded, firstSink).length, before);
+  gate.resolve();
+  await plugin.runtime.shutdown();
+});
+
+// ── instruction-notes 2.1 and 2.3: the Kinetic folder setting ──
+
+test('"Kinetic folder": a change rebuilds the note picker list and tells the chat context, like "Allowed folders"', async () => {
+  const { plugin, gate } = createPlugin();
+  await plugin.onload();
+  let notes = ['A/Plan.md'];
+  plugin.obsidianVault = { notes: () => notes };
+  plugin.vaultTools = { canReadNote: () => true };
+  const offered = () => plugin.notePicker.notes('').map((o) => o.path);
+  assert.deepEqual(offered(), ['A/Plan.md']);
+  let told = 0;
+  const stop = plugin.chatViewHost().onVaultToolsChange(() => { told++; });
+  notes = ['A/Plan.md', 'B/Idea.md'];
+  plugin.noteNames.invalidate();
+  assert.deepEqual(offered(), ['A/Plan.md'], 'stale until a change');
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Config/Agent'; });
+  assert.deepEqual(offered(), ['A/Plan.md', 'B/Idea.md']);
+  assert.equal(told, 1);
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultWriteToolsEnabled = !v.vaultWriteToolsEnabled; });
+  assert.equal(told, 2);
+  stop();
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Kinetic'; });
+  assert.equal(told, 2, 'a stopped listener hears nothing');
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});
+
+test('"Kinetic folder": the plugin reads it live, warns once per invalid value (load and change) and falls back to Kinetic', async () => {
+  const { plugin, gate } = createPlugin();
+  const recorded = useRecordingLogger(plugin);
+  const firstSink = diag.sinks.length;
+  plugin.loadSettings = async function () { this.settingsStore = storeWith({ kineticFolder: '../outside' }); };
+  await plugin.onload();
+  const warns = () => loggedSince(recorded, firstSink).filter((e) => e.level === 'warn' && e.source === 'plugin-settings' && /Kinetic folder is invalid/.test(e.text));
+  assert.equal(plugin.kineticFolder(), 'Kinetic');
+  assert.equal(warns().length, 1, 'one warn at load, none for the repeat read');
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = '.obsidian'; });
+  assert.equal(warns().length, 2);
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Config/Agent/'; });
+  assert.equal(plugin.kineticFolder(), 'Config/Agent');
+  assert.equal(warns().length, 2);
+  gate.resolve();
+  await settle();
   await plugin.runtime.shutdown();
 });

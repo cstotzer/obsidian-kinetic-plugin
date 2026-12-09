@@ -413,3 +413,91 @@ test('list: notes show as full-folder links, folders stay as paths; the descript
   assert.match(list.description, /folders as full vault paths ending in `\/`/);
   assert.ok(!/\.md/.test(list.description), list.description);
 });
+
+test('baseline: a root listing with the config folder, .trash and an ordinary folder side by side lists only the ordinary one (instruction-notes 1.1)', async () => {
+  const vault = fakeVault({ notes: { '.obsidian/n.md': '', '.trash/t.md': '', 'Projects/p.md': '' } });
+  const { list, entries } = setup({ vault });
+  assert.equal((await list.handler({}, { toolCallId: 'c' })).text, '/\nProjects/');
+  assert.deepEqual(entries.filter((e) => e.level === 'warn'), [], 'a hidden child is left out without a log line');
+});
+
+// ── instruction-notes 2.2: the Kinetic folder ────────────────────────────────
+
+const KINETIC_VAULT = () => fakeVault({
+  notes: {
+    'Projects/Plan.md': 'plan',
+    'Kinetic/instructions/House rules.md': 'rules',
+    'Kinetic/agents/Writer.md': 'writer',
+    'AGENTS.md': 'agents',
+  },
+});
+
+test('kinetic: read and a listing inside the folder are refused with the folder named and the hint; nothing is read', async () => {
+  const { read, list, vault } = setup({ vault: KINETIC_VAULT() });
+  const result = await read.handler({ path: 'Kinetic/instructions/House rules.md' }, { toolCallId: 'c' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'refused: kinetic folder');
+  assert.equal(result.forModel, `${REFUSAL} \`Kinetic\` holds the user's agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders".`);
+  assert.equal(vault.readCount, 0);
+  const listed = await list.handler({ path: 'Kinetic' }, { toolCallId: 'c' });
+  assert.equal(listed.reason, 'refused: kinetic folder');
+});
+
+test('kinetic: the refusal logs at debug, not at warn; the config-folder refusal still warns', async () => {
+  const { read, entries } = setup({ vault: KINETIC_VAULT() });
+  await read.handler({ path: 'Kinetic/instructions/House rules.md' }, { toolCallId: 'c' });
+  assert.deepEqual(entries.filter((e) => e.level === 'warn'), []);
+  assert.deepEqual(entries.filter((e) => e.level === 'debug' && /Path refused/.test(e.text)).map((e) => [e.source, e.text]), [['vault-tools', 'Path refused (kinetic folder): vault_read_note Kinetic/instructions/House rules.md']]);
+  await read.handler({ path: '.obsidian/app.json' }, { toolCallId: 'c' });
+  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => e.text), ['Path refused (config): vault_read_note .obsidian/app.json']);
+});
+
+test('kinetic: a link to a note in the folder is refused with the folder named, not the note, and logged at debug (instruction-notes verify 6.5)', async () => {
+  const { read, entries } = setup({ vault: KINETIC_VAULT() });
+  const result = await read.handler({ path: '[[House rules]]' }, { toolCallId: 'c' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'refused: kinetic folder');
+  assert.equal(result.forModel, `${REFUSAL} \`Kinetic\` holds the user's agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders".`);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn'), []);
+  assert.deepEqual(entries.filter((e) => /Path refused/.test(e.text)).map((e) => [e.level, e.text]), [['debug', 'Path refused (kinetic folder): vault_read_note [[House rules]] → Kinetic/instructions/House rules.md']]);
+});
+
+test('kinetic: the root listing leaves the folder out without a log line; root AGENTS is listed and readable', async () => {
+  const { read, list, entries } = setup({ vault: KINETIC_VAULT() });
+  assert.equal((await list.handler({}, { toolCallId: 'c' })).text, '/\nProjects/\n[[AGENTS]]');
+  assert.deepEqual(entries.filter((e) => /refused/.test(e.text)), []);
+  assert.equal((await read.handler({ path: 'AGENTS.md' }, { toolCallId: 'c' })).ok, true);
+});
+
+test('kinetic: empty "Allowed folders" still hides it; Kinetic/instructions alone opens that part and keeps Projects readable', async () => {
+  const { read, list } = setup({ vault: KINETIC_VAULT(), folders: ['Kinetic/instructions'] });
+  assert.equal((await read.handler({ path: 'Kinetic/instructions/House rules.md' }, { toolCallId: 'c' })).ok, true);
+  assert.equal((await read.handler({ path: 'Projects/Plan.md' }, { toolCallId: 'c' })).ok, true);
+  const agents = await read.handler({ path: 'Kinetic/agents/Writer.md' }, { toolCallId: 'c' });
+  assert.equal(agents.reason, 'refused: allowed');
+  assert.match(agents.forModel, /outside the folders the user allows: `Kinetic\/instructions`/);
+  assert.equal((await list.handler({}, { toolCallId: 'c' })).text, '/\nKinetic/\nProjects/\n[[AGENTS]]');
+  assert.equal((await list.handler({ path: 'Kinetic' }, { toolCallId: 'c' })).text, 'Kinetic/\nKinetic/instructions/');
+});
+
+test('kinetic: Projects plus Kinetic/instructions reads the instructions and refuses Archive', async () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': '', 'Archive/Old.md': '', 'Kinetic/instructions/House rules.md': 'r' } });
+  const { read } = setup({ vault, folders: ['Projects', 'Kinetic/instructions'] });
+  assert.equal((await read.handler({ path: 'Kinetic/instructions/House rules.md' }, { toolCallId: 'c' })).ok, true);
+  assert.equal((await read.handler({ path: 'Archive/Old.md' }, { toolCallId: 'c' })).reason, 'refused: allowed');
+});
+
+test('kinetic: another Kinetic folder moves the rule', async () => {
+  const vault = fakeVault({ notes: { 'Kinetic/Notes.md': 'n', 'Config/Agent/instructions/Rules.md': 'r' } });
+  const { read, kinetic } = setup({ vault });
+  kinetic.value = 'Config/Agent';
+  assert.equal((await read.handler({ path: 'Kinetic/Notes.md' }, { toolCallId: 'c' })).ok, true);
+  assert.equal((await read.handler({ path: 'Config/Agent/instructions/Rules.md' }, { toolCallId: 'c' })).reason, 'refused: kinetic folder');
+});
+
+test('kinetic: a link to a note in the folder is refused too', async () => {
+  const { read } = setup({ vault: KINETIC_VAULT() });
+  const result = await read.handler({ path: '[[House rules]]' }, { toolCallId: 'c' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'refused: kinetic folder');
+});

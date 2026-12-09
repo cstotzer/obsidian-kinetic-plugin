@@ -1,7 +1,7 @@
 import { ButtonComponent, ItemView, Keymap, Notice, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
-import { instructionsCutNoticeParts } from '../../core/chat-session/instructions-note';
+import { instructionsLeftOutNoticeParts } from '../../core/chat-session/instruction-notes';
 import { ChatClosed, ChatRunState, type RunChange } from '../../core/chat/run-state';
 import { defaultChatData, type ChatData } from '../../core/chat/types';
 import type { Log } from '../../core/diagnostics/logger';
@@ -23,6 +23,9 @@ import { MessageList } from './message-list';
 import { Conversations } from './conversations';
 import { SendFlow } from './send-flow';
 import { ContextChipRow } from './context-chips';
+import { InstructionsRow } from './instructions-row';
+import { instructionsView } from '../../core/chat-session/instructions-view';
+import type { InstructionNotes } from '../../core/chat-session/instruction-notes';
 import { ChatToolbar } from './toolbar';
 import { confirmDialog } from '../settings/confirm-modal';
 import { CommandRunner } from './command-runner';
@@ -67,6 +70,13 @@ export class CopilotChatView extends ItemView {
   private verbose = false;
   private statusLine: StatusLine | null = null;
   private toolbar: ChatToolbar | null = null;
+  /** The "Instructions:" row under the toolbar (instruction-notes). */
+  private instructionsRow: InstructionsRow | null = null;
+  /** What a new session would get, read on view open, conversation switch, a watcher batch and a "Kinetic folder" change only. */
+  private instructionsPreview: InstructionNotes | null = null;
+  /** Counts the preview reads, so a slow read never replaces a newer one. */
+  private instructionsReads = 0;
+  private unsubscribeInstructions: (() => void)[] = [];
   private todoList: TodoList | null = null;
   /** The last context use the CLI reported, per conversation, in this session. */
   private contextUse: Map<string, ContextUse> = new Map();
@@ -104,9 +114,10 @@ export class CopilotChatView extends ItemView {
       agents: () => host.vaultTools()?.agents() ?? [],
       // Without VaultTools the session gets no tools, so its message names none (vault-write-toggle, Decision 4).
       systemMessage: () => { const vaultTools = host.vaultTools(); return vaultTools ? chatSystemMessage(vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE; },
-      // The root AGENTS note, read per new or resumed session, with or without VaultTools (vault-instructions-note).
-      instructions: () => host.instructionsNote(),
-      onInstructionsCut: (_threadId, note) => showNoteNotice(instructionsCutNoticeParts(note.path), noteNoticeDeps(this.app, host.noteNames(), this.log)),
+      // The instruction notes, read per new or resumed session, with or without VaultTools (instruction-notes).
+      instructions: () => host.instructionNotes(),
+      instructionChanges: host.instructionChanges(),
+      onInstructionsLeftOut: (_threadId, notes) => showNoteNotice(instructionsLeftOutNoticeParts(notes), noteNoticeDeps(this.app, host.noteNames(), this.log)),
       // Declined notes for the agent (turn-review, Decision 7), read when used like the tools above.
       turnNotes: {
         bind: (toolCallId, conversationId, turn) => host.vaultTools()?.reviews.bind(toolCallId, conversationId, turn),
@@ -116,6 +127,10 @@ export class CopilotChatView extends ItemView {
       // A conversation records its Copilot sessions (conversation-store, Decision 8).
       onSessionCreated: (threadId, sessionId) => {
         host.conversations().recordSession(threadId, sessionId).catch((error: unknown) => this.conversations.saveFailed(threadId, error));
+      },
+      // The row now shows the notes the session got, with markers (instruction-notes).
+      onInstructionNotes: (threadId) => {
+        if (threadId === this.run.currentThreadId) void this.refreshInstructions(false);
       },
     });
     this.settings = defaultChatData();
@@ -160,6 +175,7 @@ export class CopilotChatView extends ItemView {
         this.updateIdleStatus();
         this.context.refresh();
         this.changedNotes?.render();
+        void this.refreshInstructions(true);
       },
       acceptReviews: (id, trigger) => this.reviewHost()?.leave(id, trigger),
       shownElsewhere: (id) => host.conversationShownElsewhere(id, this),
@@ -322,6 +338,8 @@ export class CopilotChatView extends ItemView {
     } else if (this.run.currentThreadId) {
       // Restore current thread
       this.messageList.renderAll();
+      // The row's first read (a new conversation draws it when it is shown).
+      void this.refreshInstructions(true);
     }
 
     // The chips follow the active note, its selection and "Allowed folders" (vault-context).
@@ -333,6 +351,8 @@ export class CopilotChatView extends ItemView {
     // The open reviews stay in memory: a close cannot be told from a quit (turn-review, Decision 9).
     this.unsubscribeReviews?.();
     this.unsubscribeReviews = null;
+    this.unsubscribeInstructions.forEach((stop) => stop());
+    this.unsubscribeInstructions = [];
     this.messageList.detach();
     // Deny the open cards, cancel the running turn the way a switch does, save, wait for the turn
     // (at most CLOSE_WAIT_MS) and close the sessions (gap-cleanup-2, Decisions 3 and 11).
@@ -401,6 +421,58 @@ export class CopilotChatView extends ItemView {
   }
 
   /** The Changed notes block, redrawn on review events of the shown conversation. */
+  private buildInstructionsRow(el: HTMLElement): void {
+    this.instructionsRow = new InstructionsRow(el, { notes: this.notes.resolver() });
+    // The row's note links sit outside the messages container: the same open, new tab and preview handlers (note-link-display).
+    this.registerDomEvent(el, 'click', (event) => this.notes.open(event));
+    this.registerDomEvent(el, 'auxclick', (event) => {
+      if (event.button === 1) this.notes.open(event);
+    });
+    this.registerDomEvent(el, 'mouseover', (event) => this.notes.preview(event));
+    const changes = this.host.instructionChanges();
+    this.unsubscribeInstructions.forEach((stop) => stop());
+    this.unsubscribeInstructions = [
+      // A marker changed for a session: the row of that conversation redraws, without a read.
+      changes.onChange((threadId) => {
+        if (threadId === this.run.currentThreadId) void this.refreshInstructions(false);
+      }),
+      // A watched note changed: what a new session would get is read again.
+      changes.onBatch(() => void this.refreshInstructions(true)),
+      // "Kinetic folder" (or Allowed folders) changed.
+      this.host.onVaultToolsChange(() => void this.refreshInstructions(true)),
+    ];
+  }
+
+  /**
+   * Draws the row: the shown conversation's open session's notes with their markers, else what a new session would get.
+   * `read`: read the preview again first (view open, conversation switch, watcher batch, "Kinetic folder" change);
+   * without it the last preview is drawn. A session's notes never cause a read.
+   */
+  private async refreshInstructions(read: boolean): Promise<void> {
+    const row = this.instructionsRow;
+    if (!row) return;
+    const threadId = this.run.currentThreadId;
+    const session = threadId ? this.sessionManager.instructionNotesOf(threadId) : null;
+    if (session && threadId) {
+      row.render(instructionsView('session', session, this.host.instructionChanges().changesOf(threadId)));
+      return;
+    }
+    if (read || this.instructionsPreview === null) {
+      const token = ++this.instructionsReads;
+      const preview = await this.host.previewInstructionNotes();
+      if (token !== this.instructionsReads || this.instructionsRow !== row) return;
+      this.instructionsPreview = preview;
+      // The conversation may have opened its session while the read ran.
+      const now = this.run.currentThreadId;
+      const opened = now ? this.sessionManager.instructionNotesOf(now) : null;
+      if (opened && now) {
+        row.render(instructionsView('session', opened, this.host.instructionChanges().changesOf(now)));
+        return;
+      }
+    }
+    row.render(this.instructionsPreview ? instructionsView('preview', this.instructionsPreview.notes, new Map()) : null);
+  }
+
   private buildChangedNotes(el: HTMLElement): void {
     const host = this.reviewHost();
     const noReviews: ReviewHost = {
@@ -432,6 +504,9 @@ export class CopilotChatView extends ItemView {
       toggleVerbose: () => this.toggleVerbose(),
     });
     this.refreshTitle();
+
+    // The "Instructions:" row (instruction-notes): hidden until there is an instruction note.
+    this.buildInstructionsRow(container.createDiv());
 
     // Messages container
     this.messagesContainer = container.createDiv({ cls: 'kinetic-chat-messages' });

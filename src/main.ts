@@ -15,9 +15,12 @@ import type { CopilotAction } from './core/actions/actions';
 import { actionCommandId, actionCommandIds } from './core/actions/run';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
-import { readInstructionsNote, type InstructionsNote } from './core/chat-session/instructions-note';
+import { readInstructionNotes, type InstructionNotes } from './core/chat-session/instruction-notes';
+import { InstructionChanges } from './core/chat-session/instruction-changes';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
+import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
+import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstructionsNotePath } from './core/kinetic-folder/folder';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
 import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
@@ -26,9 +29,12 @@ import { NotePicker } from './core/notes/note-picker';
 import { effectiveFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
+import { ObsidianVaultWatcher } from './adapters/obsidian/vault-watcher';
+import type { VaultWatchPort } from './core/ports/vault-watch';
 import { ObsidianActiveNote, selectionLines } from './adapters/obsidian/active-note';
 import type { ActiveNotePort } from './core/ports/active-note';
 import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
+import { kineticFolderSettingsSection } from './ui/settings/kinetic-folder-section';
 import type { ChatData, ChatOptions } from './core/chat/types';
 import type { ConversationStorage } from './core/ports/conversation-storage';
 import type { CatalogModel } from './core/ports/copilot-runtime';
@@ -77,6 +83,7 @@ const SETTINGS_SECTIONS = {
   runtime: runtimeSection,
   chatSession: chatSessionSection,
   conversationHistory: conversationRetentionSection,
+  kineticFolder: kineticFolderSection,
   vaultTools: vaultToolsSection,
   actions: actionsSection,
   chat: chatSection,
@@ -84,12 +91,13 @@ const SETTINGS_SECTIONS = {
 };
 
 /** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
-const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, kineticFolderSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
 
 export type PluginSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
   conversationHistory: ConversationRetentionSettings;
+  kineticFolder: KineticFolderSettings;
   vaultTools: VaultToolsSettings;
   actions: ActionSettings;
   chat: ChatOptions;
@@ -141,6 +149,9 @@ export default class CopilotPlugin extends Plugin {
   /** The vault tools of chat sessions (vault-tools); null before onload(). */
   vaultTools: VaultTools | null = null;
   private obsidianVault?: ObsidianVault;
+  private kineticFolderInstance?: KineticFolder;
+  private vaultWatcherInstance?: ObsidianVaultWatcher;
+  private instructionChangesInstance?: InstructionChanges;
   private noteNameIndex?: NoteNameIndex;
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
@@ -191,6 +202,23 @@ export default class CopilotPlugin extends Plugin {
     }));
   }
 
+  /**
+   * Changes to Markdown notes in batches, for the instruction notes (instruction-notes); custom agents (A3)
+   * add their own `watch()` for their folder. Registered once in `onload()`.
+   */
+  get vaultWatcher(): VaultWatchPort {
+    return (this.vaultWatcherInstance ??= new ObsidianVaultWatcher(this.app));
+  }
+
+  /** The notes changed since each open session started (instruction-notes); built on first use, watching until unload. */
+  get instructionChanges(): InstructionChanges {
+    return (this.instructionChangesInstance ??= new InstructionChanges({
+      watch: this.vaultWatcher,
+      kineticFolder: () => this.kineticFolder(),
+      log: this.logger.forSource('chat-session'),
+    }));
+  }
+
   /** The vault behind the vault tools (vault-tools); reads Obsidian's vault only when used. */
   get vaultPort(): ObsidianVault {
     return (this.obsidianVault ??= new ObsidianVault(this.app));
@@ -222,9 +250,56 @@ export default class CopilotPlugin extends Plugin {
     }));
   }
 
-  /** The root `AGENTS` note's instructions (vault-instructions-note): through the vault port, so the vault tools' settings do not apply. */
-  instructionsNote(): Promise<InstructionsNote | null> {
-    return readInstructionsNote(this.vaultPort, this.logger.forSource('chat-session'));
+  /**
+   * The Kinetic folder that applies now (instruction-notes, ADR 0042): the setting, or `Kinetic` when its value
+   * is invalid (warned once per distinct value). Every capability reads the folder through this.
+   */
+  kineticFolder(): string {
+    return (this.kineticFolderInstance ??= new KineticFolder({
+      read: () => this.settingsStore.get('kineticFolder').kineticFolder,
+      vault: this.vaultPort,
+      log: this.logger.forSource('plugin-settings'),
+    })).get();
+  }
+
+  /**
+   * The instruction notes of a session about to open (instruction-notes): the root `AGENTS` note and the notes of the
+   * Kinetic folder's `instructions` folder, through the vault port, so the vault tools' scope does not apply.
+   */
+  instructionNotes(): Promise<InstructionNotes> {
+    return readInstructionNotes(this.vaultPort, this.kineticFolder(), {
+      log: this.logger.forSource('chat-session'),
+      toolsCanRead: this.vaultTools?.opensKineticFolder() ?? false,
+    });
+  }
+
+  /** What a new session would get, read without a log line: the chat's "Instructions:" row and the settings section (instruction-notes). */
+  previewInstructionNotes(): Promise<InstructionNotes> {
+    return readInstructionNotes(this.vaultPort, this.kineticFolder(), { toolsCanRead: this.vaultTools?.opensKineticFolder() ?? false });
+  }
+
+  /**
+   * "New instructions note" (instruction-notes): the next free `Instructions.md` in the instructions folder, created
+   * empty with its folders, then opened. Resolves to its path; null when it could not be created (a notice says so).
+   */
+  async createInstructionsNote(): Promise<string | null> {
+    const log = this.logger.forSource('plugin-settings');
+    const folder = this.kineticFolder();
+    try {
+      // A note that appears between the check and the create is retried under the next name.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const path = newInstructionsNotePath(folder, (candidate) => this.vaultPort.findIgnoringCase(candidate) !== null);
+        if ((await this.vaultPort.createIfAbsent(path, '')) === 'exists') continue;
+        log.info('Instructions note created', { path });
+        await this.app.workspace.openLinkText(path, '', false);
+        return path;
+      }
+      throw new Error('No free name for a new instructions note');
+    } catch (error) {
+      log.error('A new instructions note could not be created', { folder }, error);
+      new Notice('Kinetic could not create the instructions note. See the log for details.');
+      return null;
+    }
   }
 
   /** What the chat view needs from the plugin: closures read per call, so the view sees later changes (ChatViewHost). */
@@ -236,10 +311,16 @@ export default class CopilotPlugin extends Plugin {
       activeNote: () => this.activeNote,
       models: () => this.availableModels,
       vaultTools: () => this.vaultTools,
-      instructionsNote: () => this.instructionsNote(),
+      instructionNotes: () => this.instructionNotes(),
+      previewInstructionNotes: () => this.previewInstructionNotes(),
+      instructionChanges: () => this.instructionChanges,
       log: (source) => this.logger.forSource(source),
       chatSession: () => this.settingsStore.get('chatSession'),
-      onVaultToolsChange: (listener) => this.settingsStore.subscribe('vaultTools', () => listener()),
+      onVaultToolsChange: (listener) => {
+        // The chips follow "Allowed folders" and the "Kinetic folder" alike (instruction-notes).
+        const stops = [this.settingsStore.subscribe('vaultTools', () => listener()), this.settingsStore.subscribe('kineticFolder', () => listener())];
+        return () => stops.forEach((stop) => stop());
+      },
       canReadNote: (path) => this.canReadNote(path),
       noteInScope: (path) => this.vaultTools?.canReadNote(path) ?? null,
       noteNames: () => this.noteNames,
@@ -261,6 +342,11 @@ export default class CopilotPlugin extends Plugin {
     // "Environment variables" live in Obsidian's secret storage, not in data.json.
     this.useSecretStore(new ObsidianSecretStore(this.app));
     this.startVaultTools();
+    this.vaultWatcherInstance ??= new ObsidianVaultWatcher(this.app);
+    this.vaultWatcherInstance.register(this);
+    // An invalid "Kinetic folder" warns when the plugin loads and on each change (instruction-notes, ADR 0042).
+    this.kineticFolder();
+    this.settingsStore.subscribe('kineticFolder', () => { this.kineticFolder(); });
     // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
     for (const event of ['create', 'delete', 'rename'] as const) {
       this.registerEvent(this.app.vault.on(event as 'rename', (file?: TAbstractFile, oldPath?: string) => {
@@ -272,8 +358,9 @@ export default class CopilotPlugin extends Plugin {
         else if (event === 'delete') this.vaultTools?.reviews.deleted(file.path);
       }));
     }
-    // "Allowed folders" decides which notes the picker offers (note-link-input, Decision 3).
+    // "Allowed folders" and "Kinetic folder" decide which notes the picker offers (note-link-input, Decision 3; instruction-notes).
     this.settingsStore.subscribe('vaultTools', () => this.notePickerInstance?.invalidate());
+    this.settingsStore.subscribe('kineticFolder', () => this.notePickerInstance?.invalidate());
     this.runtime = this.createRuntime();
     this.addSettingTab(this.createSettingTab());
 
@@ -609,6 +696,7 @@ export default class CopilotPlugin extends Plugin {
     // Abort any in-flight requests
     this.editorActionsInstance?.abortAll();
 
+    this.instructionChangesInstance?.dispose();
     // Close chat sessions, then stop the CLI with a bounded wait; then write
     // what is pending to the log file (later lines reach the console only).
     // Obsidian does not await onunload(), so this runs on in the background.
@@ -794,6 +882,7 @@ export default class CopilotPlugin extends Plugin {
       port: this.vaultPort,
       log: this.logger.forSource('vault-tools'),
       settings: () => this.settingsStore.get('vaultTools'),
+      kineticFolder: () => this.kineticFolder(),
       conversationExists: (id) => this.conversations.data.threads.some((thread) => thread.id === id),
       reviewCount: count,
     });
@@ -868,7 +957,14 @@ export default class CopilotPlugin extends Plugin {
       },
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),
-      checkFolders: (entries) => effectiveFolders(entries, this.vaultPort),
+      checkFolders: (entries) => effectiveFolders(entries, { normalize: (path) => this.vaultPort.normalize(path), configDir: this.vaultPort.configDir, kineticFolder: this.kineticFolder() }),
+      kineticFolder: {
+        check: (raw) => effectiveKineticFolder(raw, this.vaultPort),
+        instructionsFolderExists: () => this.vaultPort.stat(instructionsFolderOf(this.kineticFolder()))?.type === 'folder',
+        previewNotes: () => this.previewInstructionNotes(),
+        newInstructionsNote: () => this.createInstructionsNote(),
+        openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
+      },
       log: this.logger.forSource('runtime-connection'),
       environmentVariables: {
         available: () => this.secrets?.available ?? false,
