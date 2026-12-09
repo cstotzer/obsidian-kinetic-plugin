@@ -561,19 +561,22 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
 }
 
 /**
- * The session's sub-agents and hidden built-ins (ADR 0024): chat sessions only,
- * each list left out when empty. No `model` (the agent inherits the chat's model)
- * and always an explicit tool list (the SDK reads a missing one as all tools).
+ * The session's sub-agents and hidden built-ins (ADR 0024): chat sessions only, each list left out when
+ * empty. `model` only when the agent has one, as the SDK's default preference (never `modelPolicy`, so
+ * an unavailable model falls back to the chat's), else the agent inherits the chat's model. `infer` is true
+ * unless the agent says otherwise. A missing description is left out. Always an explicit tool list (the SDK
+ * reads a missing one, or `null`, as all tools).
  */
 function agentsConfig(options: SessionOptions): Pick<CreateSessionOptions, 'agents'> {
   if (options.kind !== 'chat') return {};
   const definitions = (options.agents ?? []).map((agent) => ({
     name: agent.name,
     displayName: agent.displayName,
-    description: agent.description,
+    ...(agent.description !== '' ? { description: agent.description } : {}),
     prompt: agent.prompt,
     tools: [...agent.tools],
-    infer: true,
+    ...(agent.model !== undefined ? { model: agent.model } : {}),
+    infer: agent.infer ?? true,
   }));
   const hidden = [...(options.hiddenBuiltinAgents ?? [])];
   if (definitions.length === 0 && hidden.length === 0) return {};
