@@ -1045,6 +1045,14 @@ test('sub-agents: resumeSession maps them the same way', async () => {
   assert.ok(!('agents' in action.sdk.config));
 });
 
+test('sub-agents: no session config carries agents.selected without a selected agent (agent-picker 1.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const options = { kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [probeAgent()], hiddenBuiltinAgents: ['explore'] };
+  for (const session of [await runtime.createSession(options), await runtime.resumeSession('s-9', options)]) {
+    assert.ok(!('selected' in session.sdk.config.agents), 'no selected key');
+  }
+});
+
 test('deleteSession (conversation-delete, Decision 3): deleted; the CLI\'s "Session not found" is gone; other errors reject', async () => {
   clients.length = 0;
   const { runtime } = runtimeOn('darwin');

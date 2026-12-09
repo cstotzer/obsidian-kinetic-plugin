@@ -780,6 +780,15 @@ test('sub-agents: the Notes Explorer stays first and alone without agent notes, 
   assert.deepEqual([...runtime.resumed[0][1].hiddenBuiltinAgents], ['explore']);
 });
 
+test('sub-agents: a resume passes the same agent definitions as a create (agent-picker 1.1)', async () => {
+  const note = { name: 'researcher', displayName: 'Researcher', description: 'Reads.', prompt: 'Read.', tools: ['vault_read_note'], model: 'gpt-5', infer: false };
+  const { manager, sessions, runtime } = setup({ agents: () => [explorerAgent, note] });
+  await sendAndIdle(manager, sessions, thread('same1'), 'hello');
+  await sendAndIdle(manager, sessions, recorded('same2', ['s-5']), 'hello');
+  assert.deepEqual(runtime.resumed[0][1].agents, runtime.created[0].agents);
+  assert.deepEqual(runtime.created[0].agents.map((a) => a.name), ['notes-explorer', 'researcher']);
+});
+
 test('sub-agents: with no agents option, agents is [] and explore is still hidden', async () => {
   const { manager, created } = agentSetup({ withProvider: false });
   await manager.getOrCreateSession(thread('a'));
