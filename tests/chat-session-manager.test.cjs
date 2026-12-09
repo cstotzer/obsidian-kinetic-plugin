@@ -49,7 +49,7 @@ function setup(options = {}) {
     ...(options.turnNotes ? { turnNotes: options.turnNotes } : {}),
     ...(options.linkReminder ? { linkReminder: options.linkReminder } : {}),
     ...(options.instructions ? { instructions: options.instructions } : {}),
-    ...(options.onInstructionsCut ? { onInstructionsCut: options.onInstructionsCut } : {}),
+    ...(options.onInstructionsLeftOut ? { onInstructionsLeftOut: options.onInstructionsLeftOut } : {}),
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
@@ -1187,7 +1187,7 @@ test('rewind: without an open session it resumes the last recorded one with toda
 test('rewind: the resume gets the options openSession gives a resume, and "Session created" says resumed', async () => {
   const tool = { name: 'vault_read_note', access: 'read' };
   const agent = { name: 'notes-explorer' };
-  const options = () => ({ systemMessage: () => chatSystemMessage(true), tools: () => [tool], agents: () => [agent], instructions: async () => ({ path: 'AGENTS.md', text: 'Be brief.', length: 9, cut: false }) });
+  const options = () => ({ systemMessage: () => chatSystemMessage(true), tools: () => [tool], agents: () => [agent], instructions: async () => instructionNotes('Be brief.') });
   const sent = setup(options());
   await sendAndIdle(sent.manager, sent.sessions, recorded('a', ['s-1'], 'gpt'), 'hello');
   const rewound = setup(options());
@@ -1515,21 +1515,28 @@ test('newSessionNext: a command block is not an earlier turn: a reset with only 
   assert.equal(events.filter((e) => e.type === 'session-not-resumed').length, 1);
 });
 
-// ── vault-instructions-note (task 3.2): the AGENTS note's instructions ──
+// ── instruction-notes (task 3.2): the instruction notes of a session ──
 
-/** A provider over a changeable note text, counting its reads and the cut notices. */
+/** An InstructionNotes value as the reader gives it: one used note `AGENTS.md` with `text`, plus `more` entries. */
+function instructionNotes(text, more = []) {
+  const notes = [...(text === null ? [] : [{ path: 'AGENTS.md', size: text.length, status: 'used' }]), ...more];
+  return { text, notes, used: text === null ? 0 : text.length + 200 };
+}
+const leftOut = (path, size) => ({ path, size, status: 'left-out' });
+
+/** A provider over a changeable result, counting its reads and the left-out notices. */
 function instructed(text = 'SECRET INSTRUCTIONS', extra = {}) {
-  const state = { text, cut: false, length: undefined, reads: 0, notices: [] };
+  const state = { text, more: [], reads: 0, notices: [] };
   const instructions = async () => {
     state.reads++;
-    return state.text === null ? null : { path: 'AGENTS.md', text: state.text, length: state.length ?? state.text.length, cut: state.cut };
+    return instructionNotes(state.text, state.more);
   };
-  const world = setup({ instructions, onInstructionsCut: (...args) => state.notices.push(args), ...extra });
+  const world = setup({ instructions, onInstructionsLeftOut: (...args) => state.notices.push(args), ...extra });
   const createdLines = () => world.entries.filter((e) => e.text.startsWith('Session created'));
   return { ...world, state, createdLines };
 }
 
-test('instructions: a created and a resumed session get the text, and the log has its route and length only', async () => {
+test('instructions: a created and a resumed session get the text, and the log has its route, paths, sizes and statuses only', async () => {
   const { manager, sessions, runtime, entries, createdLines } = instructed();
   await sendAndIdle(manager, sessions, thread('new'), 'hello');
   await sendAndIdle(manager, sessions, recorded('old', ['s-1']), 'again');
@@ -1540,10 +1547,17 @@ test('instructions: a created and a resumed session get the text, and the log ha
   for (const line of createdLines()) {
     assert.equal(line.level, 'debug');
     assert.match(line.text, /"instructions":"organization-text"/);
-    assert.match(line.text, /"instructionsLength":19/);
-    assert.doesNotMatch(line.text, /instructionsCut/);
+    assert.match(line.text, /"instructionNotes":\[\{"path":"AGENTS\.md","size":19,"status":"used"\}\]/);
+    assert.doesNotMatch(line.text, /instructionsLength|instructionsCut/);
   }
   assert.ok(entries.every((e) => !e.text.includes('SECRET INSTRUCTIONS')));
+});
+
+test('instructions: the line names a left-out note with its size and status', async () => {
+  const { manager, state, createdLines } = instructed('x');
+  state.more = [leftOut('Kinetic/instructions/A.md', 30000)];
+  await manager.getOrCreateSession(thread('a'));
+  assert.match(createdLines()[0].text, /\{"path":"Kinetic\/instructions\/A\.md","size":30000,"status":"left-out"\}/);
 });
 
 test('instructions: a failed resume\'s fallback create uses the same read', async () => {
@@ -1557,42 +1571,56 @@ test('instructions: a failed resume\'s fallback create uses the same read', asyn
 
 test('instructions: an edit reaches the next session, not the open one, which reads and notifies no more', async () => {
   const { manager, sessions, runtime, state } = instructed('PINEAPPLE');
-  state.cut = true;
-  state.length = 9000;
+  state.more = [leftOut('Kinetic/instructions/A.md', 30000)];
   const t = thread('a');
   await sendAndIdle(manager, sessions, t, 'one');
   state.text = 'MANGO';
   await sendAndIdle(manager, sessions, t, 'two');
-  assert.equal(state.reads, 1);
-  assert.deepEqual(state.notices, [['a', { path: 'AGENTS.md', length: 9000 }]]);
+  assert.equal(state.reads, 1, 'an open session reads no more');
+  assert.deepEqual(state.notices, [['a', [leftOut('Kinetic/instructions/A.md', 30000)]]]);
   await sendAndIdle(manager, sessions, thread('b'), 'three');
   assert.deepEqual(runtime.created.map((options) => options.instructions), ['PINEAPPLE', 'MANGO']);
   assert.equal(state.notices.length, 2);
 });
 
-test('instructions: a cut text notifies once per session, created, resumed or rewound, and the line says cut', async () => {
-  const { manager, sessions, runtime, state, createdLines } = instructed();
-  state.cut = true;
-  state.length = 9000;
+test('instructions: a left-out note notifies once per session, created, resumed or rewound; only the left-out notes are passed', async () => {
+  const { manager, sessions, runtime, state } = instructed();
+  state.more = [leftOut('Kinetic/instructions/A.md', 30000), { path: 'Kinetic/instructions/B.md', size: 0, status: 'unreadable' }];
   await sendAndIdle(manager, sessions, thread('c'), 'one');
   await manager.getOrCreateSession(recorded('r', ['s-r']));
   await manager.rewind(recorded('w', ['s-w']), 'evt-1');
   runtime.resumeError = new Error('Session not found');
   await manager.getOrCreateSession(recorded('f', ['s-f']));
   assert.deepEqual(state.notices.map(([id]) => id), ['c', 'r', 'w', 'f']);
-  assert.ok(createdLines().every((line) => line.text.includes('"instructionsLength":9000') && line.text.includes('"instructionsCut":true')));
+  assert.ok(state.notices.every(([, notes]) => notes.length === 1 && notes[0].path === 'Kinetic/instructions/A.md'));
 });
 
-test('instructions: without a note the session gets none, and the line says so', async () => {
+test('instructions: no left-out note, no notice', async () => {
+  const { manager, state } = instructed('x');
+  await manager.getOrCreateSession(thread('a'));
+  assert.deepEqual(state.notices, []);
+});
+
+test('instructions: the open session\'s notes are kept for the row and gone when it closes', async () => {
+  const { manager, sessions, state } = instructed('x');
+  state.more = [leftOut('Kinetic/instructions/A.md', 30000)];
+  assert.equal(manager.instructionNotesOf('a'), null);
+  await sendAndIdle(manager, sessions, thread('a'), 'one');
+  assert.deepEqual(manager.instructionNotesOf('a'), [{ path: 'AGENTS.md', size: 1, status: 'used' }, leftOut('Kinetic/instructions/A.md', 30000)]);
+  manager.forgetAllSessions();
+  assert.equal(manager.instructionNotesOf('a'), null);
+});
+
+test('instructions: without notes the session gets none, and the line says so', async () => {
   const { manager, runtime, state, createdLines } = instructed(null);
   await manager.getOrCreateSession(thread('a'));
   assert.equal('instructions' in runtime.created[0], false);
   assert.match(createdLines()[0].text, /"instructions":"none"/);
-  assert.match(createdLines()[0].text, /"instructionsLength":0/);
+  assert.match(createdLines()[0].text, /"instructionNotes":\[\]/);
   assert.deepEqual(state.notices, []);
 });
 
-test('instructions: a turn stopped while the note is read opens no session and shows no notice', async () => {
+test('instructions: a turn stopped while the notes are read opens no session and shows no notice', async () => {
   for (const open of [
     (manager, signal) => manager.getOrCreateSession(recorded(), signal),
     (manager, signal) => manager.getOrCreateSession(thread('n'), signal),
@@ -1603,9 +1631,9 @@ test('instructions: a turn stopped while the note is read opens no session and s
     const { manager, runtime } = setup({
       instructions: async () => {
         controller.abort();
-        return { path: 'AGENTS.md', text: 'x', length: 9000, cut: true };
+        return instructionNotes('x', [leftOut('Kinetic/instructions/A.md', 30000)]);
       },
-      onInstructionsCut: (...args) => notices.push(args),
+      onInstructionsLeftOut: (...args) => notices.push(args),
     });
     await assert.rejects(open(manager, controller.signal), (e) => e.name === 'AbortError');
     assert.equal(runtime.resumed.length, 0);
@@ -1617,7 +1645,7 @@ test('instructions: a turn stopped while the note is read opens no session and s
 test('instructions: no "Session created" line at level info', async () => {
   const { logger, entries } = recordingLogger('info');
   const runtime = { beginActivity: () => () => {}, createSession: async () => fakeSession() };
-  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers(), instructions: async () => ({ path: 'AGENTS.md', text: 'x', length: 1, cut: false }) });
+  const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers(), instructions: async () => instructionNotes('x') });
   await manager.getOrCreateSession(thread('a'));
   assert.deepEqual(entries.filter((e) => e.text.includes('Session created') || /instructions/i.test(e.text)), []);
 });

@@ -1,7 +1,7 @@
 import { ButtonComponent, ItemView, Keymap, Notice, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
-import { instructionsCutNoticeParts } from '../../core/chat-session/instructions-note';
+import { instructionsLeftOutNoticeParts } from '../../core/chat-session/instruction-notes';
 import { ChatClosed, ChatRunState, type RunChange } from '../../core/chat/run-state';
 import { defaultChatData, type ChatData } from '../../core/chat/types';
 import type { Log } from '../../core/diagnostics/logger';
@@ -104,9 +104,9 @@ export class CopilotChatView extends ItemView {
       agents: () => host.vaultTools()?.agents() ?? [],
       // Without VaultTools the session gets no tools, so its message names none (vault-write-toggle, Decision 4).
       systemMessage: () => { const vaultTools = host.vaultTools(); return vaultTools ? chatSystemMessage(vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE; },
-      // The root AGENTS note, read per new or resumed session, with or without VaultTools (vault-instructions-note).
-      instructions: () => host.instructionsNote(),
-      onInstructionsCut: (_threadId, note) => showNoteNotice(instructionsCutNoticeParts(note.path), noteNoticeDeps(this.app, host.noteNames(), this.log)),
+      // The instruction notes, read per new or resumed session, with or without VaultTools (instruction-notes).
+      instructions: () => host.instructionNotes(),
+      onInstructionsLeftOut: (_threadId, notes) => showNoteNotice(instructionsLeftOutNoticeParts(notes), noteNoticeDeps(this.app, host.noteNames(), this.log)),
       // Declined notes for the agent (turn-review, Decision 7), read when used like the tools above.
       turnNotes: {
         bind: (toolCallId, conversationId, turn) => host.vaultTools()?.reviews.bind(toolCallId, conversationId, turn),

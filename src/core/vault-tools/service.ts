@@ -93,6 +93,11 @@ export class VaultTools {
     return checkPath(path, 'note', scopeOf(this.ctx)).ok;
   }
 
+  /** Whether "Allowed folders" opens part of the Kinetic folder to the tools now (instruction-notes): the instructions' intro line says so. */
+  opensKineticFolder(): boolean {
+    return scopeOf(this.ctx).allowed.kinetic.length > 0;
+  }
+
   /** The tools for a new chat session: the three read tools, and the two write tools while note changes are on. */
   tools(): readonly PluginTool[] {
     return this.writesEnabled ? this.all : this.all.filter((tool) => tool.access === 'read');

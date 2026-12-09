@@ -1076,19 +1076,50 @@ test('note picker: a vault create, delete or rename and a vault-tools settings c
   await plugin.runtime.shutdown();
 });
 
-// ── vault-instructions-note (task 4.1; design.md P3): the note is read whatever the vault tools allow ──
+// ── instruction-notes: the notes are read whatever the vault tools allow ──
 
-test('instructionsNote reads the root AGENTS note through the vault port, with Allowed folders set to a subfolder and without the vault tools', async () => {
+test('instructionNotes reads the root AGENTS note and the instructions folder through the vault port, with Allowed folders set to a subfolder and without the vault tools', async () => {
   const { fakeVault } = require('./helpers/fake-vault.cjs');
   const { plugin, gate } = createPlugin();
-  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'AGENTS.md': 'Be brief.', 'Projects/Plan.md': 'plan' } }) });
+  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'AGENTS.md': 'Be brief.', 'Projects/Plan.md': 'plan', 'Kinetic/instructions/House rules.md': 'Rules.' } }) });
   await plugin.onload();
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Projects']; });
   assert.equal(plugin.vaultTools.canReadNote('AGENTS.md'), false, 'outside the Allowed folders');
-  const expected = { path: 'AGENTS.md', text: 'Be brief.', length: 9, cut: false };
-  assert.deepEqual(await plugin.chatViewHost().instructionsNote(), expected);
+  const read = async () => (await plugin.chatViewHost().instructionNotes()).notes.map((n) => [n.path, n.status]);
+  const expected = [['AGENTS.md', 'used'], ['Kinetic/instructions/House rules.md', 'used']];
+  assert.deepEqual(await read(), expected);
   plugin.vaultTools = null;
-  assert.deepEqual(await plugin.chatViewHost().instructionsNote(), expected);
+  assert.deepEqual(await read(), expected);
+  gate.resolve();
+  await plugin.runtime.shutdown();
+});
+
+test('instructionNotes follows "Kinetic folder", and the intro drops its last clause when Allowed folders opens part of the folder', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, gate } = createPlugin();
+  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'Config/Agent/instructions/Rules.md': 'MANGO', 'Kinetic/instructions/Old.md': 'old' } }) });
+  await plugin.onload();
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Config/Agent'; });
+  const closed = await plugin.chatViewHost().instructionNotes();
+  assert.deepEqual(closed.notes.map((n) => n.path), ['Config/Agent/instructions/Rules.md']);
+  assert.match(closed.text, /Notes in `Config\/Agent\/` are not available to the vault tools/);
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Config/Agent/instructions']; });
+  assert.doesNotMatch((await plugin.chatViewHost().instructionNotes()).text, /not available/);
+  gate.resolve();
+  await plugin.runtime.shutdown();
+});
+
+test('previewInstructionNotes logs nothing, also for a note left out', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, gate } = createPlugin();
+  const recorded = useRecordingLogger(plugin);
+  const firstSink = diag.sinks.length;
+  Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'AGENTS.md': 'x'.repeat(30000) } }) });
+  await plugin.onload();
+  const before = loggedSince(recorded, firstSink).length;
+  const preview = await plugin.chatViewHost().previewInstructionNotes();
+  assert.deepEqual(preview.notes.map((n) => n.status), ['left-out']);
+  assert.equal(loggedSince(recorded, firstSink).length, before);
   gate.resolve();
   await plugin.runtime.shutdown();
 });
