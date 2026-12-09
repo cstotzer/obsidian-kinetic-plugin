@@ -148,3 +148,22 @@ test('baseline: with the real VaultTools.canRead the active note outside "Allowe
   assert.deepEqual(run('Projects/Plan.md'), [true]);
   assert.deepEqual(run('Journal/Day.md'), [false]);
 });
+
+test('instruction-notes 2.3: with the real VaultTools.canRead an active note in the Kinetic folder is not readable by the agent: a small one goes inline, a large one is left out, and a note outside the folder is a reference', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { noteSnapshot: snap } = require('./helpers/active-note-stub.cjs');
+  const tools = new VaultTools({
+    port: fakeVault({ notes: { 'Kinetic/instructions/House rules.md': '', 'Projects/Big.md': '' } }),
+    log: recordingLogger().logger.forSource('vault-tools'),
+    settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: [] }),
+  });
+  const run = (path, text) => {
+    const { context, chipRow } = setup({ note: snap({ path, name: path.split('/').pop().replace('.md', ''), text }), canReadNote: (p) => tools.canReadNote(p) });
+    context.refresh();
+    return chipRow.last.items.map((item) => [item.delivery, item.readable]);
+  };
+  assert.deepEqual(run('Kinetic/instructions/House rules.md', 'small'), [['inline', false]]);
+  assert.deepEqual(run('Kinetic/instructions/House rules.md', 'x'.repeat(100_000)), [['left-out', false]]);
+  assert.deepEqual(run('Projects/Big.md', 'x'.repeat(100_000)), [['reference', true]]);
+});

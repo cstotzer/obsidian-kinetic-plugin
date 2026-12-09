@@ -1092,3 +1092,50 @@ test('instructionsNote reads the root AGENTS note through the vault port, with A
   gate.resolve();
   await plugin.runtime.shutdown();
 });
+
+// ── instruction-notes 2.1 and 2.3: the Kinetic folder setting ──
+
+test('"Kinetic folder": a change rebuilds the note picker list and tells the chat context, like "Allowed folders"', async () => {
+  const { plugin, gate } = createPlugin();
+  await plugin.onload();
+  let notes = ['A/Plan.md'];
+  plugin.obsidianVault = { notes: () => notes };
+  plugin.vaultTools = { canReadNote: () => true };
+  const offered = () => plugin.notePicker.notes('').map((o) => o.path);
+  assert.deepEqual(offered(), ['A/Plan.md']);
+  let told = 0;
+  const stop = plugin.chatViewHost().onVaultToolsChange(() => { told++; });
+  notes = ['A/Plan.md', 'B/Idea.md'];
+  plugin.noteNames.invalidate();
+  assert.deepEqual(offered(), ['A/Plan.md'], 'stale until a change');
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Config/Agent'; });
+  assert.deepEqual(offered(), ['A/Plan.md', 'B/Idea.md']);
+  assert.equal(told, 1);
+  await plugin.settingsStore.update('vaultTools', (v) => { v.vaultWriteToolsEnabled = !v.vaultWriteToolsEnabled; });
+  assert.equal(told, 2);
+  stop();
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Kinetic'; });
+  assert.equal(told, 2, 'a stopped listener hears nothing');
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});
+
+test('"Kinetic folder": the plugin reads it live, warns once per invalid value (load and change) and falls back to Kinetic', async () => {
+  const { plugin, gate } = createPlugin();
+  const recorded = useRecordingLogger(plugin);
+  const firstSink = diag.sinks.length;
+  plugin.loadSettings = async function () { this.settingsStore = storeWith({ kineticFolder: '../outside' }); };
+  await plugin.onload();
+  const warns = () => loggedSince(recorded, firstSink).filter((e) => e.level === 'warn' && e.source === 'plugin-settings' && /Kinetic folder is invalid/.test(e.text));
+  assert.equal(plugin.kineticFolder(), 'Kinetic');
+  assert.equal(warns().length, 1, 'one warn at load, none for the repeat read');
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = '.obsidian'; });
+  assert.equal(warns().length, 2);
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Config/Agent/'; });
+  assert.equal(plugin.kineticFolder(), 'Config/Agent');
+  assert.equal(warns().length, 2);
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+});
