@@ -816,7 +816,7 @@ A finished tool call or sub-agent SHALL show how it ended: succeeded, failed, re
 - **THEN** that block shows a red cross and "refused: <reason>", as it would outside the sub-agent
 
 ### Requirement: A new chat session's system message is logged by its kind, not its text
-When a chat session is created or resumed, the plugin SHALL log from `chat-session` at debug one line with the conversation, the model, the kind and length of the system message, the plugin tool count, the plugin's sub-agents, the hidden built-in sub-agents, the instruction notes the session got with the path and size of each, and the notes left out. The line SHALL NOT contain the system message's text, a sub-agent's prompt or a note's text.
+When a chat session is created or resumed, the plugin SHALL log from `chat-session` at debug one line with the conversation, the model, the system message's kind and length, the plugin tool count, the sub-agents with any tools the session's filter removed, the invalid agent note count, the hidden built-ins, and the instruction notes with path, size and status. It SHALL NOT contain the system message, a sub-agent's prompt or description, or a note's text.
 
 #### Scenario: A session is created at level debug
 - **GIVEN** "Log level" is debug
@@ -828,6 +828,12 @@ When a chat session is created or resumed, the plugin SHALL log from `chat-sessi
 - **GIVEN** "Log level" is debug
 - **WHEN** a chat session is created with "Agents can change notes" off
 - **THEN** the "Session created" line names `read-only`, the tool count 3, the sub-agent `notes-explorer` and the hidden built-in `explore`
+
+#### Scenario: Agent notes at level debug
+- **GIVEN** "Log level" is debug, "Agents can change notes" is off, a valid note agent `writer` with `tools: [read, edit]` and one invalid agent note
+- **WHEN** a chat session is created
+- **THEN** the "Session created" line names the sub-agents `notes-explorer` and `writer`, the invalid count 1, and `vault_create_note` and `vault_edit_note` as removed from `writer`
+- **AND** the line holds neither agent's prompt or description
 
 #### Scenario: The kind of system message
 - **WHEN** a chat session is created
