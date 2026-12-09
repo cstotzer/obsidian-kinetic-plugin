@@ -9,7 +9,14 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const clients = [];
 /** The fake SDK session's `rpc`: its tool list is CopilotClient.offered. */
-const fakeRpc = () => ({ tools: { getCurrentMetadata: async () => ({ tools: CopilotClient.offered }) } });
+const fakeRpc = () => ({
+  tools: { getCurrentMetadata: async () => ({ tools: CopilotClient.offered }) },
+  // The experimental agent requests (agent-picker): recorded in `CopilotClient.agentCalls`; `agentError` makes them reject.
+  agent: {
+    select: async (params) => { CopilotClient.agentCalls.push(['select', params.name]); if (CopilotClient.agentError) throw CopilotClient.agentError; return {}; },
+    deselect: async () => { CopilotClient.agentCalls.push(['deselect']); if (CopilotClient.agentError) throw CopilotClient.agentError; },
+  },
+});
 class CopilotClient {
   constructor(options) {
     this.options = options;
@@ -45,7 +52,10 @@ class CopilotClient {
   async resumeSession(id, config) {
     this.calls.push('resumeSession');
     if (CopilotClient.sessionError) throw CopilotClient.sessionError;
-    return { id, config, rpc: fakeRpc() };
+    CopilotClient.agentCalls.push(['resumed', id]);
+    const session = { id, sessionId: id, config, rpc: fakeRpc(), disconnected: false, async disconnect() { session.disconnected = true; } };
+    CopilotClient.lastResumed = session;
+    return session;
   }
   async deleteSession(id) {
     this.calls.push(`deleteSession ${id}`);
@@ -60,6 +70,10 @@ class CopilotClient {
   }
 }
 CopilotClient.startError = null;
+/** The agent requests a session received, and the resumes, in order (agent-picker 3.1). */
+CopilotClient.agentCalls = [];
+CopilotClient.agentError = null;
+CopilotClient.lastResumed = null;
 /** The tool list every fake session reports. */
 CopilotClient.offered = [{ name: 'lexical_code_search' }, { name: 'itprobe-echo_text', mcpServerName: 'itprobe' }];
 CopilotClient.lastConfig = null;
@@ -1051,6 +1065,84 @@ test('sub-agents: no session config carries agents.selected without a selected a
   for (const session of [await runtime.createSession(options), await runtime.resumeSession('s-9', options)]) {
     assert.ok(!('selected' in session.sdk.config.agents), 'no selected key');
   }
+});
+
+// ── The selected agent (agent-picker 3.1; design.md Q1, Q6) ──────────────────────
+const noteAgent = (name, extra = {}) => ({ name, displayName: name, description: 'd', prompt: 'p', tools: ['vault_read_note'], ...extra });
+const agentOptions = (extra = {}) => ({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [probeAgent(), noteAgent('researcher'), noteAgent('reviewer', { model: 'gpt-5' })], hiddenBuiltinAgents: ['explore'], ...extra });
+
+test('selected agent: a create with a note agent sends agents.selected; "Chat" sends none (agent-picker 3.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const picked = await runtime.createSession(agentOptions({ selectedAgent: 'researcher' }));
+  assert.equal(picked.sdk.config.agents.selected, 'researcher');
+  assert.deepEqual(picked.sdk.config.agents.definitions.map((d) => d.name), ['notes-explorer', 'researcher', 'reviewer'], 'the definitions are passed as given');
+  const plain = await runtime.createSession(agentOptions());
+  assert.ok(!('selected' in plain.sdk.config.agents));
+  const action = await runtime.createSession({ ...agentOptions({ selectedAgent: 'researcher' }), kind: 'action' });
+  assert.ok(!('agents' in action.sdk.config));
+});
+
+test('selected agent: a selection that is not among the definitions sends no selected (agent-picker 3.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const session = await runtime.createSession(agentOptions({ selectedAgent: 'gone' }));
+  assert.ok(!('selected' in session.sdk.config.agents));
+});
+
+test('selected agent: a resume with a note agent selects it after the resume, every time (agent-picker 3.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  CopilotClient.agentCalls = [];
+  const resumed = await runtime.resumeSession('s-1', agentOptions({ selectedAgent: 'researcher' }));
+  assert.equal(resumed.sdk.config.agents.selected, 'researcher', 'also passed, for a CLI that honours it');
+  assert.deepEqual(CopilotClient.agentCalls, [['resumed', 's-1'], ['select', 'researcher']], 'select after the resume');
+  await runtime.resumeSession('s-1', agentOptions({ selectedAgent: 'reviewer' }));
+  assert.deepEqual(CopilotClient.agentCalls.slice(-2), [['resumed', 's-1'], ['select', 'reviewer']]);
+});
+
+test('selected agent: a "Chat" resume makes no agent request; with deselectAgent it deselects after the resume (agent-picker 3.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  CopilotClient.agentCalls = [];
+  await runtime.resumeSession('s-1', agentOptions());
+  assert.deepEqual(CopilotClient.agentCalls, [['resumed', 's-1']], 'no rpc.agent call');
+  CopilotClient.agentCalls = [];
+  await runtime.resumeSession('s-1', agentOptions({ deselectAgent: true }));
+  assert.deepEqual(CopilotClient.agentCalls, [['resumed', 's-1'], ['deselect']]);
+  CopilotClient.agentCalls = [];
+  await runtime.resumeSession('s-2', { ...agentOptions({ deselectAgent: true }), kind: 'action' });
+  assert.deepEqual(CopilotClient.agentCalls, [['resumed', 's-2']], 'an action session never calls it');
+  await runtime.createSession(agentOptions({ deselectAgent: true }));
+  assert.ok(!CopilotClient.agentCalls.some(([name]) => name === 'deselect'), 'a create never deselects');
+});
+
+test('selected agent: an agent\'s model reaches the SDK config unchanged (agent-picker 3.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const session = await runtime.createSession(agentOptions({ selectedAgent: 'reviewer' }));
+  assert.deepEqual(session.sdk.config.agents.definitions.map((d) => [d.name, d.model]), [['notes-explorer', undefined], ['researcher', undefined], ['reviewer', 'gpt-5']]);
+});
+
+test('selected agent: a rejected select disconnects the session, rejects with the error and logs one error line under the session log (agent-picker 3.1)', async () => {
+  clients.length = 0;
+  const { logger, entries } = recordingLogger();
+  const runtime = new SdkCopilotRuntime(logger.forSource('runtime-connection'), 'darwin', { permissionLog: logger.forSource('tool-permissions'), sessionLog: logger.forSource('chat-session'), now: () => 1000 });
+  await runtime.start(launch);
+  CopilotClient.agentError = new Error('no such agent: SECRET PROMPT');
+  try {
+    await assert.rejects(runtime.resumeSession('s-3', agentOptions({ selectedAgent: 'researcher' })), /no such agent/);
+    assert.equal(CopilotClient.lastResumed.disconnected, true);
+    CopilotClient.lastResumed = null;
+    await assert.rejects(runtime.resumeSession('s-4', agentOptions({ deselectAgent: true })), /no such agent/);
+    assert.equal(CopilotClient.lastResumed.disconnected, true);
+  } finally {
+    CopilotClient.agentError = null;
+  }
+  const lines = entries.filter((e) => e.text.startsWith('Selected agent could not be set'));
+  assert.equal(lines.length, 2);
+  for (const line of lines) {
+    assert.equal(line.level, 'error');
+    assert.equal(line.source, 'chat-session');
+  }
+  assert.match(lines[0].text, /s-3/);
+  assert.match(lines[0].text, /researcher/);
+  assert.match(lines[1].text, /chat/);
 });
 
 test('deleteSession (conversation-delete, Decision 3): deleted; the CLI\'s "Session not found" is gone; other errors reject', async () => {

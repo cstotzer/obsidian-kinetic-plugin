@@ -54,6 +54,11 @@ function setup(options = {}) {
     ...(options.onInstructionsLeftOut ? { onInstructionsLeftOut: options.onInstructionsLeftOut } : {}),
     ...(options.instructionChanges ? { instructionChanges: options.instructionChanges } : {}),
     ...(options.onInstructionNotes ? { onInstructionNotes: options.onInstructionNotes } : {}),
+    ...(options.agentSnapshot ? { agentSnapshot: options.agentSnapshot } : {}),
+    ...(options.models ? { models: options.models } : {}),
+    ...(options.onAgentFallback ? { onAgentFallback: options.onAgentFallback } : {}),
+    ...(options.onThreadChanged ? { onThreadChanged: options.onThreadChanged } : {}),
+    ...(options.agentLog ? { agentLog: options.agentLog } : {}),
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
@@ -1828,4 +1833,187 @@ test('note agents: no prompt or description in the log, and nothing at info', as
   const quiet = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers(), agents: () => [noteAgent('writer', ['vault_read_note'])], agentsSettled: async () => ({ invalid: 2 }), agentBuiltinTools: BUILTINS });
   await quiet.getOrCreateSession(thread('info'));
   assert.deepEqual(info.filter((e) => /Session created|writer|invalidAgents/.test(e.text)), []);
+});
+
+
+// ── agent-picker 3.2: the conversation's selected agent per open ────────────────
+const noteDef = (name, extra = {}) => ({ name, displayName: name[0].toUpperCase() + name.slice(1), description: 'SECRET DESCRIPTION', prompt: 'SECRET PROMPT', tools: ['vault_read_note'], ...extra });
+const validNote = (definition) => ({ status: 'valid', path: `Kinetic/agents/${definition.name}.md`, title: definition.displayName, definition, dropped: [], warnings: [] });
+const invalidNote = (title, kind) => ({ status: 'invalid', path: `Kinetic/agents/${title}.md`, title, reason: { kind } });
+
+function pickerSetup({ notes = [validNote(noteDef('researcher')), validNote(noteDef('reviewer', { model: 'gpt-5' })), validNote(noteDef('odd', { model: 'not-a-model' }))], invalid = [], models = ['auto', 'gpt-5'], session } = {}) {
+  const state = { notes, invalid, models };
+  const saved = [];
+  const fallbacks = [];
+  const { logger, entries } = recordingLogger();
+  const setupResult = setup({
+    session,
+    agents: () => state.notes.map((note) => note.definition),
+    agentSnapshot: () => ({ all: [...state.notes, ...state.invalid], valid: state.notes, invalid: state.invalid }),
+    models: () => state.models,
+    onAgentFallback: (t, agent, reason) => fallbacks.push([t.id, agent, reason]),
+    onThreadChanged: (t) => saved.push({ id: t.id, agent: t.agent, agentSession: t.agentSession, model: t.model }),
+    agentLog: logger.forSource('custom-agents'),
+  });
+  return { ...setupResult, state, saved, fallbacks, agentEntries: entries };
+}
+const withAgent = (t, agent) => ({ ...t, ...(agent ? { agent } : {}) });
+
+test('agent: a new conversation with "Chat" passes no selected agent and sets no marker; the session lines name chat', async () => {
+  const { manager, sessions, runtime, entries, saved } = pickerSetup();
+  await sendAndIdle(manager, sessions, recorded('a', []), 'hi');
+  assert.equal('selectedAgent' in runtime.created[0], false);
+  assert.equal('deselectAgent' in runtime.created[0], false);
+  assert.equal(saved.length, 0);
+  assert.match(entries.find((e) => e.text.startsWith('Session created')).text, /selectedAgent[^\n]*chat/);
+});
+
+test('agent: a create and a resume with researcher pass it and set the marker to the session\'s id', async () => {
+  const { manager, sessions, runtime, saved, entries } = pickerSetup();
+  const created = withAgent(recorded('a', []), 'researcher');
+  await sendAndIdle(manager, sessions, created, 'hi');
+  assert.equal(runtime.created[0].selectedAgent, 'researcher');
+  assert.equal(created.agentSession, sessions[0].id);
+  assert.deepEqual(saved.at(-1).agentSession, sessions[0].id);
+  const resumed = withAgent(recorded('b', ['s-old']), 'researcher');
+  await sendAndIdle(manager, sessions, resumed, 'hi');
+  assert.equal(runtime.resumed[0][1].selectedAgent, 'researcher');
+  assert.equal('deselectAgent' in runtime.resumed[0][1], false);
+  assert.equal(resumed.agentSession, 's-old');
+  assert.match(entries.find((e) => e.text.startsWith('Session resumed')).text, /selectedAgent[^\n]*researcher/);
+  assert.match(entries.find((e) => e.text.startsWith('Session created')).text, /selectedAgent[^\n]*researcher/);
+});
+
+test('agent: a plain "Chat" resume (no marker, an older thread) passes no deselectAgent', async () => {
+  const { manager, sessions, runtime, saved } = pickerSetup();
+  await sendAndIdle(manager, sessions, recorded('a', ['s-old']), 'hi');
+  assert.equal('deselectAgent' in runtime.resumed[0][1], false);
+  assert.equal('selectedAgent' in runtime.resumed[0][1], false);
+  assert.equal(saved.length, 0);
+});
+
+test('agent: a "Chat" resume of the marked session passes deselectAgent, also after an edit\'s rewind; the marker stays', async () => {
+  const { manager, sessions, runtime } = pickerSetup();
+  const marked = { ...recorded('a', ['s-1', 's-2']), agentSession: 's-2' };
+  await sendAndIdle(manager, sessions, marked, 'hi');
+  assert.equal(runtime.resumed[0][1].deselectAgent, true);
+  assert.equal(marked.agentSession, 's-2', 'kept through the deselect');
+  // A rewind resume follows the same rule.
+  const rewound = { ...recorded('b', ['s-3']), agentSession: 's-3' };
+  await manager.rewind(rewound, 'e-1');
+  assert.equal(runtime.resumed[1][1].deselectAgent, true);
+  assert.equal(rewound.agentSession, 's-3', 'the rewind does not change the marker');
+  // A marker naming another session than the one resumed asks nothing.
+  const other = { ...recorded('c', ['s-4']), agentSession: 's-1' };
+  await sendAndIdle(manager, sessions, other, 'hi');
+  assert.equal('deselectAgent' in runtime.resumed[2][1], false);
+});
+
+test('agent: a rewind resume with a note agent selects it and sets the marker', async () => {
+  const { manager, runtime } = pickerSetup();
+  const t = withAgent(recorded('a', ['s-9']), 'researcher');
+  await manager.rewind(t, 'e-1');
+  assert.equal(runtime.resumed[0][1].selectedAgent, 'researcher');
+  assert.equal(t.agentSession, 's-9');
+});
+
+test('agent: a new session opened with "Chat" removes the marker (a fallback to a new session, an edit reset)', async () => {
+  const { manager, sessions, runtime, saved } = pickerSetup();
+  const reset = { ...recorded('a', ['s-1']), agentSession: 's-1', newSessionNext: true };
+  await sendAndIdle(manager, sessions, reset, 'hi');
+  assert.equal(runtime.created.length, 1);
+  assert.equal('agentSession' in reset, false);
+  assert.equal(saved.at(-1).agentSession, undefined);
+  runtime.resumeError = new Error('gone');
+  const failed = { ...recorded('b', ['s-2']), agentSession: 's-2' };
+  const events = [];
+  await sendAndIdle(manager, sessions, failed, 'hi', events);
+  assert.equal(runtime.resumed.at(-1)[1].deselectAgent, true);
+  assert.equal('deselectAgent' in runtime.created.at(-1), false, 'a create never deselects');
+  assert.equal('agentSession' in failed, false);
+  assert.ok(events.some((e) => e.type === 'session-not-resumed'));
+});
+
+test('agent: a rejected resume (also from the select step) creates a new session with the selected agent and emits session-not-resumed', async () => {
+  const { manager, sessions, runtime } = pickerSetup();
+  runtime.resumeError = new Error('select failed');
+  const t = { ...withAgent(recorded('a', ['s-old']), 'researcher'), messages: [{ id: 'm1', role: 'user', content: 'x', timestamp: 0 }, { id: 'm2', role: 'assistant', content: 'y', timestamp: 0 }] };
+  const events = [];
+  await sendAndIdle(manager, sessions, t, 'again', events);
+  assert.equal(runtime.created.length, 1);
+  assert.equal(runtime.created[0].selectedAgent, 'researcher');
+  assert.equal(t.agentSession, sessions.at(-1).id, 'the marker follows the new session');
+  assert.ok(events.some((e) => e.type === 'session-not-resumed'));
+});
+
+test('agent: a deleted and an invalid selection fall back to "Chat" once, with the callback and the warn line', async () => {
+  const { manager, sessions, runtime, fallbacks, agentEntries, saved } = pickerSetup({ invalid: [invalidNote('Draft', 'no-tools')] });
+  const gone = withAgent(recorded('a', []), 'vanished');
+  await sendAndIdle(manager, sessions, gone, 'one');
+  assert.equal('agent' in gone, false);
+  assert.equal('selectedAgent' in runtime.created[0], false);
+  await sendAndIdle(manager, sessions, gone, 'two');
+  const bad = withAgent(recorded('b', []), 'draft');
+  await sendAndIdle(manager, sessions, bad, 'one');
+  assert.deepEqual(fallbacks, [['a', 'vanished', 'missing'], ['b', 'draft', 'no-tools']]);
+  const warns = agentEntries.filter((e) => e.text.startsWith('Selected agent falls back to Chat'));
+  assert.equal(warns.length, 2);
+  for (const line of warns) { assert.equal(line.level, 'warn'); assert.equal(line.source, 'custom-agents'); }
+  assert.match(warns[0].text, /vanished/);
+  assert.match(warns[0].text, /missing/);
+  assert.match(warns[1].text, /no-tools/);
+  assert.ok(saved.length >= 0);
+});
+
+test('agent: an offered model of the selected agent becomes the conversation\'s model and the definition keeps it', async () => {
+  const { manager, sessions, runtime, saved } = pickerSetup();
+  const t = withAgent(recorded('a', []), 'reviewer');
+  await sendAndIdle(manager, sessions, t, 'hi');
+  assert.equal(t.model, 'gpt-5');
+  assert.equal(runtime.created[0].model, 'gpt-5');
+  assert.equal(runtime.created[0].agents.find((a) => a.name === 'reviewer').model, 'gpt-5');
+  assert.equal(saved.at(-1).model, 'gpt-5');
+});
+
+test('agent: a model that is not offered is dropped only for the selected agent, the others keep theirs; one warn line per open, no notice', async () => {
+  const { manager, sessions, runtime, agentEntries, fallbacks } = pickerSetup();
+  const t = withAgent(recorded('a', []), 'odd');
+  await sendAndIdle(manager, sessions, t, 'hi');
+  assert.equal(t.model, 'auto');
+  const byName = Object.fromEntries(runtime.created[0].agents.map((a) => [a.name, a]));
+  assert.equal('model' in byName.odd, false);
+  assert.equal(byName.reviewer.model, 'gpt-5', 'the other agents keep their model');
+  const warns = agentEntries.filter((e) => e.text.startsWith('Agent model not offered'));
+  assert.equal(warns.length, 1);
+  assert.equal(warns[0].level, 'warn');
+  assert.match(warns[0].text, /odd/);
+  assert.match(warns[0].text, /not-a-model/);
+  assert.deepEqual(fallbacks, []);
+});
+
+test('agent: an unknown catalog drops the selected agent\'s model without a line', async () => {
+  const { manager, sessions, runtime, agentEntries } = pickerSetup({ models: null });
+  const t = withAgent(recorded('a', []), 'reviewer');
+  await sendAndIdle(manager, sessions, t, 'hi');
+  assert.equal('model' in runtime.created[0].agents.find((a) => a.name === 'reviewer'), false);
+  assert.equal(t.model, 'auto');
+  assert.equal(agentEntries.filter((e) => e.level === 'warn').length, 0);
+});
+
+test('agent: no line holds an agent\'s prompt or description', async () => {
+  const { manager, sessions, entries, agentEntries } = pickerSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'odd'), 'hi');
+  await sendAndIdle(manager, sessions, withAgent(recorded('b', ['s-1']), 'vanished'), 'hi');
+  for (const line of [...entries, ...agentEntries]) {
+    assert.ok(!line.text.includes('SECRET PROMPT'), line.text);
+    assert.ok(!line.text.includes('SECRET DESCRIPTION'), line.text);
+  }
+});
+
+test('agent: without an agentSnapshot every conversation runs with "Chat" (a stored agent is ignored)', async () => {
+  const { manager, sessions, runtime } = setup({ agents: () => [noteDef('researcher')] });
+  const t = withAgent(recorded('a', []), 'researcher');
+  await sendAndIdle(manager, sessions, t, 'hi');
+  assert.equal('selectedAgent' in runtime.created[0], false);
+  assert.equal(t.agent, 'researcher');
 });
