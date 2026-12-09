@@ -37,6 +37,7 @@ export interface InstructionChangesOptions {
 export class InstructionChanges {
   private readonly records = new Map<string, Record>();
   private readonly listeners = new Set<(threadId: string) => void>();
+  private readonly batchListeners = new Set<() => void>();
   private readonly stopWatching: () => void;
 
   constructor(private readonly options: InstructionChangesOptions) {
@@ -64,11 +65,18 @@ export class InstructionChanges {
     return () => this.listeners.delete(listener);
   }
 
+  /** Calls `listener` after every batch of changes to the watched notes, whether a session's record took it or not (the row's preview reads again); returns the way to stop. */
+  onBatch(listener: () => void): () => void {
+    this.batchListeners.add(listener);
+    return () => this.batchListeners.delete(listener);
+  }
+
   /** Stops watching the vault and forgets every record. */
   dispose(): void {
     this.stopWatching();
     this.records.clear();
     this.listeners.clear();
+    this.batchListeners.clear();
   }
 
   private apply(changes: readonly VaultChange[]): void {
@@ -84,6 +92,7 @@ export class InstructionChanges {
       if (appliedAny) this.options.log.debug('Instruction note changed since session start', { event: change.event, path: change.path });
     }
     for (const threadId of touched) for (const listener of [...this.listeners]) listener(threadId);
+    if (changes.length > 0) for (const listener of [...this.batchListeners]) listener();
   }
 
   private applyTo(record: Record, change: VaultChange): boolean {

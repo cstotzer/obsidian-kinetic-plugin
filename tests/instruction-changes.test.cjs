@@ -168,3 +168,16 @@ test('dispose stops watching and forgets the records', () => {
   assert.equal(watch.subscriptions[0].stopped, true);
   assert.deepEqual(markers('a'), {});
 });
+
+test('onBatch: called once per delivered batch, also without an open session; a stopped listener is not called', () => {
+  const { changes, watch } = setup();
+  let batches = 0;
+  const stop = changes.onBatch(() => batches++);
+  watch.deliver([{ event: 'modify', path: RULES }, { event: 'modify', path: AGENTS }]);
+  assert.equal(batches, 1);
+  watch.deliver([{ event: 'modify', path: 'Projects/Plan.md' }]);
+  assert.equal(batches, 1);
+  stop();
+  watch.deliver([{ event: 'modify', path: RULES }]);
+  assert.equal(batches, 1);
+});

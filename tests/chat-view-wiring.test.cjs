@@ -491,3 +491,57 @@ test('wiring: left-out instruction notes show one notice with each note as a lin
     assert.equal(after, ' (30,000 characters).');
   }
 });
+
+// ── instruction-notes: the "Instructions:" row ──
+
+const notesOf = (...entries) => ({ text: 'x', notes: entries.map(([path, size, status = 'used']) => ({ path, size, status })), used: 1 });
+const rowOf = (ui) => ui.content.find('kinetic-instructions-row');
+const rowLinks = (ui) => rowOf(ui).findAll('kinetic-instructions-note').map((n) => n.querySelector('a').textContent);
+
+test('wiring: the row sits under the toolbar and shows the preview without a session; no notes hides it', async () => {
+  const ui = await openView({ hostValues: { previewInstructionNotes: async () => notesOf(['AGENTS.md', 5], ['Kinetic/instructions/House rules.md', 9]), notePaths: ['AGENTS.md', 'Kinetic/instructions/House rules.md'] } });
+  await settle();
+  assert.equal(ui.content.children.indexOf(rowOf(ui)), 1);
+  assert.deepEqual(rowLinks(ui), ['AGENTS', 'House rules']);
+  const none = await openView();
+  await settle();
+  assert.ok(rowOf(none).classes.has('is-hidden'));
+});
+
+test('wiring: the preview is read on open, on a watcher batch and on a settings change, not on a redraw; a click on a row link opens the note', async () => {
+  let reads = 0;
+  let current = notesOf(['AGENTS.md', 5]);
+  const ui = await openView({ hostValues: { previewInstructionNotes: async () => { reads++; return current; }, notePaths: ['AGENTS.md', 'Kinetic/instructions/New.md'] } });
+  await settle();
+  assert.equal(reads, 1);
+  current = notesOf(['AGENTS.md', 5], ['Kinetic/instructions/New.md', 3]);
+  ui.view.host.instructionChanges().batch();
+  await settle();
+  assert.equal(reads, 2);
+  assert.deepEqual(rowLinks(ui), ['AGENTS', 'New']);
+  rowOf(ui).dispatch('click', { target: rowOf(ui).findAll('kinetic-instructions-note')[0].querySelector('a') });
+  assert.deepEqual(ui.opened, [['AGENTS.md', '', false]]);
+});
+
+test('wiring: a conversation switch reads the preview again; an open session shows its own notes with markers and no read', async () => {
+  let reads = 0;
+  const session = notesOf(['AGENTS.md', 5], ['Kinetic/instructions/House rules.md', 9]);
+  const ui = await openView({ hostValues: { instructionNotes: async () => session, previewInstructionNotes: async () => { reads++; return notesOf(['AGENTS.md', 5]); }, notePaths: ['AGENTS.md', 'Kinetic/instructions/House rules.md'] } });
+  await settle();
+  assert.deepEqual(rowLinks(ui), ['AGENTS']);
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  const before = reads;
+  assert.deepEqual(rowLinks(ui), ['AGENTS', 'House rules']);
+  assert.equal(rowOf(ui).findAll('kinetic-instructions-changed').length, 0);
+  const thread = ui.view.host.chatData().currentThreadId;
+  ui.view.host.instructionChanges().changed(thread, new Map([['Kinetic/instructions/House rules.md', 'changed']]));
+  await settle();
+  assert.equal(rowOf(ui).findAll('kinetic-instructions-changed').length, 1);
+  assert.equal(reads, before);
+  ui.view.conversations.createNew();
+  await settle();
+  assert.ok(reads > before);
+  assert.equal(rowOf(ui).findAll('kinetic-instructions-changed').length, 0);
+});

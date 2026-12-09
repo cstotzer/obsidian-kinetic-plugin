@@ -51,6 +51,7 @@ function setup(options = {}) {
     ...(options.instructions ? { instructions: options.instructions } : {}),
     ...(options.onInstructionsLeftOut ? { onInstructionsLeftOut: options.onInstructionsLeftOut } : {}),
     ...(options.instructionChanges ? { instructionChanges: options.instructionChanges } : {}),
+    ...(options.onInstructionNotes ? { onInstructionNotes: options.onInstructionNotes } : {}),
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
@@ -1662,4 +1663,12 @@ test('instruction changes: a record begins with each created or resumed session 
   assert.deepEqual(calls.at(-1), ['end', 'a']);
   manager.forgetAllSessions();
   assert.deepEqual(calls.slice(-1), [['end', 'r']]);
+});
+
+test('instruction notes: onInstructionNotes is called for each created or resumed session, when its notes are known', async () => {
+  const calls = [];
+  const { manager, sessions } = setup({ instructions: async () => instructionNotes('x'), onInstructionNotes: (id) => calls.push([id, manager.instructionNotesOf(id)?.length]) });
+  await sendAndIdle(manager, sessions, thread('a'), 'one');
+  await manager.getOrCreateSession(recorded('r', ['s-r']));
+  assert.deepEqual(calls, [['a', 1], ['r', 1]]);
 });
