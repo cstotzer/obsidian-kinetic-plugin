@@ -4,9 +4,9 @@
 const { recordingLogger } = require('./recording-log.cjs');
 const { fakeVault } = require('./fake-vault.cjs');
 
-function vaultToolContext({ vault = fakeVault(), enabled = true, folders = [], now = 0, kinetic = 'Kinetic' } = {}) {
+function vaultToolContext({ vault = fakeVault(), enabled = true, folders = [], writable = [], now = 0, kinetic = 'Kinetic' } = {}) {
   const { logger, entries } = recordingLogger();
-  const settings = { vaultWriteToolsEnabled: enabled, vaultToolsFolders: folders };
+  const settings = { vaultWriteToolsEnabled: enabled, vaultToolsFolders: folders, vaultWritableFolders: writable };
   const clock = { now };
   const settingsKinetic = { value: kinetic };
   const ctx = {

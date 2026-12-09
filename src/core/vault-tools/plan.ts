@@ -6,7 +6,7 @@
 // …", so the model never takes it for the user's answer.
 // Logs sizes and paths only, never note text.
 
-import { argsObject, checkScoped, scopeOf, type VaultToolContext } from './context';
+import { argsObject, checkScoped, checkWritableScoped, scopeOf, type VaultToolContext } from './context';
 import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink } from './note-ref';
 import { checkPath, listedFolders } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
@@ -155,7 +155,8 @@ export function checkEdit(ctx: VaultToolContext, rawArgs: unknown): CheckResult<
   }
 
   // A path or a link; a link's heading or block is ignored: the passage is found in the whole note.
-  const checked = resolveNoteArg(ctx, scopeOf(ctx), tool, args.path);
+  const scope = scopeOf(ctx);
+  const checked = resolveNoteArg(ctx, scope, tool, args.path);
   if (!checked.ok) {
     if (checked.kind === 'not-found') {
       return refuse(ctx, tool, checked.logName, 'note missing',
@@ -165,6 +166,9 @@ export function checkEdit(ctx: VaultToolContext, rawArgs: unknown): CheckResult<
     return fromToolFailure(checked.result);
   }
   const path = checked.path;
+  // The write scope decides after the read scope and before the note is looked at (ADR 0045).
+  const writable = checkWritableScoped(ctx, scope, tool, path, checked.link ? { link: checked.link.written } : {});
+  if (!writable.ok) return fromToolFailure(writable.result);
 
   const stat = ctx.port.stat(path);
   if (stat?.type === 'folder') return refuse(ctx, tool, path, 'is a folder', `\`${path}\` is a folder`);
@@ -226,12 +230,16 @@ export function checkCreate(ctx: VaultToolContext, rawArgs: unknown): CheckResul
     const checked = checkScoped(ctx, scope, tool, args.path, 'note');
     if (!checked.ok) return fromToolFailure(checked.result);
     path = checked.path;
+    const writable = checkWritableScoped(ctx, scope, tool, path);
+    if (!writable.ok) return fromToolFailure(writable.result);
   } else {
     const raw = placed.raw as string;
     ctx.log.debug(`Placed new note: ${tool} ${placed.logName} → ${raw} (${placed.placement})`);
     const checked = createScopeRefusal(ctx, scope, { raw, placement: placed.placement, logName: placed.logName });
     if ('ok' in checked) return checked;
     path = checked.path;
+    const writable = checkWritableScoped(ctx, scope, tool, path, { link: placed.logName, placement: placed.placement });
+    if (!writable.ok) return fromToolFailure(writable.result);
   }
 
   if (ctx.port.stat(path)) {
