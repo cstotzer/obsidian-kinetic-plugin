@@ -34,6 +34,14 @@ export type CommandResult =
   | { kind: 'block'; markdown: string }
   | { kind: 'turn'; prompt: string; display: string };
 
+/** One row of a command's argument completions. */
+export interface ArgumentCompletion {
+  /** What replaces the typed argument. */
+  value: string;
+  /** What the row shows next to it, e.g. a display name. */
+  label: string;
+}
+
 export interface Command {
   /** Without the slash. */
   name: string;
@@ -45,6 +53,13 @@ export interface Command {
   source: CommandSourceId;
   whileBusy: WhileBusy;
   available(state: CommandState): Availability;
+  /** A notice for input the command cannot take; the runner then shows it and leaves the typed text (agent-picker). Null: fine. */
+  refuse?(input: string): string | null;
+  /**
+   * Rows offered while the caret is after `/<name> ` on the first line (agent-picker): the values the argument can
+   * take that match what is typed, each with a label the row shows. Absent: the command offers none.
+   */
+  argumentCompletions?(partial: string): readonly ArgumentCompletion[];
   run(input: string, ctx: CommandContext): Promise<CommandResult>;
 }
 

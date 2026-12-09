@@ -14,6 +14,7 @@ import {
   CopilotClient,
   RuntimeConnection,
   type CopilotClientOptions,
+  type CopilotSession as SdkCopilotSession,
   type CreateSessionOptions,
 } from '@microsoft/copilot-sdk';
 import type { Log } from '../../core/diagnostics/logger';
@@ -326,8 +327,29 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     const tools = this.newToolCheck(options);
     const config = this.sessionConfig(options, broker, endings, tools?.known);
     const session = await this.requireClient().resumeSession(sessionId, config).catch((error: unknown) => this.rejectedRules(error));
+    await this.setResumedAgent(session, options);
     tools?.metadata.attach(session);
     return new SdkSession(session, this.sessionLog, this.now, broker, endings);
+  }
+
+  /**
+   * The CLI keeps the agent a session last had and ignores `agents.selected` on resume (agent-picker probe, CLI 1.0.123),
+   * so a resume with a note agent selects it explicitly (experimental `rpc.agent.select`) and a "Chat" resume of a session
+   * that ran one deselects (ADR 0044). Any other resume makes no agent request. A session that cannot be set is
+   * disconnected and the error rethrown, so the manager starts a new session.
+   */
+  private async setResumedAgent(session: SdkCopilotSession, options: SessionOptions): Promise<void> {
+    if (options.kind !== 'chat') return;
+    const agent = options.selectedAgent;
+    if (agent === undefined && options.deselectAgent !== true) return;
+    try {
+      if (agent !== undefined) await session.rpc.agent.select({ name: agent });
+      else await session.rpc.agent.deselect();
+    } catch (error) {
+      this.sessionLog.error('Selected agent could not be set', { session: session.sessionId, agent: agent ?? 'chat' }, error);
+      await session.disconnect().catch(() => {});
+      throw error;
+    }
   }
 
   /**
@@ -580,9 +602,12 @@ function agentsConfig(options: SessionOptions): Pick<CreateSessionOptions, 'agen
   }));
   const hidden = [...(options.hiddenBuiltinAgents ?? [])];
   if (definitions.length === 0 && hidden.length === 0) return {};
+  // The selected note agent (agent-picker): "Chat" sends nothing. Also passed on a resume, for a CLI that starts honouring it.
+  const selected = options.selectedAgent !== undefined && definitions.some((definition) => definition.name === options.selectedAgent) ? options.selectedAgent : undefined;
   return {
     agents: {
       ...(definitions.length > 0 ? { definitions } : {}),
+      ...(selected !== undefined ? { selected } : {}),
       ...(hidden.length > 0 ? { excludedBuiltinAgents: hidden } : {}),
     },
   };

@@ -32,6 +32,8 @@ import { CommandRunner } from './command-runner';
 import { CommandRegistry } from '../../core/commands/registry';
 import { pluginCommandSource } from '../../core/commands/plugin-commands';
 import type { CommandMenuDeps } from './command-menu';
+import { AgentPicker } from './agent-picker';
+import { CHAT_AGENT_NAME, agentModel, resolveSelection } from '../../core/custom-agents/selection';
 
 export const VIEW_TYPE_COPILOT_CHAT = 'kinetic-chat';
 
@@ -66,6 +68,8 @@ export class CopilotChatView extends ItemView {
   /** The chips above the input: the active note, a selection, the restore chip (vault-context). */
   private chipRow: ContextChipRow | null = null;
   private modelSelect: HTMLSelectElement | null = null;
+  /** The agent button left of the model select and its menu (agent-picker). */
+  private agentPicker: AgentPicker | null = null;
   /** Verbose transcript in this view (not saved). */
   private verbose = false;
   private statusLine: StatusLine | null = null;
@@ -127,6 +131,15 @@ export class CopilotChatView extends ItemView {
         take: (conversationId) => host.vaultTools()?.declinedNotes.take(conversationId) ?? null,
         putBack: (conversationId, block) => host.vaultTools()?.declinedNotes.putBack(conversationId, block),
       },
+      // The conversation's selected agent is resolved per session against the notes as they are then (agent-picker).
+      agentSnapshot: () => host.customAgents()?.snapshot() ?? { all: [], valid: [], invalid: [] },
+      models: () => { const models = host.models(); return models.length > 0 ? models.map((model) => model.id) : null; },
+      agentLog: host.log('custom-agents'),
+      onAgentFallback: (thread, agent) => {
+        new Notice(`${this.agentPicker?.labelOf(agent) ?? agent} is no longer available. This conversation now uses Chat.`);
+        this.afterAgentChange(thread.id);
+      },
+      onThreadChanged: (thread) => this.afterAgentChange(thread.id),
       // A conversation records its Copilot sessions (conversation-store, Decision 8).
       onSessionCreated: (threadId, sessionId) => {
         host.conversations().recordSession(threadId, sessionId).catch((error: unknown) => this.conversations.saveFailed(threadId, error));
@@ -170,6 +183,7 @@ export class CopilotChatView extends ItemView {
       sessions: () => this.sessionManager,
       app: () => this.app,
       defaultModel: () => this.defaultChatModel(),
+      newConversation: () => this.newConversationAgent(),
       modelName: (id) => this.modelName(id),
       shown: (thread) => {
         this.messageList.renderAll();
@@ -228,6 +242,9 @@ export class CopilotChatView extends ItemView {
         if (thread) void this.conversations.rename(thread.id, title);
       },
       openRename: () => this.conversations.openRename(),
+      selectAgent: (input) => this.agentPicker?.selectByInput(input) ?? false,
+      openAgentMenu: () => this.agentPicker?.openMenuAtButton(),
+      agentChoices: () => this.agentPicker?.pickable() ?? [],
     }, () => this.commandRegistry));
     this.commandRunner = new CommandRunner({
       registry: this.commandRegistry,
@@ -603,8 +620,30 @@ export class CopilotChatView extends ItemView {
     });
     this.sendButton.addEventListener('click', () => this.sendFlow.onSendButton());
 
-    // Model selector row (below input)
+    // Model selector row (below input): the agent button, then the model select (agent-picker)
     const modelRow = inputContainer.createDiv({ cls: 'kinetic-chat-model-row' });
+    this.agentPicker = new AgentPicker(modelRow, { setIcon }, {
+      agents: () => this.host.customAgents(),
+      models: () => { const models = this.host.models(); return models.length > 0 ? models.map((model) => model.id) : null; },
+      modelName: (id) => this.modelName(id),
+      log: this.host.log('custom-agents'),
+      thread: () => this.conversations.current(),
+      busy: () => this.sendFlow.busy,
+      closeSession: (id) => this.sessionManager.closeSession(id),
+      save: (id) => this.conversations.save(id),
+      showLine: (message) => {
+        this.messageList.show(message);
+        this.messageList.refreshRegenerate();
+        this.messageList.scrollToBottom(true);
+      },
+      changed: () => {
+        this.updateModelSelectValue();
+        this.updateIdleStatus();
+        this.context.refresh();
+      },
+      notice: (text) => { new Notice(text); },
+      now: () => Date.now(),
+    });
     this.modelSelect = modelRow.createEl('select', { cls: 'kinetic-model-select' });
     this.populateModelSelect();
     this.modelSelect.addEventListener('change', () => {
@@ -617,7 +656,31 @@ export class CopilotChatView extends ItemView {
         this.context.refresh();
       }
     });
+    this.updateModelLock();
     this.context.refresh();
+  }
+
+  /** The agent or model of a conversation changed outside the picker (a fallback, the marker): save it and redraw what shows it. */
+  private afterAgentChange(threadId: string): void {
+    void this.conversations.save(threadId);
+    if (threadId !== this.run.currentThreadId) return;
+    this.agentPicker?.refresh();
+    this.updateModelSelectValue();
+    this.updateIdleStatus();
+  }
+
+  /**
+   * The model select follows the selected agent (agent-picker, design.md Q6): while the agent's `model` is offered the
+   * select shows it and cannot be changed, with a tooltip naming the agent; otherwise it is free (disabled only during a turn).
+   */
+  private updateModelLock(running: boolean = this.run.running): void {
+    const select = this.modelSelect;
+    if (!select) return;
+    const lock = this.agentPicker?.lock() ?? null;
+    select.toggleClass('kinetic-model-locked', lock !== null);
+    select.disabled = running || lock !== null;
+    if (lock) select.setAttribute('title', `Model set by the agent ${lock.agent}`);
+    else select.removeAttribute('title');
   }
 
   populateModelSelect(): void {
@@ -638,6 +701,8 @@ export class CopilotChatView extends ItemView {
 
   private updateModelSelectValue(): void {
     if (!this.modelSelect) return;
+    this.agentPicker?.refresh();
+    this.updateModelLock();
     const currentThread = this.conversations.current();
     const preferred = currentThread?.model || this.defaultChatModel();
     // Use preferred model if available, otherwise fall back to first available
@@ -671,6 +736,21 @@ export class CopilotChatView extends ItemView {
    */
   resetSessions(cause: 'unload' | 'restart'): Promise<void> {
     return this.endSessions(cause);
+  }
+
+  /**
+   * "Default agent" for a new conversation (agent-picker, design.md Q4, Q6): the agent when it is valid, with its offered
+   * `model` as the conversation's model; a default that is gone or invalid starts with "Chat", silently.
+   */
+  private newConversationAgent(): { agent?: string; model?: string } {
+    const wanted = this.host.chatSession().defaultAgent;
+    const agents = this.host.customAgents();
+    if (wanted === CHAT_AGENT_NAME || !agents) return {};
+    const resolved = resolveSelection(wanted, agents.snapshot());
+    if (resolved.fallback !== undefined || !resolved.agent.definition) return {};
+    const models = this.host.models();
+    const rule = agentModel(resolved.agent.definition, models.length > 0 ? models.map((model) => model.id) : null);
+    return { agent: resolved.agent.name, ...('locked' in rule ? { model: rule.locked } : {}) };
   }
 
   /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */
@@ -732,7 +812,8 @@ export class CopilotChatView extends ItemView {
         }
         this.sendButton.disabled = false;
       }
-      if (this.modelSelect) this.modelSelect.disabled = running;
+      this.updateModelLock(running);
+      this.agentPicker?.refresh(running);
     } else if (change === 'stop-requested') {
       if (this.sendButton) this.sendButton.disabled = true;
     }

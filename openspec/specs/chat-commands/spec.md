@@ -11,7 +11,7 @@ When `/` is the first character of the chat input, ignoring leading blank lines,
 
 #### Scenario: / in an empty input
 - **WHEN** the user types `/` into the empty chat input
-- **THEN** a menu lists /new, /help, /history and /rename, each with its description
+- **THEN** a menu lists /new, /help, /history, /rename and /agent, each with its description
 
 #### Scenario: Typing filters the menu
 - **WHEN** the user types `/re`
@@ -158,11 +158,11 @@ A command name starts with a letter and holds only letters, digits, `-` and `_`.
 - **THEN** it is sent as a message
 
 ### Requirement: The plugin offers New, Help, History and Rename as commands
-The plugin SHALL register /new (start a new conversation), /help (list the commands), /history (open the conversation history) and /rename with an optional title (rename this conversation; without a title open the rename dialog). Each SHALL do what the matching button or Obsidian command does, and each SHALL run while a turn runs. /help SHALL list the commands that are available now, grouped by source.
+The plugin SHALL register /new (start a new conversation), /help (list the commands), /history (open the history), /rename with an optional title (rename this conversation; no title opens the rename dialog) and /agent with an optional name (select that agent; no name opens the agent menu). Each SHALL do what its button, menu or Obsidian command does; all but /agent SHALL run while a turn runs. /help SHALL list the commands available now, by source.
 
 #### Scenario: /help lists the commands
 - **WHEN** the user sends `/help`
-- **THEN** a command block lists /new, /help, /history and /rename with their descriptions under the heading for the plugin's commands
+- **THEN** a command block lists /new, /help, /history, /rename and /agent with their descriptions under the heading for the plugin's commands
 
 #### Scenario: /rename with an empty title after the name
 - **WHEN** the user sends `/rename   `
@@ -209,3 +209,34 @@ Each command run SHALL be logged at info with the command's name, its source, it
 - **GIVEN** a command throws when it runs
 - **WHEN** the user sends it
 - **THEN** the log has one error line naming the command, and a notice says the command failed
+
+### Requirement: /agent selects the conversation's agent by name
+`/agent <name>` SHALL select the agent whose name or display name matches, ignoring case, exactly as picking it in the agent menu does; `chat` SHALL select "Chat". While the caret is after `/agent `, the chat SHALL offer "Chat" and the valid agents as completions, filtered by what is typed. An unknown name SHALL select nothing, show a notice naming it and keep the text. /agent SHALL NOT run while a turn runs.
+
+#### Scenario: Select by name
+- **GIVEN** a valid agent note `Wiki curator.md`
+- **WHEN** the user sends `/agent wiki-curator`
+- **THEN** `Wiki curator` is the conversation's agent, the input is empty and no message appears
+
+#### Scenario: Completions
+- **GIVEN** valid agents `researcher` and `reviewer`
+- **WHEN** the user types `/agent re`
+- **THEN** a list offers `researcher` and `reviewer` with their display names, and Enter on `researcher` puts `/agent researcher` in the input
+
+#### Scenario: Without a name
+- **WHEN** the user sends `/agent`
+- **THEN** the agent menu opens
+
+#### Scenario: Back to "Chat"
+- **GIVEN** `Researcher` is selected
+- **WHEN** the user sends `/agent chat`
+- **THEN** "Chat" is selected
+
+#### Scenario: An unknown name
+- **WHEN** the user sends `/agent nobody`
+- **THEN** a notice says that there is no agent `nobody`, nothing changes and the input keeps the text
+
+#### Scenario: During a turn
+- **GIVEN** a reply is streaming
+- **WHEN** the user opens the `/` menu
+- **THEN** /agent is dimmed with "after the reply", and sending it shows that reason

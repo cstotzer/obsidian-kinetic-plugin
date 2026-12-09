@@ -99,11 +99,18 @@ test('chat: before the move finished (version 4 data) the conversations pass thr
 // ── chat-session ──────────────────────────────────────────────────────────────
 
 test('chat-session: the default chat model is a non-empty model id, default auto', () => {
-  assert.deepEqual(chatSessionSection.read({}), { defaultChatModel: 'auto' });
-  assert.deepEqual(chatSessionSection.read({ defaultChatModel: 'gpt-x' }), { defaultChatModel: 'gpt-x' });
-  assert.deepEqual(chatSessionSection.read({ defaultChatModel: '' }), { defaultChatModel: 'auto' });
-  assert.deepEqual(chatSessionSection.read({ defaultChatModel: 7 }), { defaultChatModel: 'auto' });
-  assert.deepEqual(chatSessionSection.write({ defaultChatModel: 'gpt-x' }), { defaultChatModel: 'gpt-x' });
+  assert.deepEqual(chatSessionSection.read({}), { defaultChatModel: 'auto', defaultAgent: 'chat' });
+  assert.equal(chatSessionSection.read({ defaultChatModel: 'gpt-x' }).defaultChatModel, 'gpt-x');
+  assert.equal(chatSessionSection.read({ defaultChatModel: '' }).defaultChatModel, 'auto');
+  assert.equal(chatSessionSection.read({ defaultChatModel: 7 }).defaultChatModel, 'auto');
+  assert.deepEqual(chatSessionSection.write({ defaultChatModel: 'gpt-x', defaultAgent: 'chat' }), { defaultChatModel: 'gpt-x', defaultAgent: 'chat' });
+});
+
+test('chat-session: the default agent is a non-empty name, default chat; a fresh install needs no migration (agent-picker 4.2)', () => {
+  assert.equal(chatSessionSection.read({}).defaultAgent, 'chat');
+  assert.equal(chatSessionSection.read({ defaultAgent: 'researcher' }).defaultAgent, 'researcher');
+  for (const bad of ['', 7, null, {}]) assert.equal(chatSessionSection.read({ defaultAgent: bad }).defaultAgent, 'chat', JSON.stringify(bad));
+  assert.deepEqual(chatSessionSection.keys, ['defaultChatModel', 'defaultAgent']);
 });
 
 test('chat-session: an invalid value moved by the 1 → 2 migration falls back to auto', () => {

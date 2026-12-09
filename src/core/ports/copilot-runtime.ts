@@ -82,6 +82,16 @@ export interface SessionOptions {
   /** Built-in sub-agents to hide in a chat session; an action session ignores them. */
   hiddenBuiltinAgents?: readonly string[];
   /**
+   * The name of the note agent the conversation selected (agent-picker, ADR 0044), one of `agents`; absent is "Chat".
+   * A new session starts with it; a resumed one is set to it right after the resume. Chat sessions only.
+   */
+  selectedAgent?: string;
+  /**
+   * A resume of "Chat" whose session ran a note agent: the runtime sets the session back to the main agent after the
+   * resume. Without it a "Chat" resume makes no agent request. Chat sessions only; a resume only.
+   */
+  deselectAgent?: true;
+  /**
    * A line added to every user prompt of a chat session (note-link-guidance, Decision 5), without changing what
    * the plugin stores or shows. Chat sessions only; an action session ignores it, like `tools` and `agents`.
    */

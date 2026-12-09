@@ -22,7 +22,7 @@ const { Conversations } = loadSource('ui/chat/conversations.ts', {
 const thread = (id, messages = []) => ({ id, model: 'auto', messages, created: 1, updated: 1 });
 const message = (id, content = id) => ({ id, role: 'user', content, timestamp: 1 });
 
-function setup({ threads = [thread('t1')], current = 't1', elsewhere = false } = {}) {
+function setup({ threads = [thread('t1')], current = 't1', elsewhere = false, defaults = {} } = {}) {
   const { logger, entries } = recordingLogger();
   const calls = [];
   /** The reviews accepted, as [conversation, trigger] (turn-review). */
@@ -57,6 +57,7 @@ function setup({ threads = [thread('t1')], current = 't1', elsewhere = false } =
     sessions: () => sessions,
     app: () => ({}),
     defaultModel: () => 'auto',
+    newConversation: () => ({ ...defaults }),
     modelName: (id) => id,
     shown: (t) => calls.push(`shown ${t.id}`),
     takeBackQueue: (trigger) => calls.push(`takeBack ${trigger}`),
@@ -288,4 +289,31 @@ test('conversations: deleting the shown conversation when the only other one is 
   assert.equal(data.threads.length, 3);
   assert.notEqual(run.currentThreadId, 't2');
   assert.deepEqual(data.threads.find((t) => t.id === run.currentThreadId).messages, []);
+});
+
+// ── agent-picker VERIFY-1 (6.5): an empty conversation reused by New takes "Default agent" ──────────
+test('conversations: New over an empty conversation gives it the default agent and that agent\'s model, and saves it', async () => {
+  const { conversations, data, calls } = setup({ threads: [{ ...thread('t1'), agent: 'researcher' }], defaults: { agent: 'reviewer', model: 'gpt-5' } });
+  conversations.createNew();
+  assert.equal(data.threads.length, 1);
+  assert.equal(data.threads[0].agent, 'reviewer');
+  assert.equal(data.threads[0].model, 'gpt-5');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(calls.includes('store.save t1'));
+});
+
+test('conversations: New over an empty conversation with the default "Chat" removes its agent and keeps its model', async () => {
+  const { conversations, data, calls } = setup({ threads: [{ ...thread('t1'), agent: 'reviewer', model: 'gpt-5' }] });
+  conversations.createNew();
+  assert.equal('agent' in data.threads[0], false);
+  assert.equal(data.threads[0].model, 'gpt-5');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(calls.includes('store.save t1'));
+});
+
+test('conversations: New over an empty conversation that already has the defaults saves nothing', async () => {
+  const { conversations, calls } = setup({ defaults: {} });
+  conversations.createNew();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.some((call) => call.startsWith('store.save')), false);
 });

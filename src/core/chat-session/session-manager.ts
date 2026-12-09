@@ -10,6 +10,7 @@
 
 import { endingFromCard, type ToolEnding } from '../chat/transcript/ending';
 import { ownMessages, type ChatThread } from '../chat/types';
+import { agentModel, resolveSelection, type FallbackReason, type SelectionSnapshot } from '../custom-agents/selection';
 import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
 import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
@@ -158,6 +159,29 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   onSessionCreated?: (threadId: string, sessionId: string) => void;
   /** A session was created or resumed and its instruction notes are known (instruction-notes): the chat's row shows them. */
   onInstructionNotes?: (threadId: string) => void;
+  /**
+   * The agent notes as they are now (agent-picker): a conversation's selected agent is resolved against them each time
+   * a session opens. Without it every conversation runs with "Chat".
+   */
+  agentSnapshot?: () => SelectionSnapshot;
+  /** The model catalog's ids, null while unknown (agent-picker: an agent's `model` rule). Default: unknown. */
+  models?: () => readonly string[] | null;
+  /** A selected agent was gone or invalid when a session opened: the conversation is "Chat" again; the view shows the notice and saves. */
+  onAgentFallback?: (thread: ChatThread, agent: string, reason: FallbackReason) => void;
+  /** The session manager changed a conversation's stored fields (its agent session marker, its model or its agent): save it. */
+  onThreadChanged?: (thread: ChatThread) => void;
+  /** The `custom-agents` Log for the fallback and the agent model lines. Default: the manager's own log. */
+  agentLog?: Log;
+}
+
+/** What a session opens with for the conversation's agent (agent-picker). */
+interface AgentAtOpen {
+  /** The note agent's name; undefined is "Chat". */
+  name?: string;
+  /** The conversation's model or marker changed while resolving: save it. */
+  changed: boolean;
+  /** The selected agent's `model` is dropped from its definition (not offered, or the catalog is unknown). */
+  stripModel: boolean;
 }
 
 /** What an edit's rewind came to (message-edit, design.md Decision 5). */
@@ -172,6 +196,9 @@ interface AgentsAtOpen {
   invalid: number;
   removed: Record<string, string[]>;
 }
+
+/** The name the session lines give "Chat". */
+const CHAT_AGENT = 'chat';
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -239,14 +266,14 @@ export class ChatSessionManager {
 
     const instructions = await this.readInstructions(signal);
     const invalidAgents = await this.settleAgents(signal);
-    const { options, agentToolsRemoved } = this.sessionOptions(thread, instructions);
-    const agentState: AgentsAtOpen = { invalid: invalidAgents, removed: agentToolsRemoved };
-
     // A session dropped after an unconfirmed cancel may still be busy: not resumed in this view (Decision 4).
     const ids = thread.sessionIds ?? [];
     // An edit that reset Copilot's memory marks the conversation: its next session is a new one (message-edit, Decision 6).
     const resetByEdit = thread.newSessionNext === true;
     const lastId = this.fresh.has(thread.id) || resetByEdit ? undefined : ids[ids.length - 1];
+    const agent = this.resolveAgent(thread);
+    const { options, agentToolsRemoved } = this.sessionOptions(thread, instructions, agent, lastId);
+    const agentState: AgentsAtOpen = { invalid: invalidAgents, removed: agentToolsRemoved };
     // The reply starts with the "earlier turns" divider when messages precede the turn's own user message and reply,
     // which the chat adds before it sends.
     let notResumed = resetByEdit && ownMessages(thread).length > 2;
@@ -254,7 +281,13 @@ export class ChatSessionManager {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);
         this.register(thread, session, options, true, instructions, agentState);
-        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
+        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT });
+        // A note agent ran in this session: the next "Chat" resume of it deselects (ADR 0044).
+        if (agent.name !== undefined && thread.agentSession !== lastId) {
+          thread.agentSession = lastId;
+          agent.changed = true;
+        }
+        this.saveIfChanged(thread, agent);
         // A list the session still has shows again (Decision 7).
         void this.todoTrackers.get(thread.id)?.changed();
         return { session, resumed: true, notResumed: false };
@@ -266,16 +299,70 @@ export class ChatSessionManager {
     }
 
     try {
-      const session = await runtime.createSession(options, signal);
-      this.register(thread, session, options, false, instructions, agentState);
+      // Only a resume deselects.
+      const createOptions: SessionOptions = { ...options };
+      delete createOptions.deselectAgent;
+      const session = await runtime.createSession(createOptions, signal);
+      this.register(thread, session, createOptions, false, instructions, agentState);
       this.fresh.delete(thread.id);
+      // The marker follows the new session: set when a note agent starts it, removed when "Chat" does (ADR 0044).
+      if (agent.name !== undefined) {
+        if (thread.agentSession !== session.id) { thread.agentSession = session.id; agent.changed = true; }
+      } else if (thread.agentSession !== undefined) {
+        delete thread.agentSession;
+        agent.changed = true;
+      }
       this.options.onSessionCreated?.(thread.id, session.id);
+      this.saveIfChanged(thread, agent);
       return { session, resumed: false, notResumed };
     } catch (error) {
       if (isRuntimeNotRunning(error) || isAbortError(error)) throw error;
       this.log.error('Failed to create Copilot session:', error);
       return null;
     }
+  }
+
+  /**
+   * Resolves the conversation's selected agent against the agent notes as they are now (agent-picker, design.md Q1, Q6):
+   * a gone or invalid one makes the conversation "Chat" again (once, with the callback and a warn line); an offered
+   * `model` of the agent becomes the conversation's model; one not offered, or any while the catalog is unknown, is
+   * dropped from the selected agent's definition.
+   */
+  private resolveAgent(thread: ChatThread): AgentAtOpen {
+    const snapshot = this.options.agentSnapshot?.();
+    const result: AgentAtOpen = { changed: false, stripModel: false };
+    if (!snapshot) return result;
+    const agentLog = this.options.agentLog ?? this.log;
+    const stored = thread.agent;
+    const resolution = resolveSelection(stored, snapshot);
+    if (resolution.fallback !== undefined && stored !== undefined) {
+      delete thread.agent;
+      result.changed = true;
+      agentLog.warn('Selected agent falls back to Chat', { conversation: thread.id, agent: stored, reason: resolution.fallback });
+      this.options.onAgentFallback?.(thread, stored, resolution.fallback);
+    }
+    const definition = resolution.agent.definition;
+    if (!definition) return result;
+    result.name = definition.name;
+    const rule = agentModel(definition, this.options.models?.() ?? null);
+    if ('locked' in rule) {
+      if (thread.model !== rule.locked) {
+        thread.model = rule.locked;
+        result.changed = true;
+      }
+    } else if ('notOffered' in rule) {
+      agentLog.warn('Agent model not offered', { agent: definition.name, model: rule.notOffered });
+      result.stripModel = true;
+    } else if (definition.model !== undefined) {
+      result.stripModel = true;
+    }
+    return result;
+  }
+
+  private saveIfChanged(thread: ChatThread, agent: AgentAtOpen): void {
+    if (!agent.changed) return;
+    agent.changed = false;
+    this.options.onThreadChanged?.(thread);
   }
 
   /** Reads the instruction notes for a session about to be opened; an aborted turn opens none (instruction-notes). */
@@ -304,15 +391,25 @@ export class ChatSessionManager {
    * (ADR 0009) are set by the runtime. Tools, sub-agents and system message are read per session, so a
    * settings change applies to the next session, resumed or new.
    */
-  private sessionOptions(thread: ChatThread, instructions: InstructionNotes | null): { options: SessionOptions; agentToolsRemoved: Record<string, string[]> } {
+  private sessionOptions(thread: ChatThread, instructions: InstructionNotes | null, agent: AgentAtOpen, resumeId?: string): { options: SessionOptions; agentToolsRemoved: Record<string, string[]> } {
     const tools = this.options.tools?.() ?? [];
-    const { agents, removed: agentToolsRemoved } = this.limitAgentTools(this.options.agents?.() ?? [], tools);
+    const limited = this.limitAgentTools(this.options.agents?.() ?? [], tools);
+    const agentToolsRemoved = limited.removed;
+    // The selected agent runs without its `model` when that is not offered (agent-picker, Q6); the others keep theirs for delegation.
+    const agents = agent.stripModel ? limited.agents.map((candidate) => {
+      if (candidate.name !== agent.name) return candidate;
+      const withoutModel: AgentDefinition = { ...candidate };
+      delete withoutModel.model;
+      return withoutModel;
+    }) : limited.agents;
+    // A "Chat" resume of the session that ran a note agent deselects it (ADR 0044); any other "Chat" resume asks nothing.
+    const deselect = agent.name === undefined && resumeId !== undefined && thread.agentSession === resumeId;
     const hiddenBuiltinAgents = CHAT_HIDDEN_BUILTIN_AGENTS;
     const systemMessage = this.options.systemMessage?.() ?? CHAT_SYSTEM_MESSAGE;
     const linkReminder = this.options.linkReminder ? this.options.linkReminder() : CHAT_NOTE_LINKS_REMINDER;
     // The hook takes the block staged for the turn, once (turn-review, Decision 7); the prompt itself stays the user's text.
     const promptContext = this.options.turnNotes ? () => this.takeStaged(thread.id) : undefined;
-    return { options: { kind: 'chat', model: thread.model, systemMessage, ...(instructions?.text ? { instructions: instructions.text } : {}), tools, agents, hiddenBuiltinAgents, ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) }, agentToolsRemoved };
+    return { options: { kind: 'chat', model: thread.model, systemMessage, ...(instructions?.text ? { instructions: instructions.text } : {}), tools, agents, hiddenBuiltinAgents, ...(agent.name !== undefined ? { selectedAgent: agent.name } : {}), ...(deselect ? { deselectAgent: true as const } : {}), ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) }, agentToolsRemoved };
   }
 
   /**
@@ -343,7 +440,7 @@ export class ChatSessionManager {
     this.pluginToolNames.set(thread.id, new Set(tools.map((tool) => tool.name)));
     this.log.debug('Session created', {
       conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length,
-      tools: tools.length, agents: agents.map((agent) => agent.name), invalidAgents: agentState.invalid,
+      tools: tools.length, agents: agents.map((agent) => agent.name), selectedAgent: options.selectedAgent ?? CHAT_AGENT, invalidAgents: agentState.invalid,
       // Names and tool names only, never an agent's prompt or description.
       ...(Object.keys(agentState.removed).length > 0 ? { agentToolsRemoved: agentState.removed } : {}),
       hiddenBuiltinAgents: [...(options.hiddenBuiltinAgents ?? [])],
@@ -512,11 +609,17 @@ export class ChatSessionManager {
     if (!lastId) return null;
     const instructions = await this.readInstructions(signal);
     const invalidAgents = await this.settleAgents(signal);
-    const { options, agentToolsRemoved } = this.sessionOptions(thread, instructions);
+    const agent = this.resolveAgent(thread);
+    const { options, agentToolsRemoved } = this.sessionOptions(thread, instructions, agent, lastId);
     try {
       const session = await runtime.resumeSession(lastId, options, signal);
       this.register(thread, session, options, true, instructions, { invalid: invalidAgents, removed: agentToolsRemoved });
-      this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model });
+      this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT });
+      if (agent.name !== undefined && thread.agentSession !== lastId) {
+        thread.agentSession = lastId;
+        agent.changed = true;
+      }
+      this.saveIfChanged(thread, agent);
       void this.todoTrackers.get(thread.id)?.changed();
       return session;
     } catch (error) {

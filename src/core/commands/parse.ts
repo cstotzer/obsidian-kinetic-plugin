@@ -71,3 +71,30 @@ export function commandQueryAt(doc: string, caret: number): CommandQuery | null 
   if (typed !== '' && !NAME.test(typed)) return null;
   return { from, to, typed };
 }
+
+export interface ArgumentQuery {
+  /** The command word without the slash, as typed. */
+  name: string;
+  /** Where the argument starts: after `/<name>` and its first space. */
+  from: number;
+  /** The end of the first line: what an accepted row replaces. */
+  to: number;
+  /** What is typed of the argument, up to the caret. */
+  typed: string;
+}
+
+/**
+ * The argument completion's query (agent-picker): the caret is after `/<name> ` on the first non-blank line,
+ * with the name of the right shape and a space before the caret. Otherwise null.
+ */
+export function commandArgumentAt(doc: string, caret: number): ArgumentQuery | null {
+  const start = firstContentLine(doc);
+  if (start === -1 || doc[start] !== '/') return null;
+  const wordTo = wordEnd(doc, start);
+  const name = doc.slice(start + 1, wordTo);
+  if (!NAME.test(name) || doc[wordTo] !== ' ' || caret <= wordTo) return null;
+  const lineEnd = doc.indexOf('\n', wordTo) === -1 ? doc.length : doc.indexOf('\n', wordTo);
+  if (caret > lineEnd) return null;
+  const from = wordTo + 1;
+  return { name, from, to: lineEnd, typed: doc.slice(from, caret) };
+}

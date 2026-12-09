@@ -21,6 +21,26 @@ globalThis.window = {
   clearTimeout: (handle) => clearTimeout(handle),
 };
 
+/** The menus the view opened (agent-picker): rows with title, icon, checked and the click handler. */
+const menus = [];
+class Menu {
+  constructor() { this.items = []; menus.push(this); }
+  addItem(build) {
+    const item = {
+      title: '', icon: null, checked: false, click: null,
+      setTitle(title) { this.title = title; return this; },
+      setIcon(icon) { this.icon = icon; return this; },
+      setChecked(checked) { this.checked = checked; return this; },
+      onClick(handler) { this.click = handler; return this; },
+    };
+    build(item);
+    this.items.push(item);
+    return this;
+  }
+  showAtMouseEvent() { this.shown = true; }
+  showAtPosition() { this.shown = true; }
+}
+
 const notices = [];
 class Notice {
   constructor(message) { notices.push(message); }
@@ -36,7 +56,7 @@ const mocks = {
   './note-link-completion': noteLinkCompletionMock,
   './chat-input': inputMock,
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice,
+    Plugin: class {}, Modal: class {}, Setting: class {}, PluginSettingTab: class {}, FuzzySuggestModal: class {}, SuggestModal: class {}, ItemView: class {}, Notice, Menu,
     MarkdownView: class {},
     MarkdownRenderer: { render: async (app, markdown, el) => { el.setText(markdown); } },
     setIcon,
@@ -458,7 +478,7 @@ test('wiring: /help shows a saved command block, never sent; the input is mounte
   assert.ok(saved.includes(ui.view.conversations.current().id));
   assert.equal(ui.client.sessions.length, 0);
   const menu = ui.input.options.commands;
-  assert.deepEqual(menu.registry.list().map((c) => c.name).sort(), ['help', 'history', 'new', 'rename']);
+  assert.deepEqual(menu.registry.list().map((c) => c.name).sort(), ['agent', 'help', 'history', 'new', 'rename']);
   assert.deepEqual(menu.state(), { busy: false, hasConversation: true });
 });
 
@@ -565,7 +585,7 @@ test('wiring: a new session gets the Notes Explorer, then the valid agent notes 
     vaultTools,
     hostValues: {
       runtime, logger,
-      customAgents: { agents: () => { order.push('agents'); return [writer]; }, settled: async () => { order.push('settled'); return { invalid: 2 }; }, builtinTools: new Set(['web_fetch', 'task']) },
+      customAgents: { agents: () => { order.push('agents'); return [writer]; }, settled: async () => { order.push('settled'); return { invalid: 2 }; }, builtinTools: new Set(['web_fetch', 'task']), snapshot: () => ({ all: [], valid: [], invalid: [] }), onChange: () => () => {} },
     },
   });
   ui.type('hello');
@@ -591,4 +611,235 @@ test('wiring: without agent notes the session gets the Notes Explorer as before,
   assert.deepEqual(options[0].agents, [explorer]);
   for (const session of sessions) session.emit('session.idle');
   await ui.finish();
+});
+
+
+// ── agent-picker 4.1: the agent button, its menu and the locked model select ───────────────
+const noteAgent = (name, displayName, extra = {}) => ({ status: 'valid', path: `Kinetic/agents/${displayName}.md`, title: displayName, definition: { name, displayName, description: 'd', prompt: 'p', tools: ['vault_read_note'], ...extra }, dropped: [], warnings: [] });
+
+async function pickerView({ valid = [noteAgent('researcher', 'Researcher'), noteAgent('reviewer', 'Reviewer', { model: 'gpt-5' }), noteAgent('odd', 'Odd', { model: 'not-a-model' })], invalid = [{ status: 'invalid', path: 'Kinetic/agents/Draft.md', title: 'Draft', reason: { kind: 'no-tools' } }], withMessages = false } = {}) {
+  const state = { valid, invalid };
+  const listeners = new Set();
+  const saved = [];
+  const closed = [];
+  const { logger, entries } = recordingLogger();
+  const runtime = { state: { status: 'ready' }, beginActivity: () => () => {}, createSession: async () => { const s = fakeSession(); runtime.sessions.push(s); return s; }, sessions: [] };
+  const ui = await openView({
+    hostValues: {
+      logger,
+      runtime,
+      availableModels: [{ id: 'auto', name: 'Auto' }, { id: 'gpt-5', name: 'GPT-5' }],
+      conversations: { save: async (id) => { saved.push(id); }, saveIndex: async () => {}, recordSession: async () => {}, summaries: () => [] },
+      customAgents: {
+        agents: () => state.valid.map((n) => n.definition), settled: async () => ({ invalid: state.invalid.length }), builtinTools: new Set(['task']),
+        snapshot: () => ({ all: [...state.valid, ...state.invalid], valid: state.valid, invalid: state.invalid }),
+        onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+      },
+    },
+  });
+  const thread = ui.view.conversations.current();
+  if (withMessages) thread.messages.push({ id: 'm1', role: 'user', content: 'hi', timestamp: 1 }, { id: 'm2', role: 'assistant', content: 'yo', timestamp: 2 });
+  const origClose = ui.view.sessionManager.closeSession.bind(ui.view.sessionManager);
+  ui.view.sessionManager.closeSession = (id, ...rest) => { closed.push(id); return origClose(id, ...rest); };
+  const button = ui.content.find('kinetic-agent-picker');
+  const select = ui.content.find('kinetic-model-select');
+  return {
+    ...ui, state, saved, closed, entries, thread, button, select, runtime,
+    changed() { for (const l of [...listeners]) l(); },
+    openMenu() { menus.length = 0; button.dispatch('click', {}); return menus.at(-1); },
+    pick(title) { const menu = this.openMenu(); menu.items.find((i) => i.title === title).click(); },
+  };
+}
+
+test('agent picker: the button sits left of the model select and shows "Agent: Chat" with the Chat glyph (agent-picker 4.1)', async () => {
+  const ui = await pickerView();
+  const row = ui.button.parentElement;
+  assert.equal(row, ui.select.parentElement);
+  assert.ok(row.children.indexOf(ui.button) < row.children.indexOf(ui.select), 'left of the model select');
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Chat');
+  assert.equal(ui.button.getAttribute('title'), 'Agent: Chat');
+  assert.equal(ui.button.icon, 'message-square');
+});
+
+test('agent picker: the menu lists Chat (checked) first, then the valid agents, never an invalid note (agent-picker 4.1)', async () => {
+  const ui = await pickerView();
+  const menu = ui.openMenu();
+  assert.equal(menu.shown, true);
+  assert.deepEqual(menu.items.map((i) => [i.title, i.checked, i.icon]), [['Chat', true, 'message-square'], ['Researcher', false, 'bot'], ['Reviewer', false, 'bot'], ['Odd', false, 'bot']]);
+});
+
+test('agent picker: picking an agent in a conversation with messages closes the session, saves, shows the line and moves the check (agent-picker 4.1)', async () => {
+  const ui = await pickerView({ withMessages: true });
+  ui.pick('Researcher');
+  assert.equal(ui.thread.agent, 'researcher');
+  assert.deepEqual(ui.closed, [ui.thread.id]);
+  assert.ok(ui.saved.includes(ui.thread.id));
+  assert.equal(ui.thread.messages.at(-1).content, 'Agent: Researcher');
+  assert.equal(ui.thread.messages.at(-1).items[0].kind, 'agent');
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Researcher');
+  assert.equal(ui.button.icon, 'bot');
+  const rows = ui.openMenu().items;
+  assert.deepEqual(rows.filter((i) => i.checked).map((i) => i.title), ['Researcher']);
+  const shown = ui.messages.findAll('kinetic-agent-switch');
+  assert.equal(shown.length, 1);
+  assert.ok(shown[0].textContent.includes('Agent: Researcher'));
+  assert.equal(ui.entries.filter((e) => e.source === 'custom-agents' && e.text.startsWith('Agent selected')).length, 1);
+});
+
+test('agent picker: an empty conversation adds no line; selecting the checked agent changes nothing (agent-picker 4.1)', async () => {
+  const ui = await pickerView();
+  ui.pick('Researcher');
+  assert.deepEqual(ui.thread.messages, []);
+  assert.equal(ui.thread.agent, 'researcher');
+  ui.closed.length = 0;
+  ui.pick('Researcher');
+  assert.deepEqual(ui.closed, [], 'no close for the same agent');
+});
+
+test('agent picker: an agent with an offered model sets it and locks the model select; Chat unlocks it and keeps the model (agent-picker 4.1)', async () => {
+  const ui = await pickerView({ withMessages: true });
+  ui.pick('Reviewer');
+  assert.equal(ui.thread.model, 'gpt-5');
+  assert.equal(ui.select.value, 'gpt-5');
+  assert.equal(ui.select.disabled, true);
+  assert.ok(ui.select.hasClass('kinetic-model-locked'));
+  assert.equal(ui.select.getAttribute('title'), 'Model set by the agent Reviewer');
+  ui.pick('Chat');
+  assert.equal(ui.select.disabled, false);
+  assert.ok(!ui.select.hasClass('kinetic-model-locked'));
+  assert.equal(ui.select.getAttribute('title'), null);
+  assert.equal(ui.select.value, 'gpt-5', 'still shows the agent\'s model');
+  assert.equal(ui.thread.model, 'gpt-5');
+  ui.pick('Researcher');
+  assert.equal(ui.select.disabled, false, 'an agent without a model leaves it free');
+});
+
+test('agent picker: an agent whose model is not offered leaves the select free, keeps the model and says so once (agent-picker 4.1)', async () => {
+  notices.length = 0;
+  const ui = await pickerView({ withMessages: true });
+  ui.pick('Odd');
+  assert.equal(ui.thread.model, 'auto');
+  assert.equal(ui.select.disabled, false);
+  assert.deepEqual(notices.filter((n) => n.includes('not-a-model')), ['not-a-model is not offered; this conversation keeps Auto.']);
+});
+
+test('agent picker: the button and the menu are disabled while a turn runs and back after it (agent-picker 4.1)', async () => {
+  const ui = await pickerView();
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  assert.equal(ui.button.disabled, true);
+  const before = menus.length;
+  ui.button.dispatch('click', {});
+  assert.equal(menus.length, before, 'no menu while a turn runs');
+  for (const session of ui.runtime.sessions) session.emit('session.idle');
+  await settle();
+  assert.equal(ui.button.disabled, false);
+});
+
+test('agent picker: another conversation shows its own agent; the registry\'s change event redraws the menu (agent-picker 4.1)', async () => {
+  const ui = await pickerView({ withMessages: true });
+  ui.pick('Researcher');
+  await new Promise((resolve) => setTimeout(resolve, 5)); // conversation ids are timestamps
+  ui.view.conversations.createNew();
+  const second = ui.view.conversations.current();
+  assert.notEqual(second.id, ui.thread.id);
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Chat');
+  ui.state.valid = ui.state.valid.filter((n) => n.definition.name !== 'odd');
+  ui.changed();
+  assert.deepEqual(ui.openMenu().items.map((i) => i.title), ['Chat', 'Researcher', 'Reviewer']);
+});
+
+test('agent picker: a selected agent that is gone falls back at the next message with one notice, saved, and the button shows Chat (agent-picker 4.1)', async () => {
+  notices.length = 0;
+  const ui = await pickerView({ withMessages: true });
+  ui.pick('Researcher');
+  ui.saved.length = 0;
+  ui.state.valid = ui.state.valid.filter((n) => n.definition.name !== 'researcher');
+  ui.type('again');
+  ui.enter();
+  await settle();
+  assert.deepEqual(notices.filter((n) => n.includes('no longer available')), ['Researcher is no longer available. This conversation now uses Chat.']);
+  assert.equal('agent' in ui.thread, false);
+  assert.ok(ui.saved.includes(ui.thread.id));
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Chat');
+  assert.ok(ui.entries.some((e) => e.source === 'custom-agents' && e.level === 'warn' && e.text.startsWith('Selected agent falls back to Chat')));
+  for (const session of ui.runtime.sessions) session.emit('session.idle');
+  await settle();
+});
+
+test('agent picker: the button shows the display name beside the icon, kept through a switch, the fallback, a rename, the disabled state and another conversation (agent-picker 4.1, Q7)', async () => {
+  const label = (ui) => ui.button.findAll('kinetic-agent-picker-label').map((l) => l.textContent);
+  const ui = await pickerView({ withMessages: true });
+  assert.deepEqual(label(ui), ['Chat']);
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Chat', 'tooltip and accessible name unchanged');
+  ui.pick('Researcher');
+  assert.deepEqual(label(ui), ['Researcher']);
+  assert.equal(ui.button.getAttribute('title'), 'Agent: Researcher');
+  // a rename through the registry
+  ui.state.valid = ui.state.valid.map((n) => (n.definition.name === 'researcher' ? noteAgent('researcher', 'Scholar') : n));
+  ui.changed();
+  assert.deepEqual(label(ui), ['Scholar']);
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Scholar');
+  // the disabled button keeps it during a turn
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  assert.equal(ui.button.disabled, true);
+  assert.deepEqual(label(ui), ['Scholar']);
+  for (const session of ui.runtime.sessions) session.emit('session.idle');
+  await settle();
+  // the fallback shows Chat
+  ui.state.valid = ui.state.valid.filter((n) => n.definition.name !== 'researcher');
+  await ui.view.sessionManager.closeSession(ui.thread.id); // the fallback is decided when the next session starts
+  ui.type('again');
+  ui.enter();
+  await settle();
+  assert.deepEqual(label(ui), ['Chat']);
+  for (const session of ui.runtime.sessions) session.emit('session.idle');
+  await settle();
+  // another conversation shows its own
+  ui.pick('Reviewer');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  ui.view.conversations.createNew();
+  assert.deepEqual(label(ui), ['Chat']);
+});
+
+test('agent picker: the agent line renders after a reload of the conversation (agent-picker 4.1)', async () => {
+  const line = { id: 'a1', role: 'system', content: 'Agent: Researcher', timestamp: 3, items: [{ kind: 'agent', id: 'a1', from: 'chat', to: 'researcher', toLabel: 'Researcher', at: 3 }] };
+  const ui = await pickerView({ withMessages: true });
+  ui.thread.messages.push(line);
+  ui.view.messageList.renderAll();
+  const shown = ui.messages.findAll('kinetic-agent-switch');
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].find('kinetic-transcript-dot').icon, 'bot');
+});
+
+
+test('agent picker: /agent <name> selects like the menu, /agent alone opens the menu, an unknown name keeps the text (agent-picker 5.2)', async () => {
+  notices.length = 0;
+  const ui = await pickerView({ withMessages: true });
+  ui.type('/agent Reviewer');
+  await ui.enter();
+  await settle();
+  assert.equal(ui.thread.agent, 'reviewer');
+  assert.equal(ui.thread.model, 'gpt-5');
+  assert.equal(ui.input.text, '', 'the command cleared the input');
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Reviewer');
+  assert.equal(ui.thread.messages.at(-1).items[0].kind, 'agent');
+  ui.type('/agent chat');
+  await ui.enter();
+  await settle();
+  assert.equal('agent' in ui.thread, false);
+  menus.length = 0;
+  ui.type('/agent');
+  await ui.enter();
+  await settle();
+  assert.equal(menus.length, 1);
+  assert.deepEqual(menus[0].items.map((i) => i.title), ['Chat', 'Researcher', 'Reviewer', 'Odd']);
+  ui.type('/agent nobody');
+  await ui.enter();
+  await settle();
+  assert.ok(notices.includes('There is no agent `nobody`.'));
+  assert.equal(ui.input.text, '/agent nobody', 'the text stays');
 });
