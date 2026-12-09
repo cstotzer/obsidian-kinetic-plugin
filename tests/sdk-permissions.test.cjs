@@ -262,6 +262,12 @@ test('the static names: the filter\'s built-ins, the todo tools and the plugin t
   ]);
 });
 
+test('CHAT_BUILTIN_TOOL_NAMES is the filter\'s builtin: names without the prefix, and chatStaticToolNames is built on it', () => {
+  assert.deepEqual([...permissions.CHAT_BUILTIN_TOOL_NAMES], ['web_fetch', 'task', 'read_agent', 'list_agents', 'write_agent', 'sql']);
+  for (const name of permissions.CHAT_BUILTIN_TOOL_NAMES) assert.ok(chatStaticToolNames([]).has(name));
+  assert.deepEqual([...chatStaticToolNames([])].sort(), ['list_agents', 'read_agent', 'sql', 'task', 'update_todo', 'web_fetch', 'write_agent']);
+});
+
 test('a tool the plugin does not know is denied, told to the agent and noted with its call id', async () => {
   const { hook, notes, entries } = hookSetup();
   assert.deepEqual(await hook(input('lexical_code_search', { toolCallId: 'call-1', toolArgs: { query: 'secret query' } }), { sessionId: 's' }),
