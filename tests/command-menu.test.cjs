@@ -26,7 +26,7 @@ const realInput = loadSource('ui/chat/input-completion.ts');
 function setup({ extra = [], state = { busy: false, hasConversation: true } } = {}) {
   const rec = recordingLogger();
   const registry = new CommandRegistry(rec.logger.forSource('chat-commands'));
-  registry.register(pluginCommandSource({ newConversation() {}, openHistory() {}, renameTo() {}, openRename() {} }, () => registry));
+  registry.register(pluginCommandSource({ newConversation() {}, openHistory() {}, renameTo() {}, openRename() {}, selectAgent: () => true, openAgentMenu() {}, agentChoices: () => [{ name: 'chat', displayName: 'Chat' }, { name: 'researcher', displayName: 'Researcher' }, { name: 'reviewer', displayName: 'Reviewer' }] }, () => registry));
   for (const source of extra) registry.register(source);
   let submitted = 0;
   const deps = { registry, state: () => state, submit: () => { submitted++; } };
@@ -44,10 +44,10 @@ const run = (source, t) => source(new CompletionContext(t.state, t.state.selecti
 const labels = (result) => result.options.map((o) => o.label);
 const docOf = (t) => t.state.doc.toString();
 
-test('menu: "/" in an empty input lists the four built-ins', () => {
+test('menu: "/" in an empty input lists the five built-ins', () => {
   const { source } = setup();
   const result = run(source, at('/^^'));
-  assert.deepEqual(labels(result).sort(), ['/help', '/history', '/new', '/rename']);
+  assert.deepEqual(labels(result).sort(), ['/agent', '/help', '/history', '/new', '/rename']);
   assert.equal(result.filter, false);
   assert.equal(result.from, 0);
 });
@@ -164,4 +164,34 @@ test('one completion: both sources, the keymap first and one # handler; a second
   // The control: two autocompletion() with different sources do not merge.
   const two = () => EditorState.create({ doc: '', extensions: [autocomplete.autocompletion({ override: [() => null] }), autocomplete.autocompletion({ override: [() => null] })] });
   assert.throws(two, /merge conflict/i);
+});
+
+
+// ── agent-picker 5.1: argument completions in the same single completion ───────────
+test('menu: after "/agent re" the agents that match are offered; none for a command without completions (agent-picker 5.1)', () => {
+  const { source } = setup();
+  const result = run(source, at('/agent re^^'));
+  assert.deepEqual(labels(result), ['researcher', 'reviewer']);
+  assert.equal(result.from, 7);
+  assert.equal(result.filter, false);
+  assert.deepEqual(labels(run(source, at('/agent ^^'))), ['chat', 'researcher', 'reviewer']);
+  assert.equal(run(source, at('/rename Q^^')), null);
+  assert.equal(run(source, at('/agent zzz^^')), null);
+  assert.equal(run(source, at('/agent^^')) && labels(run(source, at('/agent^^'))).includes('/agent'), true, 'the word itself still lists the command');
+});
+
+test('menu: accepting an argument row puts "/agent <value>" and nothing else (agent-picker 5.1)', () => {
+  const { source } = setup();
+  const t = at('/agent re^^');
+  const result = run(source, t);
+  const option = result.options.find((o) => o.label === 'reviewer');
+  option.apply(t, option, result.from, result.to);
+  assert.equal(docOf(t), '/agent reviewer');
+  assert.equal(t.state.selection.main.head, '/agent reviewer'.length);
+});
+
+test('menu: the argument rows do not appear in the note picker or past the first line (agent-picker 5.1)', () => {
+  const { source } = setup();
+  assert.equal(run(source, at('/agent re\nmore^^')), null);
+  assert.equal(run(source, at('hello /agent re^^')), null);
 });

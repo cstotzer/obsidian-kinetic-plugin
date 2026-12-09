@@ -7,7 +7,7 @@
 import { pickedCompletion, type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from '@codemirror/autocomplete';
 import type { EditorView } from '@codemirror/view';
 import { matchCommands, type CommandMatch } from '../../core/commands/match';
-import { commandQueryAt } from '../../core/commands/parse';
+import { commandArgumentAt, commandQueryAt } from '../../core/commands/parse';
 import { SOURCE_TAGS } from '../../core/commands/plugin-commands';
 import type { CommandRegistry, CommandState } from '../../core/commands/registry';
 
@@ -88,11 +88,37 @@ function accept(name: string) {
   };
 }
 
+/** One accept of an argument row: the typed argument becomes the value (`/agent researcher`), the caret after it. */
+function acceptArgument(value: string) {
+  return (view: EditorView, completion: Completion, from: number, to: number): void => {
+    view.dispatch({
+      changes: { from, to, insert: value },
+      selection: { anchor: from + value.length },
+      userEvent: 'input.complete',
+      annotations: pickedCompletion.of(completion),
+    });
+  };
+}
+
+/**
+ * The argument rows of the command whose word precedes the caret, when it offers any (agent-picker; the same single
+ * `autocompletion()`). A command without `argumentCompletions` or without a match gives none.
+ */
+function argumentResult(deps: CommandMenuDeps, context: CompletionContext): CompletionResult | null {
+  const query = commandArgumentAt(context.state.doc.toString(), context.pos);
+  if (!query) return null;
+  const command = deps.registry.find(query.name);
+  const rows = command?.argumentCompletions?.(query.typed) ?? [];
+  if (rows.length === 0) return null;
+  const options = rows.map((row): Completion => ({ label: row.value, detail: ` ${row.label}`, apply: acceptArgument(row.value) }));
+  return { from: query.from, to: query.to, options, filter: false };
+}
+
 /** The completion source: command rows while the caret is in the first word and it starts with `/`; else null. */
 export function commandSource(deps: CommandMenuDeps): CompletionSource {
   return (context: CompletionContext): CompletionResult | null => {
     const query = commandQueryAt(context.state.doc.toString(), context.pos);
-    if (!query) return null;
+    if (!query) return argumentResult(deps, context);
     const matches = matchCommands(deps.registry.list(), query.typed, deps.state());
     if (matches.length === 0) return null;
     const options = matches.map((match): Completion => {

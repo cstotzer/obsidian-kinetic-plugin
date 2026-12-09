@@ -65,6 +65,14 @@ export class CommandRunner {
       return;
     }
 
+    // Input the command cannot take: a notice, and the text stays (agent-picker: /agent with an unknown name).
+    const refused = command.refuse?.(parsed.input) ?? null;
+    if (refused !== null) {
+      deps.log.info('Command run', { name: command.name, source: command.source, result: 'refused', durationMs: 0 });
+      deps.notice(refused);
+      return;
+    }
+
     // Not a message: no chip is taken, the text only clears and is recalled.
     deps.endWalk();
     deps.input()?.clear();

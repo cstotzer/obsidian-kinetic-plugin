@@ -242,6 +242,9 @@ export class CopilotChatView extends ItemView {
         if (thread) void this.conversations.rename(thread.id, title);
       },
       openRename: () => this.conversations.openRename(),
+      selectAgent: (input) => this.agentPicker?.selectByInput(input) ?? false,
+      openAgentMenu: () => this.agentPicker?.openMenuAtButton(),
+      agentChoices: () => this.agentPicker?.pickable() ?? [],
     }, () => this.commandRegistry));
     this.commandRunner = new CommandRunner({
       registry: this.commandRegistry,

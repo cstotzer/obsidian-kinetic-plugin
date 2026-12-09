@@ -478,7 +478,7 @@ test('wiring: /help shows a saved command block, never sent; the input is mounte
   assert.ok(saved.includes(ui.view.conversations.current().id));
   assert.equal(ui.client.sessions.length, 0);
   const menu = ui.input.options.commands;
-  assert.deepEqual(menu.registry.list().map((c) => c.name).sort(), ['help', 'history', 'new', 'rename']);
+  assert.deepEqual(menu.registry.list().map((c) => c.name).sort(), ['agent', 'help', 'history', 'new', 'rename']);
   assert.deepEqual(menu.state(), { busy: false, hasConversation: true });
 });
 
@@ -776,4 +776,33 @@ test('agent picker: the agent line renders after a reload of the conversation (a
   const shown = ui.messages.findAll('kinetic-agent-switch');
   assert.equal(shown.length, 1);
   assert.equal(shown[0].find('kinetic-transcript-dot').icon, 'bot');
+});
+
+
+test('agent picker: /agent <name> selects like the menu, /agent alone opens the menu, an unknown name keeps the text (agent-picker 5.2)', async () => {
+  notices.length = 0;
+  const ui = await pickerView({ withMessages: true });
+  ui.type('/agent Reviewer');
+  await ui.enter();
+  await settle();
+  assert.equal(ui.thread.agent, 'reviewer');
+  assert.equal(ui.thread.model, 'gpt-5');
+  assert.equal(ui.input.text, '', 'the command cleared the input');
+  assert.equal(ui.button.getAttribute('aria-label'), 'Agent: Reviewer');
+  assert.equal(ui.thread.messages.at(-1).items[0].kind, 'agent');
+  ui.type('/agent chat');
+  await ui.enter();
+  await settle();
+  assert.equal('agent' in ui.thread, false);
+  menus.length = 0;
+  ui.type('/agent');
+  await ui.enter();
+  await settle();
+  assert.equal(menus.length, 1);
+  assert.deepEqual(menus[0].items.map((i) => i.title), ['Chat', 'Researcher', 'Reviewer', 'Odd']);
+  ui.type('/agent nobody');
+  await ui.enter();
+  await settle();
+  assert.ok(notices.includes('There is no agent `nobody`.'));
+  assert.equal(ui.input.text, '/agent nobody', 'the text stays');
 });

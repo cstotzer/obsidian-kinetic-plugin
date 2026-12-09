@@ -1,9 +1,10 @@
 // The plugin's own commands (chat-commands, slash-menu design.md Decisions 1 and
-// 5): /new, /help, /history and /rename. Each does what the matching button or
+// 5): /new, /help, /history, /rename and /agent. Each does what the matching button or
 // Obsidian command does, through the actions the chat view gives. Pure core.
 
 import type { Command, CommandRegistry, CommandSource, CommandSourceId, CommandState } from './registry';
 import { SOURCE_ORDER, commandAvailability } from './registry';
+import { kebabName } from '../custom-agents/validity';
 
 /** What the plugin's commands need from the chat view (implemented in src/ui/chat/). */
 export interface PluginCommandActions {
@@ -15,6 +16,12 @@ export interface PluginCommandActions {
   renameTo(title: string): void;
   /** Opens the rename dialog. */
   openRename(): void;
+  /** `/agent <name>`: selects the agent by name or display name (agent-picker); false when none matches. */
+  selectAgent(input: string): boolean;
+  /** `/agent` alone: opens the agent menu. */
+  openAgentMenu(): void;
+  /** The agents `/agent` offers: name and display name, "Chat" first. */
+  agentChoices(): readonly { name: string; displayName: string }[];
 }
 
 /** The source's tag in the menu: none for the plugin's own. */
@@ -47,8 +54,30 @@ export function pluginCommandSource(actions: PluginCommandActions, registry: () 
         return { kind: 'none' };
       },
     },
+    {
+      ...base, name: 'agent', description: 'Select the agent of this conversation', inputHint: '[name]', input: 'optional', whileBusy: 'unavailable',
+      available: () => ok,
+      refuse: (input) => (input === '' || actions.agentChoices().some((agent) => matchesAgent(agent, input)) ? null : `There is no agent \`${input}\`.`),
+      argumentCompletions: (partial) => {
+        const wanted = partial.trim().toLowerCase();
+        return actions.agentChoices()
+          .filter((agent) => wanted === '' || agent.name.includes(wanted) || agent.displayName.toLowerCase().includes(wanted))
+          .map((agent) => ({ value: agent.name, label: agent.displayName }));
+      },
+      run: async (input) => {
+        if (input === '') actions.openAgentMenu();
+        else actions.selectAgent(input);
+        return { kind: 'none' };
+      },
+    },
   ];
   return { id: 'plugin', commands: () => commands };
+}
+
+/** Whether `input` names the agent: its name or display name, any case. */
+function matchesAgent(agent: { name: string; displayName: string }, input: string): boolean {
+  const wanted = input.trim().toLowerCase();
+  return agent.name === wanted || agent.displayName.toLowerCase() === wanted || (kebabName(input) !== '' && agent.name === kebabName(input));
 }
 
 /** The text of /help: the commands that can run now, grouped by source under its heading. */

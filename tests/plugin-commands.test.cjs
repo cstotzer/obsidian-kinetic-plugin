@@ -16,16 +16,19 @@ function setup() {
     openHistory: () => calls.push('history'),
     renameTo: (title) => calls.push(['renameTo', title]),
     openRename: () => calls.push('openRename'),
+    selectAgent: (input) => { calls.push(['selectAgent', input]); return true; },
+    openAgentMenu: () => calls.push('openAgentMenu'),
+    agentChoices: () => [{ name: 'chat', displayName: 'Chat' }, { name: 'researcher', displayName: 'Researcher' }, { name: 'wiki-curator', displayName: 'Wiki curator' }],
   };
   const registry = new CommandRegistry(recordingLogger().logger.forSource('chat-commands'));
   registry.register(pluginCommandSource(actions, () => registry));
   return { registry, calls };
 }
 
-test('plugin commands: the four built-ins, all running while a turn runs', () => {
+test('plugin commands: the five built-ins; all but /agent run while a turn runs', () => {
   const { registry } = setup();
-  assert.deepEqual(registry.list().map((c) => c.name).sort(), ['help', 'history', 'new', 'rename']);
-  for (const c of registry.list()) {
+  assert.deepEqual(registry.list().map((c) => c.name).sort(), ['agent', 'help', 'history', 'new', 'rename']);
+  for (const c of registry.list().filter((c) => c.name !== 'agent')) {
     assert.equal(c.source, 'plugin');
     assert.equal(c.whileBusy, 'run');
     assert.deepEqual(c.available({ busy: true, hasConversation: false }), { ok: true });
@@ -48,12 +51,12 @@ test('plugin commands: each calls its action and returns none', async () => {
   assert.deepEqual(calls, ['new', 'history', ['renameTo', 'Q4 plan'], 'openRename']);
 });
 
-test('plugin commands: /help returns a block listing the four under "Plugin"', async () => {
+test('plugin commands: /help returns a block listing the commands under "Plugin"', async () => {
   const { registry } = setup();
   const result = await registry.find('help').run('', { state });
   assert.equal(result.kind, 'block');
   assert.match(result.markdown, /Plugin/);
-  for (const name of ['/new', '/help', '/history', '/rename [title]']) assert.ok(result.markdown.includes(name), name);
+  for (const name of ['/new', '/help', '/history', '/rename [title]', '/agent [name]']) assert.ok(result.markdown.includes(name), name);
   assert.ok(result.markdown.includes('Start a new conversation'));
 });
 
@@ -80,4 +83,43 @@ test('help: while a turn runs, a command that waits for the reply is left out (s
   });
   assert.ok(!helpMarkdown(registry, { ...state, busy: true }).includes('/compact'));
   assert.ok(helpMarkdown(registry, { ...state, busy: true }).includes('/new'));
+});
+
+
+// ── agent-picker 5.2: /agent ────────────────────────────────────────────────────
+test('/agent: input optional, hint [name], unavailable while a turn runs (agent-picker 5.2)', () => {
+  const { registry } = setup();
+  const agent = registry.find('agent');
+  assert.equal(agent.source, 'plugin');
+  assert.equal(agent.input, 'optional');
+  assert.equal(agent.inputHint, '[name]');
+  assert.equal(agent.whileBusy, 'unavailable');
+  const { commandAvailability } = loadSource('core/commands/registry.ts');
+  assert.equal(commandAvailability(agent, { busy: true, hasConversation: true }).ok, false);
+  assert.equal(commandAvailability(agent, { busy: false, hasConversation: true }).ok, true);
+});
+
+test('/agent: a name, a display name or chat selects; no name opens the menu (agent-picker 5.2)', async () => {
+  const { registry, calls } = setup();
+  const agent = registry.find('agent');
+  for (const input of ['researcher', 'Wiki curator', 'chat']) assert.deepEqual(await agent.run(input, { state }), { kind: 'none' });
+  assert.deepEqual(await agent.run('', { state }), { kind: 'none' });
+  assert.deepEqual(calls, [['selectAgent', 'researcher'], ['selectAgent', 'Wiki curator'], ['selectAgent', 'chat'], 'openAgentMenu']);
+});
+
+test('/agent: an unknown name is refused with a notice and a known one is not (agent-picker 5.2)', () => {
+  const { registry } = setup();
+  const agent = registry.find('agent');
+  assert.equal(agent.refuse('nobody'), 'There is no agent `nobody`.');
+  for (const ok of ['', 'researcher', 'RESEARCHER', 'Wiki curator', 'wiki-curator', 'chat', 'Chat']) assert.equal(agent.refuse(ok), null, ok);
+});
+
+test('/agent: argument completions are the agents matching what is typed (agent-picker 5.2)', () => {
+  const { registry } = setup();
+  const agent = registry.find('agent');
+  assert.deepEqual(agent.argumentCompletions('re'), [{ value: 'researcher', label: 'Researcher' }]);
+  assert.deepEqual(agent.argumentCompletions('').map((r) => r.value), ['chat', 'researcher', 'wiki-curator']);
+  assert.deepEqual(agent.argumentCompletions('curator').map((r) => r.value), ['wiki-curator']);
+  assert.deepEqual(agent.argumentCompletions('zzz'), []);
+  assert.equal(registry.find('rename').argumentCompletions, undefined, 'a command without completions offers none');
 });
