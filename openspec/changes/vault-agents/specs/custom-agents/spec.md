@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Sub-agents the user defines as notes in the vault's Kinetic folder, in the format of Copilot's agent files, offered to every new or resumed chat session within the chat's tool limits.
+Sub-agents the user defines as notes in the vault's Kinetic folder, in the format of Copilot's agent files, offered to every new or resumed chat session within the chat's tool limits, and listed in the settings tab's "Agents" section.
 
 ## ADDED Requirements
 
@@ -45,7 +45,7 @@ An agent note's frontmatter SHALL give `name` (default: the note's title), `desc
 #### Scenario: `infer: false`
 - **GIVEN** a valid note with `infer: false`
 - **WHEN** a chat session is created
-- **THEN** the agent is passed to the session but not offered to the main agent for delegation
+- **THEN** the agent is passed to the session with delegation turned off
 
 #### Scenario: Ignored fields
 - **GIVEN** a valid note with `handoffs`, `mcp-servers` and `color`
@@ -56,6 +56,17 @@ An agent note's frontmatter SHALL give `name` (default: the note's title), `desc
 - **GIVEN** a valid note without `description`
 - **WHEN** the agents are read
 - **THEN** the agent is valid, and a warning names the note and the missing description
+
+#### Scenario: A model not in the list
+- **GIVEN** a valid note with `model: not-a-model` and a known model list that does not offer it
+- **WHEN** the agents are read
+- **THEN** the agent is valid and passed with that model as a preference
+- **AND** one `custom-agents` warning names the note's path and the model id
+
+#### Scenario: The model list is not known yet
+- **GIVEN** a valid note with `model: gpt-5` and no model list known yet
+- **WHEN** the agents are read
+- **THEN** the agent is valid and no warning names its model
 
 ### Requirement: Copilot tool names map to tools the chat can run
 An agent's `tools` SHALL be mapped: `read` and `view` to the vault tools that read a note and list a folder, `search` to the vault search tool, `edit` to the vault tools that create and edit notes, `web` and `fetch` to `web_fetch`. Vault tool names and names the chat filter offers SHALL be kept; every other name SHALL be dropped with a warning. An agent SHALL never get a tool its session does not offer.
@@ -119,12 +130,12 @@ An agent note SHALL be invalid, and never passed to Copilot, when its frontmatte
 - **THEN** the note is invalid, and its reason says the frontmatter could not be read
 
 ### Requirement: Each new or resumed chat session gets the current valid agents
-Every chat session created or resumed SHALL be offered the Notes Explorer and the valid agent notes as they are when it opens, after any change to the notes or to "Kinetic folder" has been read. A session already open SHALL keep its agents. Starting any agent SHALL ask first through the sub-agent card.
+Every chat session created or resumed SHALL be offered the Notes Explorer and the valid agent notes as they are when it opens, after any change to the notes or to "Kinetic folder" has been read. Starting any agent SHALL ask first through the sub-agent card.
 
 #### Scenario: A new note reaches the next session
 - **GIVEN** an open conversation and a new valid note `Kinetic/agents/Writer.md`
 - **WHEN** the user starts a new conversation and sends a message
-- **THEN** its session is offered `writer`, and the open conversation's session is not
+- **THEN** its session is offered `writer`
 
 #### Scenario: A resumed session
 - **GIVEN** a conversation whose session was closed, and the note `Writer.md` edited to `tools: [read]` meanwhile
@@ -142,15 +153,63 @@ Every chat session created or resumed SHALL be offered the Notes Explorer and th
 - **THEN** a card asks to start the sub-agent, and nothing runs before the user allows it
 
 ### Requirement: The Copilot CLI's own user agents and skills do not reach chat sessions
-An agent in the user's Copilot CLI agents folder (`~/.copilot/agents/`) and a skill in its skills folder (`~/.copilot/skills/`) SHALL NOT be offered in a plugin chat session. The plugin SHALL pass the CLI agents only as data it read from agent notes.
+An agent in the Copilot CLI's user agents folder and a skill in its user skills folder SHALL NOT be offered in a plugin chat session. The plugin SHALL pass the CLI agents only as data it read from agent notes.
 
 #### Scenario: A user-level agent and skill
-- **GIVEN** an agent file in `~/.copilot/agents/` and a skill in `~/.copilot/skills/`
+- **GIVEN** an agent file in the Copilot CLI's user agents folder and a skill in its user skills folder
 - **WHEN** the plugin creates a chat session
 - **THEN** the session lists neither of them
 
+### Requirement: The Agents section lists the agent notes
+The "Agents" section SHALL list the agent notes of `<Kinetic folder>/agents/` as a new chat session would get them, read again each time the section is shown: each valid agent as a link with its name, tools and model, each invalid note as a link with its reason. A missing agents folder SHALL show as one line, not as an error. The section SHALL store no setting.
+
+#### Scenario: Valid and invalid notes
+- **GIVEN** a valid `Kinetic/agents/Researcher.agent.md` with `tools: [read, search]` and `model: gpt-5`, `Kinetic/agents/Draft.md` without `tools`, and `Kinetic/agents/Broken.md` whose frontmatter cannot be read
+- **WHEN** the user opens the settings tab
+- **THEN** the section lists `Researcher` with the name `researcher`, the tools `vault_read_note`, `vault_list_folder`, `vault_search_notes` and the model `gpt-5`
+- **AND** `Draft` with the reason that it has no `tools` list, and `Broken` with the reason that its frontmatter could not be read
+
+#### Scenario: A model not in the list
+- **GIVEN** a valid agent note whose `model` the known model list does not offer
+- **WHEN** the user opens the settings tab
+- **THEN** the section shows the agent's model with a mark that it is not in the model list
+
+#### Scenario: A link opens the note
+- **WHEN** the user clicks an agent note's link in the section
+- **THEN** the note opens in the editor
+- **AND** the link shows the note's shortest unique label, never a path or `.md`
+
+#### Scenario: No agents folder yet
+- **GIVEN** the vault has no folder `Kinetic/agents`
+- **WHEN** the user opens the settings tab
+- **THEN** the section says that `Kinetic/agents/` does not exist yet, and shows "New agent"
+
+#### Scenario: A changed note
+- **GIVEN** the settings tab is open
+- **WHEN** the user edits an agent note so that it becomes invalid and shows the tab again
+- **THEN** the section lists the note with its new reason
+
+### Requirement: New agent creates an agent note from a template
+One button "New agent" in the "Agents" section, the only button there in the call-to-action style, and the command "New agent" SHALL create `<Kinetic folder>/agents/New agent.md`, or the next free `New agent <n>.md`, with its folders, from a template that is a valid agent note whose properties Obsidian can show, and open it.
+
+#### Scenario: The first agent note
+- **GIVEN** `Kinetic/agents/` does not exist
+- **WHEN** the user clicks "New agent"
+- **THEN** the folders are created, `Kinetic/agents/New agent.md` is created and opens in the editor
+- **AND** the note has a quoted `description`, a `tools` block list and a body, and the section lists it as valid
+- **AND** the log has one `custom-agents` info line naming the new note's path
+
+#### Scenario: The name is taken
+- **GIVEN** `Kinetic/agents/New agent.md` exists
+- **WHEN** the user runs the command "New agent"
+- **THEN** `Kinetic/agents/New agent 1.md` is created and opens, and the existing note is unchanged
+
+#### Scenario: Button style
+- **WHEN** the user opens the settings tab
+- **THEN** "New agent" is the only button in the "Agents" section and uses the call-to-action style
+
 ### Requirement: Agent notes are logged by path and name, never by text
-The plugin SHALL log from `custom-agents`: each reload at debug (event, path), each invalid note at warn (path, reason) once per version of the note, each dropped tool or ignored field at warn (path, name), and a note that cannot be read at error (path, error). No line SHALL hold a note's text, prompt or description.
+The plugin SHALL log from `custom-agents`: each reload at debug (event, path); each invalid note at warn (path, reason), once per version of the note; each dropped tool, ignored field, missing description or model the known model list does not offer at warn (path, name or model id); an unreadable note at error (path, error); a note "New agent" created at info (path), or failed to create at error (folder, error). No line SHALL hold a note's text, prompt or description.
 
 #### Scenario: An invalid note is warned once
 - **GIVEN** "Log level" is warn

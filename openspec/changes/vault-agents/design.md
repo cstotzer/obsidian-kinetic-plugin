@@ -25,10 +25,11 @@ See proposal.md (Why). Today, on `main` at `f832b3a` (0.2.1):
 | vault-tools: the `kinetic folder` rule refuses `Kinetic/agents/…` (unchanged) | `scope.ts:152` | — | `tests/vault-read-tools.test.cjs:476`; task 1.1 adds list and search of `Kinetic/agents` if missing |
 | SDK mapping of sub-agents (ADR 0024) | `copilot-runtime.ts:568` | adds `model`, `infer`; still no `modelPolicy`, never `null` tools | `tests/sdk-copilot-runtime.test.cjs:960`–`:1004`; task 4.1 |
 | plugin-settings: sections in a fixed order (MODIFIED) | `main.ts:94`, `tab-sections.ts` | new section at order 245 | `tests/settings-tab-sections.test.cjs`; task 5.1 |
+| custom-agents: `infer: false` passes the agent with delegation turned off (new) | the SDK documents `infer` (default `true`); what CLI 1.0.123 does with `false` is not observed | `agentsConfig` maps `infer: false` | task 4.3 records, signed in, whether the CLI then leaves the agent out of what the main agent may delegate to (gate P F4) |
 
 ### Evidence: the `~/.copilot/` probe (pick 2), run during PROPOSE
 
-`tests-integration/user-config-probe.test.cjs` (committed with this proposal) writes `~/.copilot/agents/kinetic-probe-<token>.agent.md` and `~/.copilot/skills/kinetic-probe-skill-<token>/SKILL.md`, starts the CLI through `SdkCopilotRuntime` with the plugin's own session config, lists `rpc.agent.list({ includeBuiltInAgents: true })` and `rpc.skills.list()`, and removes both files. No prompt is sent.
+The spec names them "the Copilot CLI's user agents folder" and "user skills folder" (gate P F3); they are `~/.copilot/agents/` and `~/.copilot/skills/` on macOS and Linux, `%USERPROFILE%\.copilot\agents\` and `%USERPROFILE%\.copilot\skills\` on Windows. `tests-integration/user-config-probe.test.cjs` (committed with this proposal) writes `~/.copilot/agents/kinetic-probe-<token>.agent.md` and `~/.copilot/skills/kinetic-probe-skill-<token>/SKILL.md`, starts the CLI through `SdkCopilotRuntime` with the plugin's own session config, lists `rpc.agent.list({ includeBuiltInAgents: true })` and `rpc.skills.list()`, and removes both files. No prompt is sent.
 
 | When | CLI | Result |
 | --- | --- | --- |
@@ -61,17 +62,19 @@ All fourteen picks of the BRIEF (`runs/vault-agents.md`, "Picks", refreshed 2026
 - **P3. Tool names. Accepted.** The map in Q6 and `agent-tool-map.ts`; only names `KnownTools` knows.
 - **P4. Validity. Accepted.** The list in the spec; `tools: []` valid; `description` optional with a warning.
 - **P5. Fields and prompt. Accepted.** `name`, `description`, `tools`, `model` (text, SDK default policy "preferred"; a model not in the catalog is a warning), `infer`; prompt = body without frontmatter, trimmed, plus `CHAT_NOTE_LINKS_INSTRUCTION`; ignored fields warn once per note; never `null` tools.
-- **P6. When agents apply. Accepted.** Registry rebuilt on watcher batches; new and resumed sessions get the current valid agents; open sessions keep theirs; reached by delegation through the `task` card until A4; `infer: false` passed but not offered.
+- **P6. When agents apply. Accepted.** Registry rebuilt on watcher batches; new and resumed sessions get the current valid agents; open sessions are not changed by this change (known gap "An open conversation keeps its agents after a note changes, with no marker", not a rule: gate P F1); reached by delegation through the `task` card until A4; `infer: false` passed with delegation turned off.
 - **P7. Settings and command. Accepted.** Section "Agents" after "Kinetic folder", read-only, one call-to-action "New agent", command "New agent", template in Q4; no stored setting.
 - **P8. Parser and watcher. Accepted.** Pure parser in core; `VaultPort.frontmatter(text)`; flat-line fallback; a new `watch(isAgentPath, …)` subscriber, no watcher change.
 - **P9. Libraries. Accepted.** None (below).
 - **P10. Logging. Accepted.** Log points table below.
-- **P11. ADR and spec. Accepted.** ADR 0043 Proposed; new spec `custom-agents`; `plugin-settings` and `chat-session` deltas.
-- **P12. Size. Accepted.** One change, 14 tasks (tasks.md), so no split.
+- **P11. ADR and spec. Accepted.** ADR 0043 (Proposed in PROPOSE, accepted by Christoph on 2026-12-09 (gate P)); new spec `custom-agents` (with the Agents section and "New agent", gate P F2); `plugin-settings` delta for the section order only, and the `chat-session` delta.
+- **P12. Size. Accepted.** One change, 13 tasks (tasks.md), so no split.
 - **P13. Checks. Accepted.** Integration in task 4.3, UI checks in task 6.2.
 - **P14. Known gaps. Accepted.** proposal.md, Known gaps.
 
-### Q1. Name rules — Proposed
+### Q1. Name rules — Accepted
+
+Option A, accepted by Christoph on 2026-12-09 (gate P): Christoph, 17:43:47Z, "Q1 A" (message `cmsg_01JFeYtwwdns7gBVg3jASaW55bGuksaYqKVEbujFTU8ibi`).
 
 - **Source.** `name` from the frontmatter when it is a non-empty string, else the note's title: the file name without `.md`, and without a final `.agent` (`Reviewer.agent.md` → `Reviewer`).
 - **Display name.** The `name` as typed, else the title (`Wiki keeper`).
@@ -81,7 +84,9 @@ All fourteen picks of the BRIEF (`runs/vault-agents.md`, "Picks", refreshed 2026
 
 Why not let the CLI decide clashes: a duplicate in `agents.definitions` has no documented outcome, and the user would not see which note lost.
 
-### Q2. Registry shape — Proposed
+### Q2. Registry shape — Accepted
+
+As proposed, accepted by Christoph on 2026-12-09 (gate P): Christoph asked to go through the important decisions only (17:41:23Z, message `cmsg_01JFeYtwwdns7gBVg3jASaW5SpJhN65yNsWBDnA5EA4Cja`); the review named Q2–Q5 to be accepted as proposed unless he objected, and he did not.
 
 `AgentRegistry` (`src/core/custom-agents/registry.ts`), one per plugin, built in `main.ts`:
 
@@ -91,7 +96,9 @@ Why not let the CLI decide clashes: a duplicate in `agents.definitions` has no d
 - **Output**: `snapshot()` (sync), `settled(): Promise<void>` (resolves when no reload is running or queued), `onChange(listener)` (the settings section and tests). Reload errors never reject: a read error makes that note invalid ("could not be read") and logs once.
 - **Sessions wait**: `openSession()` and the rewind resume await `settled()` next to the instruction read, so a session opened right after a note changed (inside the watcher's 300 ms debounce plus the pass) or right after load still gets the current agents. The wait ends on abort like the instruction read.
 
-### Q3. Where the session's agent fields go — Proposed
+### Q3. Where the session's agent fields go — Accepted
+
+As proposed, accepted by Christoph on 2026-12-09 (gate P) (as Q2).
 
 The `chat-session` "Session created" line (`session-manager.ts` `register()`), as the spec delta says:
 
@@ -101,7 +108,9 @@ The `chat-session` "Session created" line (`session-manager.ts` `register()`), a
 
 The registry's own lines carry paths and reasons; the session line carries names and counts only.
 
-### Q4. The section's content — Proposed
+### Q4. The section's content — Accepted
+
+As proposed, accepted by Christoph on 2026-12-09 (gate P) (as Q2).
 
 `src/ui/settings/agents-section.ts`, heading "Agents", order 245:
 
@@ -136,7 +145,9 @@ You are a … Describe how the agent works, what it may and may not do, and how 
 
 `name` is left out so the note's title is the name: renaming the note renames the agent. `newAgentNotePath(folder, exists)` gives `New agent.md`, else `New agent 1.md`, `New agent 2.md`, … as `newInstructionsNotePath` does.
 
-### Q5. Names — Proposed
+### Q5. Names — Accepted
+
+As proposed, accepted by Christoph on 2026-12-09 (gate P) (as Q2).
 
 | Kind | Name |
 | --- | --- |
@@ -155,7 +166,9 @@ You are a … Describe how the agent works, what it may and may not do, and how 
 | Plugin | `plugin.agents` (`AgentRegistry`), `plugin.newAgentNote()` |
 | Log source | `custom-agents` |
 
-### Q6. The session filter for an agent's tools — Proposed (new)
+### Q6. The session filter for an agent's tools — Accepted
+
+Option A, accepted by Christoph on 2026-12-09 (gate P): Christoph, 17:42:38Z, "Q6 A" (message `cmsg_01JFeYtwwdns7gBVg3jASaW53udcRxLCpHP5nMPbdBddG4`).
 
 Pick 3 says an agent's list is "never wider than the session filter". The tool map works without a session: its result is the vault tool names it maps to plus the built-in names it keeps (from `CHAT_BUILTIN_TOOL_NAMES`, passed in from `main.ts` so core does not import the adapter). Then, per session, `sessionOptions()` intersects each note agent's tools with what that session offers: its plugin tool names (without the write tools while "Agents can change notes" is off) and the built-in names. What the intersection removes goes into the session line (Q3). An agent left with no tools in that session is still passed with `tools: []` (it can still answer from its prompt), never dropped and never with `null`.
 
@@ -184,7 +197,7 @@ Platforms: nothing differs by OS. Paths are vault paths with `/`; the code-point
 
 ### ADR
 
-[ADR 0043](../../../docs/adr/0043-agent-notes-format-validity-and-tool-names.md) "Agent notes: format, validity and tool names" — **Proposed**, accepted only at gate P. It extends ADR 0024 (as data, tool ceiling, never `null`) and ADR 0042 (the folder). The names, the reserved list and the reason texts stay in this design; the ADR holds what A2, A4, A5 and A9 must keep.
+[ADR 0043](../../../docs/adr/0043-agent-notes-format-validity-and-tool-names.md) "Agent notes: format, validity and tool names" — **Accepted**, accepted by Christoph on 2026-12-09 (gate P): Christoph, 17:44:28Z, "ADR A" (message `cmsg_01JFeYtwwdns7gBVg3jASaW5GWEfK911TaVbatEnRsurWa`), with Decision 7 reworded as gate P F1 asked (this change gives the agents to new and resumed sessions and does not change open ones; not a rule that open sessions keep theirs). It extends ADR 0024 (as data, tool ceiling, never `null`) and ADR 0042 (the folder). The names, the reserved list and the reason texts stay in this design; the ADR holds what A2, A4, A5 and A9 must keep.
 
 ### Libraries considered
 
@@ -199,10 +212,14 @@ None new (pick 9). Obsidian's `parseYaml` and `getFrontMatterInfo` through the v
 | `custom-agents` | warn | "Agent note tool dropped": path, the tool name as typed; "Agent note field ignored": path, field name; "Agent note has no description": path; "Agent note model not offered": path, model id — once per note version | names only, never values except the model id | `agent-note.ts` / `agent-tool-map.ts` produce the warnings, the registry logs them for a new version |
 | `custom-agents` | error | "Agent note could not be read": path, the error as details | redaction sees the error's keys | `registry.ts`, where the read error is translated |
 | `chat-session` | debug | "Session created": `agents`, `invalidAgents`, `agentToolsRemoved` added (Q3) | names and counts | `session-manager.ts` `register()` |
-| `plugin-settings` | info | "Agent note created": path | path only | `main.ts` `newAgentNote()`, as "New instructions note" |
-| `plugin-settings` | error | "A new agent note could not be created": folder, the error as details; a Notice for the user | — | `main.ts` `newAgentNote()` |
+| `custom-agents` | info | "Agent note created": path | path only | `main.ts` `newAgentNote()`, as "New instructions note" (logs through `logger.forSource('custom-agents')`, gate P F2) |
+| `custom-agents` | error | "A new agent note could not be created": folder, the error as details; a Notice for the user | — | `main.ts` `newAgentNote()` |
 
 No line holds a note's body, prompt or description. Each gets a recording-Log test (tasks 2.2, 3.2, 4.2, 5.2).
+
+## Open Questions
+
+None left. Q1 and Q6 and ADR 0043 were accepted by Christoph at gate P, and Q2–Q5 as proposed (2026-12-09).
 
 ## Risks / Trade-offs
 
@@ -219,4 +236,4 @@ No stored setting, no migration. A vault without `Kinetic/agents/` behaves as to
 
 ## Integration result
 
-Done in PROPOSE: the probe (above). Planned for APPLY (task 4.3), signed in: in `tests-integration/tool-permissions.test.cjs`, "a note agent's tool list does not widen the chat filter" (an agent built by the registry from a note with `tools: [view, bash, read]` starts through the `task` card, starts no file or shell built-in, and its `vault_read_note` call is not denied as unknown; the file's `afterEach` already fails on any unknown-tool warning); in a new `tests-integration/vault-agents.test.cjs`, "a note agent with `model` starts" (listed model and unknown id, recorded); the probe case kept.
+Done in PROPOSE: the probe (above). Planned for APPLY (task 4.3), signed in: in `tests-integration/tool-permissions.test.cjs`, "a note agent's tool list does not widen the chat filter" (an agent built by the registry from a note with `tools: [view, bash, read]` starts through the `task` card, starts no file or shell built-in, and its `vault_read_note` call is not denied as unknown; the file's `afterEach` already fails on any unknown-tool warning); in a new `tests-integration/vault-agents.test.cjs`, "a note agent with `model` starts" (listed model and unknown id, recorded) and "a note agent with `infer: false`" (recorded: whether the CLI leaves it out of what the main agent may delegate to); the probe case kept.
