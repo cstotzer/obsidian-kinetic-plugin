@@ -2032,3 +2032,28 @@ test('note agents: a write tool in a note agent\'s list is the session\'s one to
     assert.equal(same[0], tools.find((tool) => tool.name === name), `${name} is the plugin's own object`);
   }
 });
+
+test('note agents: a note agent\'s write tool is the session\'s, so it is refused outside "Writable folders" and adds no review (writable-folders 2.5)', async () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const vault = fakeVault({ notes: { 'Wiki/test/raw/Source.md': 'Status: draft\n', 'Wiki/test/pages/Topic.md': 'Status: draft\n' } });
+  const { logger } = recordingLogger();
+  const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [], vaultWritableFolders: ['Wiki/test/pages'] };
+  const vaultTools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
+  vaultTools.reviews.bind('a1', 'conv', 't1');
+  vaultTools.reviews.bind('a2', 'conv', 't1');
+  const writer = noteAgent('writer', ['vault_read_note', 'vault_edit_note']);
+  const { manager, runtime } = setup({ agents: () => [writer], tools: () => vaultTools.tools(), agentBuiltinTools: BUILTINS });
+  await manager.getOrCreateSession(thread('writable'));
+  const [options] = runtime.created;
+  assert.deepEqual(options.agents[0].tools, ['vault_read_note', 'vault_edit_note']);
+  const editTool = options.tools.find((tool) => tool.name === 'vault_edit_note');
+  const refused = await editTool.handler({ path: 'Wiki/test/raw/Source.md', old_text: 'Status: draft', new_text: 'Status: final' }, { toolCallId: 'a1' });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.reason, 'refused: writable');
+  assert.equal(vault.textOf('Wiki/test/raw/Source.md'), 'Status: draft\n');
+  assert.deepEqual(vaultTools.reviews.list('conv'), []);
+  const applied = await editTool.handler({ path: 'Wiki/test/pages/Topic.md', old_text: 'Status: draft', new_text: 'Status: final' }, { toolCallId: 'a2' });
+  assert.equal(applied.ok, true);
+  assert.deepEqual(vaultTools.reviews.list('conv').map((r) => r.path), ['Wiki/test/pages/Topic.md']);
+});
