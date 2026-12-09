@@ -413,3 +413,10 @@ test('list: notes show as full-folder links, folders stay as paths; the descript
   assert.match(list.description, /folders as full vault paths ending in `\/`/);
   assert.ok(!/\.md/.test(list.description), list.description);
 });
+
+test('baseline: a root listing with the config folder, .trash and an ordinary folder side by side lists only the ordinary one (instruction-notes 1.1)', async () => {
+  const vault = fakeVault({ notes: { '.obsidian/n.md': '', '.trash/t.md': '', 'Projects/p.md': '' } });
+  const { list, entries } = setup({ vault });
+  assert.equal((await list.handler({}, { toolCallId: 'c' })).text, '/\nProjects/');
+  assert.deepEqual(entries.filter((e) => e.level === 'warn'), [], 'a hidden child is left out without a log line');
+});

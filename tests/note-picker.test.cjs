@@ -296,3 +296,12 @@ test('headings of an accepted note list its own headings with a same-named note 
     assert.deepEqual(picker.headings(option.link, '').map((h) => h.heading), [expected]);
   }
 });
+
+test('baseline: with the real VaultTools.canRead a note outside "Allowed folders" is not offered (instruction-notes 1.1)', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const vault = fakeVault({ notes: md('Projects/Plan.md', 'Journal/Day.md') });
+  const rec = recordingLogger();
+  const tools = new VaultTools({ port: vault, log: rec.logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: ['Projects'] }) });
+  const { picker } = setup({ notes: md('Projects/Plan.md', 'Journal/Day.md'), scope: (p) => tools.canReadNote(p) });
+  assert.deepEqual(paths(picker.notes('')), ['Projects/Plan.md']);
+});
