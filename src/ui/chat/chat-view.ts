@@ -33,6 +33,7 @@ import { CommandRegistry } from '../../core/commands/registry';
 import { pluginCommandSource } from '../../core/commands/plugin-commands';
 import type { CommandMenuDeps } from './command-menu';
 import { AgentPicker } from './agent-picker';
+import { CHAT_AGENT_NAME, agentModel, resolveSelection } from '../../core/custom-agents/selection';
 
 export const VIEW_TYPE_COPILOT_CHAT = 'kinetic-chat';
 
@@ -182,6 +183,7 @@ export class CopilotChatView extends ItemView {
       sessions: () => this.sessionManager,
       app: () => this.app,
       defaultModel: () => this.defaultChatModel(),
+      newConversation: () => this.newConversationAgent(),
       modelName: (id) => this.modelName(id),
       shown: (thread) => {
         this.messageList.renderAll();
@@ -731,6 +733,21 @@ export class CopilotChatView extends ItemView {
    */
   resetSessions(cause: 'unload' | 'restart'): Promise<void> {
     return this.endSessions(cause);
+  }
+
+  /**
+   * "Default agent" for a new conversation (agent-picker, design.md Q4, Q6): the agent when it is valid, with its offered
+   * `model` as the conversation's model; a default that is gone or invalid starts with "Chat", silently.
+   */
+  private newConversationAgent(): { agent?: string; model?: string } {
+    const wanted = this.host.chatSession().defaultAgent;
+    const agents = this.host.customAgents();
+    if (wanted === CHAT_AGENT_NAME || !agents) return {};
+    const resolved = resolveSelection(wanted, agents.snapshot());
+    if (resolved.fallback !== undefined || !resolved.agent.definition) return {};
+    const models = this.host.models();
+    const rule = agentModel(resolved.agent.definition, models.length > 0 ? models.map((model) => model.id) : null);
+    return { agent: resolved.agent.name, ...('locked' in rule ? { model: rule.locked } : {}) };
   }
 
   /** "Default chat model" (chat-session), read when needed so a change applies to the next conversation. */

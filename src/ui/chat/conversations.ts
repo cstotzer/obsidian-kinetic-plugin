@@ -22,6 +22,8 @@ export interface ConversationsDeps {
   app(): App;
   /** "Default chat model" for a new conversation. */
   defaultModel(): string;
+  /** What a new conversation starts with (agent-picker): its agent, and the model that follows an agent with an offered `model`. */
+  newConversation(): { agent?: string; model?: string };
   /** The model's name from the catalog, else its id. */
   modelName(id: string): string;
   /** `thread` is now this view's: shows its messages, model, todos, status line and chips, in that order. */
@@ -87,6 +89,7 @@ export class Conversations {
       model: this.deps.defaultModel(),
       created: Date.now(),
       updated: Date.now(),
+      ...this.deps.newConversation(),
     };
     this.deps.data().threads.push(thread);
     this.show(thread);

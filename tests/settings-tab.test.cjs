@@ -122,7 +122,7 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
     'Status', 'Reconnect', 'Use custom CLI path', 'Path to Copilot executable',
     'Use login shell environment', 'Extra PATH entries', 'Environment variables', 'Model catalog',
   ]);
-  assert.deepEqual(under('Chat'), ['Default chat model']);
+  assert.deepEqual(under('Chat'), ['Default chat model', 'Default agent']);
   assert.deepEqual(under('Conversations'), ['Delete conversations after']);
   // VERIFY-3 (instruction-notes 6.7): the notes list is a setting of its own, so it sits in a card.
   assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'Instruction notes', 'New instructions note']);
@@ -1161,4 +1161,53 @@ test('Agents: a note that cannot be created shows a notice and logs an error on 
   assert.deepEqual(opened, []);
   assert.deepEqual(notices, ['Kinetic could not create the agent note. See the log for details.']);
   assert.equal(plugin.logged.filter((e) => e.source === 'custom-agents' && e.level === 'error' && /could not be created/.test(e.text)).length, 1);
+});
+
+
+// ── agent-picker 4.2: "Default agent" ─────────────────────────────────────────
+
+const pickNote = (name, displayName, extra = {}) => ({ status: 'valid', path: `Kinetic/agents/${displayName}.md`, title: displayName, definition: { name, displayName, description: 'd', prompt: 'p', tools: ['vault_read_note'], ...extra }, dropped: [], warnings: [] });
+const withAgents = (plugin, valid) => { plugin.agents.snapshot = () => ({ all: valid, valid, invalid: [] }); };
+
+test('Default agent sits under Default chat model, lists Chat and the valid agents, and a gone default shows as missing (agent-picker 4.2)', async () => {
+  const { plugin } = await loadPlugin({ defaultAgent: 'vanished' });
+  plugin.availableModels = models;
+  withAgents(plugin, [pickNote('researcher', 'Researcher'), pickNote('reviewer', 'Reviewer')]);
+  openTab(plugin);
+  const field = dropdown('Default agent');
+  assert.deepEqual(field.options.map((o) => [o.value, o.label ?? o.text]), [['chat', 'Chat'], ['researcher', 'Researcher'], ['reviewer', 'Reviewer'], ['vanished', 'vanished (missing)']]);
+  assert.equal(field.value, 'vanished');
+});
+
+test('Default agent: a fresh install shows Chat, and a pick is saved (agent-picker 4.2)', async () => {
+  const { plugin, file } = await loadPlugin({});
+  withAgents(plugin, [pickNote('researcher', 'Researcher')]);
+  openTab(plugin);
+  assert.equal(dropdown('Default agent').value, 'chat');
+  await dropdown('Default agent').handler('researcher');
+  assert.equal(file.data.defaultAgent, 'researcher');
+});
+
+test('a new conversation starts with the default agent and its offered model; a gone default starts with Chat without a notice (agent-picker 4.2)', async () => {
+  const { plugin } = await loadPlugin({ defaultAgent: 'reviewer' });
+  plugin.availableModels = models;
+  withAgents(plugin, [pickNote('reviewer', 'Reviewer', { model: 'gpt-x' }), pickNote('researcher', 'Researcher')]);
+  const chat = new CopilotChatView({}, plugin.chatViewHost());
+  Object.assign(chat, { messagesContainer: { toggleClass() {}, empty() {}, appendChild() {} }, messageViews: new Map(), modelSelect: null });
+  await chat.loadSettings();
+  chat.conversations.createNew();
+  await settle();
+  const first = chat.conversations.current();
+  assert.equal(first.agent, 'reviewer');
+  assert.equal(first.model, 'gpt-x', 'the agent\'s offered model');
+  // The default goes away: a new conversation is "Chat", with the default model.
+  withAgents(plugin, [pickNote('researcher', 'Researcher')]);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  first.messages.push({ id: 'm', role: 'user', content: 'x', timestamp: 1 });
+  chat.conversations.createNew();
+  await settle();
+  const second = chat.conversations.current();
+  assert.notEqual(second.id, first.id);
+  assert.equal('agent' in second, false);
+  assert.equal(second.model, 'auto');
 });

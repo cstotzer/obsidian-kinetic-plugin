@@ -57,6 +57,7 @@ function setup({ threads = [thread('t1')], current = 't1', elsewhere = false } =
     sessions: () => sessions,
     app: () => ({}),
     defaultModel: () => 'auto',
+    newConversation: () => ({}),
     modelName: (id) => id,
     shown: (t) => calls.push(`shown ${t.id}`),
     takeBackQueue: (trigger) => calls.push(`takeBack ${trigger}`),
