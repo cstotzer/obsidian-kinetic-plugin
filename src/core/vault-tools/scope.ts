@@ -51,7 +51,7 @@ function normalized(raw: string, normalize: (path: string) => string): string {
 }
 
 /** Rules 2–6 for a raw path: the refusal, or the normalized path. */
-function checkLocation(raw: string, normalize: (path: string) => string, configDir: string):
+export function checkLocation(raw: string, normalize: (path: string) => string, configDir: string):
   | { ok: true; path: string }
   | { ok: false; rule: ScopeRule; message: string } {
   if (isAbsolute(raw)) return { ok: false, rule: 'absolute', message: OUTSIDE };

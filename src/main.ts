@@ -18,6 +18,8 @@ import { chatSection } from './core/chat/settings';
 import { readInstructionsNote, type InstructionsNote } from './core/chat-session/instructions-note';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
+import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
+import { KineticFolder } from './core/kinetic-folder/folder';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
 import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
@@ -77,6 +79,7 @@ const SETTINGS_SECTIONS = {
   runtime: runtimeSection,
   chatSession: chatSessionSection,
   conversationHistory: conversationRetentionSection,
+  kineticFolder: kineticFolderSection,
   vaultTools: vaultToolsSection,
   actions: actionsSection,
   chat: chatSection,
@@ -90,6 +93,7 @@ export type PluginSettings = {
   runtime: RuntimeSettings;
   chatSession: ChatSessionSettings;
   conversationHistory: ConversationRetentionSettings;
+  kineticFolder: KineticFolderSettings;
   vaultTools: VaultToolsSettings;
   actions: ActionSettings;
   chat: ChatOptions;
@@ -141,6 +145,7 @@ export default class CopilotPlugin extends Plugin {
   /** The vault tools of chat sessions (vault-tools); null before onload(). */
   vaultTools: VaultTools | null = null;
   private obsidianVault?: ObsidianVault;
+  private kineticFolderInstance?: KineticFolder;
   private noteNameIndex?: NoteNameIndex;
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
@@ -222,6 +227,18 @@ export default class CopilotPlugin extends Plugin {
     }));
   }
 
+  /**
+   * The Kinetic folder that applies now (instruction-notes, ADR 0042): the setting, or `Kinetic` when its value
+   * is invalid (warned once per distinct value). Every capability reads the folder through this.
+   */
+  kineticFolder(): string {
+    return (this.kineticFolderInstance ??= new KineticFolder({
+      read: () => this.settingsStore.get('kineticFolder').kineticFolder,
+      vault: this.vaultPort,
+      log: this.logger.forSource('plugin-settings'),
+    })).get();
+  }
+
   /** The root `AGENTS` note's instructions (vault-instructions-note): through the vault port, so the vault tools' settings do not apply. */
   instructionsNote(): Promise<InstructionsNote | null> {
     return readInstructionsNote(this.vaultPort, this.logger.forSource('chat-session'));
@@ -261,6 +278,9 @@ export default class CopilotPlugin extends Plugin {
     // "Environment variables" live in Obsidian's secret storage, not in data.json.
     this.useSecretStore(new ObsidianSecretStore(this.app));
     this.startVaultTools();
+    // An invalid "Kinetic folder" warns when the plugin loads and on each change (instruction-notes, ADR 0042).
+    this.kineticFolder();
+    this.settingsStore.subscribe('kineticFolder', () => { this.kineticFolder(); });
     // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
     for (const event of ['create', 'delete', 'rename'] as const) {
       this.registerEvent(this.app.vault.on(event as 'rename', (file?: TAbstractFile, oldPath?: string) => {
