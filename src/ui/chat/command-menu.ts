@@ -30,6 +30,9 @@ export const COMMAND_TAG_CLASS = 'kinetic-command-tag';
 /** Each command row's match, so a renderer and the keymap know whose row it is. */
 const commandRows = new WeakMap<Completion, CommandMatch>();
 
+/** Each argument row's label (agent-picker: an agent's display name), shown in the description slot: Obsidian hides CodeMirror's `detail`. */
+const argumentRows = new WeakMap<Completion, string>();
+
 /** The match behind a row, or undefined for a row of another source. */
 export function commandRowOf(completion: Completion | null | undefined): CommandMatch | undefined {
   return completion ? commandRows.get(completion) : undefined;
@@ -50,10 +53,13 @@ function span(view: EditorView, cls: string, text: string): Node {
   return el;
 }
 
-/** The description, or the reason in its place on a dimmed row. */
+/** The description, or the reason in its place on a dimmed row; an argument row's label. */
 export function renderCommandDescription(completion: Completion, _state: unknown, view: EditorView): Node | null {
   const match = commandRows.get(completion);
-  if (!match) return null;
+  if (!match) {
+    const label = argumentRows.get(completion);
+    return label === undefined ? null : span(view, COMMAND_DESCRIPTION_CLASS, label);
+  }
   return span(view, COMMAND_DESCRIPTION_CLASS, match.availability.ok ? match.command.description : match.availability.reason);
 }
 
@@ -110,7 +116,11 @@ function argumentResult(deps: CommandMenuDeps, context: CompletionContext): Comp
   const command = deps.registry.find(query.name);
   const rows = command?.argumentCompletions?.(query.typed) ?? [];
   if (rows.length === 0) return null;
-  const options = rows.map((row): Completion => ({ label: row.value, detail: ` ${row.label}`, apply: acceptArgument(row.value) }));
+  const options = rows.map((row): Completion => {
+    const completion: Completion = { label: row.value, apply: acceptArgument(row.value) };
+    argumentRows.set(completion, row.label);
+    return completion;
+  });
   return { from: query.from, to: query.to, options, filter: false };
 }
 

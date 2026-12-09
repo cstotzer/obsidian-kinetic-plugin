@@ -195,3 +195,15 @@ test('menu: the argument rows do not appear in the note picker or past the first
   assert.equal(run(source, at('/agent re\nmore^^')), null);
   assert.equal(run(source, at('hello /agent re^^')), null);
 });
+
+test('menu: an argument row shows the display name in the description slot, not in the hidden detail (agent-picker VERIFY-1, 6.4)', () => {
+  const { source } = setup();
+  const row = run(source, at('/agent re^^')).options[0];
+  assert.equal(row.detail, undefined, 'Obsidian hides .cm-completionDetail');
+  const fake = { dom: { ownerDocument: { createElement: () => ({ className: '', textContent: '' }) } } };
+  const label = menu.renderCommandDescription(row, null, fake);
+  assert.equal(label.className, menu.COMMAND_DESCRIPTION_CLASS);
+  assert.equal(label.textContent.trim(), 'Researcher');
+  assert.equal(menu.renderCommandHint(row, null, fake), null);
+  assert.equal(menu.renderCommandTag(row, null, fake), null);
+});

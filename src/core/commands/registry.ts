@@ -53,12 +53,12 @@ export interface Command {
   source: CommandSourceId;
   whileBusy: WhileBusy;
   available(state: CommandState): Availability;
+  /** A notice for input the command cannot take; the runner then shows it and leaves the typed text (agent-picker). Null: fine. */
+  refuse?(input: string): string | null;
   /**
    * Rows offered while the caret is after `/<name> ` on the first line (agent-picker): the values the argument can
    * take that match what is typed, each with a label the row shows. Absent: the command offers none.
    */
-  /** A notice for input the command cannot take; the runner then shows it and leaves the typed text (agent-picker). Null: fine. */
-  refuse?(input: string): string | null;
   argumentCompletions?(partial: string): readonly ArgumentCompletion[];
   run(input: string, ctx: CommandContext): Promise<CommandResult>;
 }
