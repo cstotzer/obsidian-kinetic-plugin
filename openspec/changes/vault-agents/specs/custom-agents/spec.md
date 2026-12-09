@@ -177,7 +177,7 @@ The "Agents" section SHALL list the agent notes of `<Kinetic folder>/agents/` as
 #### Scenario: A link opens the note
 - **WHEN** the user clicks an agent note's link in the section
 - **THEN** the note opens in the editor
-- **AND** the link shows the note's shortest unique label without a final `.agent`, never a path or `.md`
+- **AND** the link shows the note's shortest unique label with a final `.agent` dropped, unless another note has that shorter label, never a path or `.md`
 
 #### Scenario: Two notes whose labels differ only by `.agent`
 - **GIVEN** both `Kinetic/agents/Researcher.md` and `Kinetic/agents/Researcher.agent.md` exist
