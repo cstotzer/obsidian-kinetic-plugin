@@ -4,8 +4,8 @@
 
 import { noteLink } from '../notes/note-identity';
 
-/** Which rule refused a path; `allowed` covers rules 8 and 9. */
-export type ScopeRule = 'type' | 'absolute' | 'parent' | 'config' | 'trash' | 'markdown' | 'kinetic folder' | 'allowed';
+/** Which rule refused a path; `allowed` covers rules 8 and 9; `writable` is the write tools' own rule (writable-folders, ADR 0045). */
+export type ScopeRule = 'type' | 'absolute' | 'parent' | 'config' | 'trash' | 'markdown' | 'kinetic folder' | 'allowed' | 'writable';
 
 /** Why an "Allowed folders" entry is ignored. */
 export type IgnoredReason = 'outside the vault' | 'config folder' | '.trash';
@@ -27,6 +27,18 @@ export interface EffectiveFolders {
   hadEntries: boolean;
   /** The setting holds an entry that is not in the Kinetic folder, valid or ignored: the rest of the vault is narrowed to `folders`. */
   hadOthers: boolean;
+}
+
+/** Why a "Writable folders" entry is ignored: as an allowed entry, or because the read scope does not open it fully. */
+export type WritableIgnoredReason = IgnoredReason | 'outside the allowed folders';
+
+/** "Writable folders" after checking against the read scope (writable-folders, ADR 0045). */
+export interface WritableFolders {
+  /** `null`: no entry, the write scope is the read scope. `[]` with entries: every entry is ignored, nothing is writable. */
+  folders: string[] | null;
+  ignored: { entry: string; reason: WritableIgnoredReason }[];
+  /** The setting holds at least one entry (valid or ignored). */
+  hadEntries: boolean;
 }
 
 export interface ScopeContext {
@@ -122,6 +134,56 @@ export function effectiveFolders(entries: readonly string[], ctx: Pick<ScopeCont
     }
   }
   return { folders, kinetic, ignored, hadEntries, hadOthers };
+}
+
+/**
+ * "Writable folders" as the write tools use them (ADR 0045). Each entry goes through the rules of an allowed entry
+ * (absolute, `..`, config folder, `.trash`, the root) and must then be a folder the read scope opens fully:
+ * an entry wider than the allowed folders, or in a part of the Kinetic folder that "Allowed folders" does not open,
+ * is ignored as "outside the allowed folders", never clipped. Kept entries are normalized and listed once.
+ */
+export function effectiveWritableFolders(entries: readonly string[], scope: ScopeContext): WritableFolders {
+  const folders: string[] = [];
+  const ignored: WritableFolders['ignored'] = [];
+  let hadEntries = false;
+  for (const raw of entries) {
+    const entry = raw.trim();
+    if (entry === '') continue;
+    hadEntries = true;
+    const located = checkLocation(entry, scope.normalize, scope.configDir);
+    if (!located.ok) {
+      ignored.push({ entry, reason: located.rule === 'config' ? 'config folder' : located.rule === 'trash' ? '.trash' : 'outside the vault' });
+    } else if (located.path === '') {
+      ignored.push({ entry, reason: 'outside the vault' });
+    } else {
+      const inRead = checkPath(located.path, 'folder', scope);
+      if (inRead.ok && inRead.access === 'full') {
+        if (!folders.includes(located.path)) folders.push(located.path);
+      } else {
+        ignored.push({ entry, reason: 'outside the allowed folders' });
+      }
+    }
+  }
+  return { folders: hadEntries ? folders : null, ignored, hadEntries };
+}
+
+/**
+ * The write scope for a note path that already passed `checkPath` (the read scope decides first). No entries
+ * passes; every entry ignored refuses everything; otherwise the note must lie in a writable folder. The message is
+ * a clause (no capital, no full stop), like `checkPath`'s.
+ */
+export function checkWritable(path: string, writable: WritableFolders): { ok: true } | { ok: false; rule: 'writable'; message: string } {
+  const { folders } = writable;
+  if (folders === null) return { ok: true };
+  if (folders.length === 0) {
+    return { ok: false, rule: 'writable', message: 'no folder is writable: every entry in "Writable folders" is ignored, so nothing was written' };
+  }
+  if (folders.some((folder) => isWithin(path, folder))) return { ok: true };
+  return {
+    ok: false,
+    rule: 'writable',
+    message: `${noteLink(path)} is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: ${folders.map((f) => `\`${f}\``).join(', ')}`,
+  };
 }
 
 /**

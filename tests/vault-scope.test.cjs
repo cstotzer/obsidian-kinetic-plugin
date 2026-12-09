@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { normalizePath } = require('./helpers/fake-vault.cjs');
 
-const { checkPath, effectiveFolders, isOnTheWay } = loadSource('core/vault-tools/scope.ts');
+const { checkPath, effectiveFolders, isOnTheWay, effectiveWritableFolders, checkWritable } = loadSource('core/vault-tools/scope.ts');
 
 const base = { normalize: normalizePath, configDir: '.obsidian', kineticFolder: 'Kinetic' };
 const ctx = (entries = []) => ({ ...base, allowed: effectiveFolders(entries, base) });
@@ -222,4 +222,88 @@ test('isOnTheWay counts the Kinetic entries', () => {
 
 test('the existing config-folder refusal is unchanged next to the Kinetic rule', () => {
   assert.equal(checkPath('.obsidian/app.json', 'note', ctx(['Kinetic/instructions'])).rule, 'config');
+});
+
+// ── writable-folders 2.2: the write scope (ADR 0045) ─────────────────────────
+
+const writableOf = (writable, allowed = []) => effectiveWritableFolders(writable, ctx(allowed));
+const ignoredOf = (writable, allowed = []) => writableOf(writable, allowed).ignored.map((i) => [i.entry, i.reason]);
+
+test('writable: no entries means the write scope is the read scope; every path passes', () => {
+  const w = writableOf([], ['Wiki']);
+  assert.deepEqual(w, { folders: null, ignored: [], hadEntries: false });
+  for (const path of ['Wiki/a.md', 'Wiki/raw/x.md']) assert.deepEqual(checkWritable(path, w), { ok: true });
+  assert.equal(writableOf(['', '   ']).folders, null, 'empty lines are no entries');
+});
+
+test('writable: a folder with all below it is writable; its siblings are not', () => {
+  const w = writableOf(['Wiki/test/pages'], ['Wiki/test']);
+  assert.deepEqual(w.folders, ['Wiki/test/pages']);
+  assert.deepEqual(checkWritable('Wiki/test/pages/Topic.md', w), { ok: true });
+  assert.deepEqual(checkWritable('Wiki/test/pages/sub/x.md', w), { ok: true });
+  const refused = checkWritable('Wiki/test/raw/x.md', w);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.rule, 'writable');
+  assert.equal(checkWritable('Wiki/test/pages2/x.md', w).ok, false, 'segment-wise, not a prefix');
+});
+
+test('writable: entries are checked like allowed entries and ignored with the same reasons', () => {
+  assert.deepEqual(ignoredOf(['../outside', '/abs', '.obsidian', '.trash/old', '.']), [
+    ['../outside', 'outside the vault'], ['/abs', 'outside the vault'], ['.obsidian', 'config folder'], ['.trash/old', '.trash'], ['.', 'outside the vault'],
+  ]);
+  assert.equal(writableOf(['../outside']).hadEntries, true);
+});
+
+test('writable: an entry outside the allowed folders is ignored ("outside the allowed folders")', () => {
+  const w = writableOf(['Wiki/test/pages', 'Archive'], ['Wiki']);
+  assert.deepEqual(w.folders, ['Wiki/test/pages']);
+  assert.deepEqual(w.ignored, [{ entry: 'Archive', reason: 'outside the allowed folders' }]);
+});
+
+test('writable: an entry wider than the allowed folders is ignored, not clipped (Q4)', () => {
+  const w = writableOf(['Wiki'], ['Wiki/a/pages']);
+  assert.deepEqual(w.ignored, [{ entry: 'Wiki', reason: 'outside the allowed folders' }]);
+  assert.deepEqual(w.folders, []);
+});
+
+test('writable: with empty "Allowed folders" any ordinary folder is kept', () => {
+  assert.deepEqual(writableOf(['Wiki/a/pages', 'Wiki/a/meta']).folders, ['Wiki/a/pages', 'Wiki/a/meta']);
+});
+
+test('writable: a Kinetic-folder entry counts only where "Allowed folders" opens that part (ADR 0042)', () => {
+  const opened = writableOf(['Kinetic/instructions', 'Kinetic/agents'], ['Projects', 'Kinetic/instructions']);
+  assert.deepEqual(opened.folders, ['Kinetic/instructions']);
+  assert.deepEqual(opened.ignored, [{ entry: 'Kinetic/agents', reason: 'outside the allowed folders' }]);
+  const closed = writableOf(['Kinetic/instructions']);
+  assert.deepEqual(closed.folders, []);
+  assert.deepEqual(closed.ignored, [{ entry: 'Kinetic/instructions', reason: 'outside the allowed folders' }]);
+  assert.deepEqual(writableOf(['Kinetic'], ['Kinetic/instructions']).ignored.map((i) => i.reason), ['outside the allowed folders'], 'the folder itself is only on the way');
+  assert.deepEqual(writableOf(['Kinetic/instructions/deep'], ['Kinetic/instructions']).folders, ['Kinetic/instructions/deep']);
+});
+
+test('writable: a trailing slash and Windows separators are normalized and duplicates kept once', () => {
+  assert.deepEqual(writableOf(['Wiki/pages/', 'Wiki\\pages', 'Wiki//pages']).folders, ['Wiki/pages']);
+});
+
+test('writable: every entry ignored means nothing is writable, with its own message', () => {
+  const w = writableOf(['Archive'], ['Wiki']);
+  assert.deepEqual(w.folders, []);
+  const refused = checkWritable('Wiki/test/pages/Topic.md', w);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.rule, 'writable');
+  assert.equal(refused.message, 'no folder is writable: every entry in "Writable folders" is ignored, so nothing was written');
+});
+
+test('writable: the refusal names the note as a link, says it stays readable, lists the folders in inline code and holds no .md', () => {
+  const w = writableOf(['Wiki/test/pages', 'Wiki/test/meta'], ['Wiki/test']);
+  const refused = checkWritable('Wiki/test/raw/Source.md', w);
+  assert.equal(refused.message,
+    '[[Wiki/test/raw/Source]] is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: `Wiki/test/pages`, `Wiki/test/meta`');
+  assert.ok(!refused.message.includes('.md'), refused.message);
+});
+
+test('writable: the read scope is unchanged by the write scope (reads never compute it)', () => {
+  const scope = ctx(['Wiki']);
+  assert.equal(checkPath('Wiki/test/raw/x.md', 'note', scope).ok, true);
+  assert.deepEqual(Object.keys(scope).sort(), ['allowed', 'configDir', 'kineticFolder', 'normalize']);
 });
