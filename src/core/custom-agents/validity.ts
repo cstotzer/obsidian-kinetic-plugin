@@ -35,7 +35,15 @@ export type InvalidReason =
   | { kind: 'unreadable-note' };
 
 export type NoteEvaluation =
-  | { status: 'invalid'; path: string; title: string; reason: InvalidReason }
+  | {
+      status: 'invalid';
+      path: string;
+      title: string;
+      reason: InvalidReason;
+      /** What the parse and the tool map found on the way, for the log: names only. Empty for a note that could not be read. */
+      dropped: string[];
+      warnings: AgentNoteWarning[];
+    }
   | {
       status: 'candidate';
       path: string;
@@ -65,17 +73,17 @@ export interface InvalidAgentNote {
 export type ResolvedAgentNote = ValidAgentNote | InvalidAgentNote;
 
 /** A note that could not be read at all (the registry's read error). */
-export const unreadableNote = (path: string, title: string): NoteEvaluation => ({ status: 'invalid', path, title, reason: { kind: 'unreadable-note' } });
+export const unreadableNote = (path: string, title: string): NoteEvaluation => ({ status: 'invalid', path, title, reason: { kind: 'unreadable-note' }, dropped: [], warnings: [] });
 
 /**
  * What one parsed note can be without looking at the others. The first fact that fails gives the reason, in the
  * spec's order: frontmatter, `tools`, tools left, prompt, name. `tools: []` is valid.
  */
 export function evaluateAgentNote(path: string, parsed: ParsedAgentNote, builtinTools: ReadonlySet<string>): NoteEvaluation {
-  const invalid = (reason: InvalidReason): NoteEvaluation => ({ status: 'invalid', path, title: parsed.title, reason });
-  if (!parsed.readable) return invalid({ kind: 'unreadable-frontmatter' });
+  if (!parsed.readable) return { status: 'invalid', path, title: parsed.title, reason: { kind: 'unreadable-frontmatter' }, dropped: [], warnings: [] };
+  const mapped = parsed.tools === null ? { tools: [] as string[], dropped: [] as string[] } : mapAgentTools(parsed.tools, builtinTools);
+  const invalid = (reason: InvalidReason): NoteEvaluation => ({ status: 'invalid', path, title: parsed.title, reason, dropped: mapped.dropped, warnings: parsed.warnings });
   if (parsed.tools === null) return invalid({ kind: 'no-tools' });
-  const mapped = mapAgentTools(parsed.tools, builtinTools);
   if (parsed.tools.length > 0 && mapped.tools.length === 0) return invalid({ kind: 'all-tools-dropped', dropped: mapped.dropped });
   if (parsed.body === '') return invalid({ kind: 'no-prompt' });
   const displayName = parsed.name ?? parsed.title;
