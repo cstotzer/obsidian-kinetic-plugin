@@ -28,6 +28,8 @@ import { NotePicker } from './core/notes/note-picker';
 import { effectiveFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
+import { ObsidianVaultWatcher } from './adapters/obsidian/vault-watcher';
+import type { VaultWatchPort } from './core/ports/vault-watch';
 import { ObsidianActiveNote, selectionLines } from './adapters/obsidian/active-note';
 import type { ActiveNotePort } from './core/ports/active-note';
 import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
@@ -146,6 +148,7 @@ export default class CopilotPlugin extends Plugin {
   vaultTools: VaultTools | null = null;
   private obsidianVault?: ObsidianVault;
   private kineticFolderInstance?: KineticFolder;
+  private vaultWatcherInstance?: ObsidianVaultWatcher;
   private noteNameIndex?: NoteNameIndex;
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
@@ -194,6 +197,14 @@ export default class CopilotPlugin extends Plugin {
       prepareFuzzy: (query) => this.vaultPort.prepareFuzzy(query),
       log: this.logger.forSource('chat-session'),
     }));
+  }
+
+  /**
+   * Changes to Markdown notes in batches, for the instruction notes (instruction-notes); custom agents (A3)
+   * add their own `watch()` for their folder. Registered once in `onload()`.
+   */
+  get vaultWatcher(): VaultWatchPort {
+    return (this.vaultWatcherInstance ??= new ObsidianVaultWatcher(this.app));
   }
 
   /** The vault behind the vault tools (vault-tools); reads Obsidian's vault only when used. */
@@ -294,6 +305,8 @@ export default class CopilotPlugin extends Plugin {
     // "Environment variables" live in Obsidian's secret storage, not in data.json.
     this.useSecretStore(new ObsidianSecretStore(this.app));
     this.startVaultTools();
+    this.vaultWatcherInstance ??= new ObsidianVaultWatcher(this.app);
+    this.vaultWatcherInstance.register(this);
     // An invalid "Kinetic folder" warns when the plugin loads and on each change (instruction-notes, ADR 0042).
     this.kineticFolder();
     this.settingsStore.subscribe('kineticFolder', () => { this.kineticFolder(); });
