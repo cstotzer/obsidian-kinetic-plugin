@@ -163,7 +163,7 @@ Accepted by Christoph on 2026-12-09 at gate V, after trying `0.4.0-beta.1`: he a
 | Case | Rule |
 | --- | --- |
 | Long name | `.kinetic-agent-picker-label`: one line (`white-space: nowrap`), `overflow: hidden`, `text-overflow: ellipsis`, `max-width: 120px` (below the model select's 160px, so the row keeps room for the model); font as the model select (`var(--font-ui-smaller)`, `var(--font-interface)`); a small gap after the icon (`var(--size-2-1)`) |
-| Narrow chat view | the label is hidden (`display: none`) and the icon stays when the chat view is narrower than **320px**: the chat view's root (`.kinetic-chat-view`) becomes a size container (`container-type: inline-size; container-name: kinetic-chat-view`) and `@container kinetic-chat-view (max-width: 320px)` hides the label. The tooltip and accessible name keep the full name in every case |
+| Narrow chat view | the label is hidden (`display: none`) and the icon stays when the chat view is narrower than **320px**: the model row (`.kinetic-chat-model-row`, 40px narrower than the chat view; not the view's root, whose layout containment would break the input's fixed-position tooltips) becomes a size container (`container-type: inline-size; container-name: kinetic-chat-view`) and `@container kinetic-chat-view (max-width: 280px)` hides the label (a 320px view). The tooltip and accessible name keep the full name in every case |
 | Turn running | the button is disabled as today and keeps the icon and the label (the disabled opacity applies to both) |
 | Names | every new class, container name and property starts with `kinetic-` (ADR 0040; `tests/css-prefix.test.cjs`) |
 
