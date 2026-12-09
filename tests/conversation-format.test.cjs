@@ -304,3 +304,34 @@ test('a system message without items is kept as stored', () => {
   const t = thread('1902', { messages: [message('s1', 'system', 'plain'), message('m1', 'user', 'hi')] });
   assert.deepEqual(parseConversation('1902', serializeConversation(t)), { thread: t });
 });
+
+// ── agent-picker 2.2: the selected agent and the marker ───────────────────────
+test('agent and agentSession round-trip; "Chat" is saved without the field (agent-picker)', () => {
+  const t = thread('1700', { agent: 'researcher', agentSession: 's-2', sessionIds: ['s-1', 's-2'] });
+  const parsed = parseConversation('1700', serializeConversation(t));
+  assert.deepEqual(parsed, { thread: t });
+  const plain = parseConversation('1701', serializeConversation(thread('1701')));
+  assert.equal('agent' in plain.thread, false);
+  assert.equal('agentSession' in plain.thread, false);
+});
+
+test('an older conversation loads as "Chat" without a marker; malformed fields are dropped (agent-picker)', () => {
+  const older = readThread(thread('1'));
+  assert.equal(older.agent, undefined);
+  assert.equal(older.agentSession, undefined);
+  for (const bad of [3, '', null, {}, ['x']]) {
+    const loaded = readThread(thread('1', { agent: bad, agentSession: bad }));
+    assert.equal('agent' in loaded, false, JSON.stringify(bad));
+    assert.equal('agentSession' in loaded, false, JSON.stringify(bad));
+  }
+  assert.equal('agent' in readThread(thread('1', { agent: 'chat' })), false, '"chat" is the absence');
+});
+
+test('a saved agent line round-trips and a malformed one is dropped (agent-picker)', () => {
+  const line = message('a1', 'system', 'Agent: Researcher', { items: [{ kind: 'agent', id: 'a1', from: 'chat', to: 'researcher', toLabel: 'Researcher', at: 1 }] });
+  const bad = message('a2', 'system', 'x', { items: [{ kind: 'agent', id: 'a2', from: 3, to: 'x', toLabel: 'X', at: 1 }] });
+  const t = thread('9', { messages: [message('m1', 'user', 'hi'), line, bad] });
+  const parsed = parseConversation('9', serializeConversation(t));
+  assert.deepEqual(parsed.thread.messages.map((m) => m.id), ['m1', 'a1'], 'a block whose items are all malformed is dropped');
+  assert.deepEqual(parsed.thread.messages[1].items, line.items);
+});

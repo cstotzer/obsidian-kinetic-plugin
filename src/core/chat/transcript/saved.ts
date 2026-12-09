@@ -153,6 +153,8 @@ export function isSavedItem(value: unknown): value is SavedItem {
       return typeof value.state === 'string' && typeof value.requestKind === 'string' && typeof value.toolName === 'string';
     case 'command':
       return typeof value.name === 'string' && typeof value.markdown === 'string';
+    case 'agent':
+      return typeof value.from === 'string' && typeof value.to === 'string' && typeof value.toLabel === 'string';
     case 'reasoning':
       return false;
     default:

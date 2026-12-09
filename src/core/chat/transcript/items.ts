@@ -165,6 +165,17 @@ export interface CommandItem {
   truncated?: number;
 }
 
+/** A switch of the conversation's agent (agent-picker, design.md Q2): a muted line, saved, never sent to the model. `from` and `to` are agent names (`chat` for "Chat"). */
+export interface AgentSwitchItem {
+  kind: 'agent';
+  id: string;
+  from: string;
+  to: string;
+  /** The display name of the new agent at the time. */
+  toLabel: string;
+  at: number;
+}
+
 export type TranscriptItem =
   | UserItem
   | TextItem
@@ -174,13 +185,14 @@ export type TranscriptItem =
   | NoticeItem
   | PermissionItem
   | QuestionItem
-  | CommandItem;
+  | CommandItem
+  | AgentSwitchItem;
 
 /** What a saved reply holds: everything except reasoning. */
 export type SavedItem = Exclude<TranscriptItem, ReasoningItem>;
 
 export const ITEM_KINDS: readonly TranscriptItem['kind'][] = [
-  'user', 'text', 'reasoning', 'tool', 'subagent', 'notice', 'permission', 'question', 'command',
+  'user', 'text', 'reasoning', 'tool', 'subagent', 'notice', 'permission', 'question', 'command', 'agent',
 ];
 
 /** How a reply ended, as saved with it. */

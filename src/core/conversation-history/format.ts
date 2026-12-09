@@ -164,6 +164,11 @@ export function readThread(value: unknown): ChatThread | null {
   if ('newSessionNext' in thread && (thread.newSessionNext as unknown) !== true) delete thread.newSessionNext;
   // The name the user gave it (conversation-list): kept only as a string.
   if ('title' in thread && typeof thread.title !== 'string') delete thread.title;
+  // The selected agent and the session that ran a note agent (agent-picker): kept only as non-empty strings; "Chat" is the absence.
+  for (const key of ['agent', 'agentSession'] as const) {
+    if (key in thread && !(typeof thread[key] === 'string' && thread[key] !== '')) delete thread[key];
+  }
+  if (thread.agent === 'chat') delete thread.agent;
   return thread;
 }
 

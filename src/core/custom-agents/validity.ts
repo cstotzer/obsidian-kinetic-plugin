@@ -12,8 +12,8 @@ import type { AgentNoteWarning, ParsedAgentNote } from './agent-note';
  */
 export const CLI_BUILTIN_AGENT_NAMES: readonly string[] = Object.freeze(['explore', 'general-purpose', 'rubber-duck', 'code-review', 'research', 'security-review']);
 
-/** Names no agent note can take: the plugin's Notes Explorer and the CLI's built-ins. */
-export const RESERVED_AGENT_NAMES: readonly string[] = Object.freeze(['notes-explorer', ...CLI_BUILTIN_AGENT_NAMES]);
+/** Names no agent note can take: the plugin's Notes Explorer, the built-in "Chat" agent (ADR 0044) and the CLI's built-ins. */
+export const RESERVED_AGENT_NAMES: readonly string[] = Object.freeze(['notes-explorer', 'chat', ...CLI_BUILTIN_AGENT_NAMES]);
 
 /**
  * The agent name the CLI and the `task` tool see: NFKD, combining marks removed, lower case, every run of

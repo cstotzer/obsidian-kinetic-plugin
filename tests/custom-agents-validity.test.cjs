@@ -25,9 +25,9 @@ test('kebabName: spaces, marks, digits and nothing usable', () => {
   assert.equal(kebabName('ＦＵＬＬ width'), 'full-width');
 });
 
-test('the reserved names: notes-explorer and the CLI built-ins', () => {
+test('the reserved names: notes-explorer, chat (ADR 0044) and the CLI built-ins', () => {
   assert.deepEqual([...CLI_BUILTIN_AGENT_NAMES], ['explore', 'general-purpose', 'rubber-duck', 'code-review', 'research', 'security-review']);
-  assert.deepEqual([...RESERVED_AGENT_NAMES], ['notes-explorer', ...CLI_BUILTIN_AGENT_NAMES]);
+  assert.deepEqual([...RESERVED_AGENT_NAMES], ['notes-explorer', 'chat', ...CLI_BUILTIN_AGENT_NAMES]);
 });
 
 test('a valid note gives the definition: kebab name, display name as typed, mapped tools, model, infer, prompt', () => {
@@ -142,4 +142,12 @@ test('compareCodePoints: by code point, not by locale; a prefix sorts first', ()
   assert.ok(compareCodePoints('a', 'ab') < 0);
   assert.equal(compareCodePoints('x', 'x'), 0);
   assert.ok(compareCodePoints('\u{1F600}', '￿') > 0, 'an astral code point sorts after the BMP');
+});
+
+test('the name of "Chat": a note named Chat is invalid with a reserved reason, and the menu lists only the built-in (agent-picker 2.1)', () => {
+  const resolved = resolve({ 'Kinetic/agents/Chat.md': note(GOOD), 'Kinetic/agents/Other.md': note(GOOD) });
+  assert.deepEqual(reasonsOf(resolved)['Kinetic/agents/Chat.md'], { kind: 'reserved', name: 'chat' });
+  assert.deepEqual(resolved.valid.map((n) => n.definition.name), ['other']);
+  const named = resolve({ 'Kinetic/agents/Talk.md': note('name: CHAT\n' + GOOD) });
+  assert.deepEqual(reasonsOf(named)['Kinetic/agents/Talk.md'], { kind: 'reserved', name: 'chat' });
 });

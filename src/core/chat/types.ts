@@ -45,6 +45,10 @@ export interface ChatThread {
   title?: string;
   /** An edit reset Copilot's memory: the next message starts a new session, in every view and after a restart (message-edit, Decision 6). Cleared when that session is recorded. */
   newSessionNext?: true;
+  /** The conversation's selected agent (agent-picker, design.md Q5): a valid agent note's name. Absent, or `chat`, is "Chat". */
+  agent?: string;
+  /** The id of the Copilot session in which a note agent was last selected (agent-picker, ADR 0044); a "Chat" resume of it deselects. Absent in older conversations. */
+  agentSession?: string;
 }
 
 /**
