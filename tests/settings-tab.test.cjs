@@ -52,6 +52,7 @@ const { BUILT_IN_ACTIONS } = loadSource('core/actions/actions.ts');
 const { CopilotSettingTab } = loadSource('ui/settings/settings-tab.ts', mocks);
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const { NEW_AGENT_TEMPLATE } = loadSource('core/custom-agents/template.ts');
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 const models = [{ id: 'auto', name: 'Auto' }, { id: 'gpt-x', name: 'GPT X' }];
 
@@ -98,7 +99,7 @@ function under(heading) {
   return names;
 }
 /** The call-to-action buttons of the Copilot CLI section: one at most (ADR 0014); "New instructions note" belongs to its own section. */
-const copilotCliCtas = () => buttons().filter((b) => b.cta && b.text !== 'New instructions note').map((b) => b.text);
+const copilotCliCtas = () => buttons().filter((b) => b.cta && b.text !== 'New instructions note' && b.text !== 'New agent').map((b) => b.text);
 const buttons = () => ui.settings.flatMap((s) => s.controls).filter((c) => c.kind === 'button');
 const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dropdown');
 
@@ -126,7 +127,7 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   // VERIFY-3 (instruction-notes 6.7): the notes list is a setting of its own, so it sits in a card.
   assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'Instruction notes', 'New instructions note']);
   // vault-agents 5.1: the Agents section sits after the Kinetic folder and before Vault tools.
-  assert.deepEqual(under('Agents'), ['Agent notes']);
+  assert.deepEqual(under('Agents'), ['Agent notes', 'New agent']);
   assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -136,12 +137,12 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   assert.deepEqual(under('Diagnostics'), ['Log level', 'Log-file path', 'Open log folder']);
 });
 
-test('button styles: only Reconnect and New instructions note are call to action; Delete and Restore are destructive; the rest default', async () => {
+test('button styles: only Reconnect, New instructions note and New agent are call to action; Delete and Restore are destructive; the rest default', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true });
   plugin.availableModels = models;
   openTab(plugin);
   const all = buttons();
-  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect', 'New instructions note']);
+  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect', 'New instructions note', 'New agent']);
   const destructive = all.filter((b) => b.destructive).map((b) => b.text);
   assert.equal(destructive.filter((t) => t === 'Delete').length, BUILT_IN_ACTIONS.length);
   assert.ok(destructive.includes('Restore default actions'));
@@ -1130,4 +1131,34 @@ test('Agents: a missing folder says so; an empty one says there are no notes', a
 test('Agents: a model missing from the catalog is flagged', async () => {
   const { rows } = await agentsTab({ 'Kinetic/agents/R.md': agentNote('', 'model: no-such-model\n') });
   assert.match(rows()[0][1], /model: no-such-model \(not in the model list\)/);
+});
+
+test('Agents: "New agent" creates New agent.md from the template with its folders, opens it and logs one info line; a second click takes the next name', async () => {
+  const { plugin, vault, opened } = await kineticTab({});
+  ui.button('New agent').handler();
+  await settle();
+  assert.deepEqual(vault.writes, [['create', 'Kinetic/agents/New agent.md']]);
+  assert.equal(vault.stat('Kinetic/agents').type, 'folder');
+  assert.equal(vault.textOf('Kinetic/agents/New agent.md'), NEW_AGENT_TEMPLATE);
+  assert.deepEqual(opened, [['Kinetic/agents/New agent.md', '', false]]);
+  const info = plugin.logged.filter((e) => e.source === 'custom-agents' && e.level === 'info' && /Agent note created/.test(e.text));
+  assert.equal(info.length, 1);
+  assert.ok(info[0].text.includes('Kinetic/agents/New agent.md'));
+  ui.button('New agent').handler();
+  await settle();
+  assert.deepEqual(vault.writes.at(-1), ['create', 'Kinetic/agents/New agent 1.md']);
+  assert.equal(vault.textOf('Kinetic/agents/New agent.md'), NEW_AGENT_TEMPLATE, 'the first note is unchanged');
+  // The section lists both as valid.
+  assert.deepEqual(ui.setting('Agent notes').descEl.children.find((c) => c.cls === 'kinetic-agent-list').children.map((c) => c.cls), ['kinetic-agent-item', 'kinetic-agent-item']);
+});
+
+test('Agents: a note that cannot be created shows a notice and logs an error on custom-agents; nothing opens', async () => {
+  const { plugin, vault, opened } = await kineticTab({});
+  vault.failWrite = new Error('disk full');
+  notices.length = 0;
+  ui.button('New agent').handler();
+  await settle();
+  assert.deepEqual(opened, []);
+  assert.deepEqual(notices, ['Kinetic could not create the agent note. See the log for details.']);
+  assert.equal(plugin.logged.filter((e) => e.source === 'custom-agents' && e.level === 'error' && /could not be created/.test(e.text)).length, 1);
 });

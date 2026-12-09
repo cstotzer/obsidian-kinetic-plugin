@@ -4,7 +4,9 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { fakeVault } = require('./helpers/fake-vault.cjs');
 
-const { isAgentPath, agentTitleOf, agentsFolderOf } = loadSource('core/custom-agents/paths.ts');
+const { isAgentPath, agentTitleOf, agentsFolderOf, newAgentNotePath } = loadSource('core/custom-agents/paths.ts');
+const { NEW_AGENT_TEMPLATE } = loadSource('core/custom-agents/template.ts');
+const { mapAgentTools } = loadSource('core/vault-tools/agent-tool-map.ts');
 const { parseAgentNote } = loadSource('core/custom-agents/agent-note.ts');
 const { CHAT_NOTE_LINKS_INSTRUCTION } = loadSource('core/chat-session/session-manager.ts');
 
@@ -141,4 +143,29 @@ test('an empty body gives an empty prompt, not just the link rule', () => {
 test('the body is trimmed and the frontmatter is not part of it', () => {
   const parsed = parse('---\ndescription: d\ntools: []\n---\n\n\n  First line\nSecond\n\n');
   assert.equal(parsed.body, 'First line\nSecond');
+});
+
+test('NEW_AGENT_TEMPLATE parses as a valid agent: the title is the name, read and search map to vault tools', () => {
+  const parsed = parse(NEW_AGENT_TEMPLATE, 'Kinetic/agents/New agent.md');
+  assert.equal(parsed.readable, true);
+  assert.equal(parsed.name, null, 'no name field: the title names the agent');
+  assert.equal(parsed.title, 'New agent');
+  assert.ok(parsed.description.length > 0);
+  assert.deepEqual(parsed.tools, ['read', 'search']);
+  assert.ok(parsed.prompt.length > 0);
+  assert.deepEqual(parsed.warnings, []);
+  const mapped = mapAgentTools(parsed.tools, new Set());
+  assert.ok(mapped.tools.length > 0);
+  assert.deepEqual(mapped.dropped, []);
+});
+
+test('newAgentNotePath: New agent.md, then New agent 1.md, 2.md; taken in any case', () => {
+  const taken = new Set();
+  const exists = (p) => [...taken].some((t) => t.toLowerCase() === p.toLowerCase());
+  assert.equal(newAgentNotePath('Kinetic', exists), 'Kinetic/agents/New agent.md');
+  taken.add('Kinetic/agents/new AGENT.md');
+  assert.equal(newAgentNotePath('Kinetic', exists), 'Kinetic/agents/New agent 1.md');
+  taken.add('Kinetic/agents/New agent 1.md');
+  assert.equal(newAgentNotePath('Config/Agent', (p) => taken.has(p)), 'Config/Agent/agents/New agent.md');
+  assert.equal(newAgentNotePath('Kinetic', exists), 'Kinetic/agents/New agent 2.md');
 });

@@ -27,3 +27,14 @@ export function agentTitleOf(path: string): string {
   const without = file.replace(/\.agent$/i, '');
   return without === '' ? file : without;
 }
+
+/**
+ * The path of a new agent note: `<folder>/agents/New agent.md`, else `New agent 1.md`, `New agent 2.md`, …
+ * the first one `exists` does not name. `exists` decides what counts as taken (any case).
+ */
+export function newAgentNotePath(folder: string, exists: (path: string) => boolean): string {
+  const base = agentsFolderOf(folder);
+  let path = `${base}/New agent.md`;
+  for (let n = 1; exists(path); n++) path = `${base}/New agent ${n}.md`;
+  return path;
+}

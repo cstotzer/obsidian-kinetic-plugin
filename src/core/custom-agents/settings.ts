@@ -44,3 +44,5 @@ export function reasonText(reason: InvalidReason): { text: string; link?: string
     case 'unreadable-note': return { text: 'the note could not be read' };
   }
 }
+
+export const NEW_AGENT_DESCRIPTION = 'Creates an agent note in the agents folder and opens it.';

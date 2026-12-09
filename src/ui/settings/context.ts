@@ -99,6 +99,8 @@ export interface SettingsTabContext {
     label(path: string): string;
     /** Opens the note at the vault path. */
     openNote(path: string): void;
+    /** Creates the next free agent note and opens it; null when it could not be created. */
+    newAgentNote(): Promise<string | null>;
   };
   /** Log for the tab's own diagnostics (diagnostics-logging). */
   log: Log;

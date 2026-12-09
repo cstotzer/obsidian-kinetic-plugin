@@ -21,7 +21,8 @@ import { chatSessionSection, type ChatSessionSettings } from './core/chat-sessio
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
 import { AgentRegistry } from './core/custom-agents/registry';
-import { agentsFolderOf } from './core/custom-agents/paths';
+import { agentsFolderOf, newAgentNotePath } from './core/custom-agents/paths';
+import { NEW_AGENT_TEMPLATE } from './core/custom-agents/template';
 import { CHAT_BUILTIN_TOOL_NAMES } from './adapters/sdk/permissions';
 import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstructionsNotePath } from './core/kinetic-folder/folder';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
@@ -323,6 +324,30 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
+  /**
+   * "New agent" (custom-agents): the next free `New agent.md` in the agents folder, created from the template with its
+   * folders, then opened. Resolves to its path; null when it could not be created (a notice says so).
+   */
+  async newAgentNote(): Promise<string | null> {
+    const log = this.logger.forSource('custom-agents');
+    const folder = this.kineticFolder();
+    try {
+      // A note that appears between the check and the create is retried under the next name.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const path = newAgentNotePath(folder, (candidate) => this.vaultPort.findIgnoringCase(candidate) !== null);
+        if ((await this.vaultPort.createIfAbsent(path, NEW_AGENT_TEMPLATE)) === 'exists') continue;
+        log.info('Agent note created', { path });
+        await this.app.workspace.openLinkText(path, '', false);
+        return path;
+      }
+      throw new Error('No free name for a new agent note');
+    } catch (error) {
+      log.error('A new agent note could not be created', { folder }, error);
+      new Notice('Kinetic could not create the agent note. See the log for details.');
+      return null;
+    }
+  }
+
   /** What the chat view needs from the plugin: closures read per call, so the view sees later changes (ChatViewHost). */
   chatViewHost(): ChatViewHost {
     return {
@@ -449,6 +474,15 @@ export default class CopilotPlugin extends Plugin {
       name: 'Toggle chat',
       callback: () => {
         void this.chatViews.toggle();
+      },
+    });
+
+    // "New agent" (custom-agents): the same as the Agents section's button; no default hotkey.
+    addBuiltInCommand({
+      id: 'new-agent',
+      name: 'New agent',
+      callback: () => {
+        void this.newAgentNote();
       },
     });
 
@@ -1014,6 +1048,7 @@ export default class CopilotPlugin extends Plugin {
         models: () => (this.availableModels.length > 0 ? this.availableModels.map((model) => model.id) : null),
         label: (path) => this.noteNames.identity(path).label,
         openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
+        newAgentNote: () => this.newAgentNote(),
       },
       log: this.logger.forSource('runtime-connection'),
       environmentVariables: {

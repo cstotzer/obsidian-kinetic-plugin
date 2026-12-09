@@ -11,6 +11,7 @@ import {
   customAgentsTabSection,
   ignoredText,
   missingAgentsFolderText,
+  NEW_AGENT_DESCRIPTION,
   modelText,
   NO_AGENT_NOTES_TEXT,
   reasonText,
@@ -71,5 +72,14 @@ export const agentsSettingsSection: SettingsTabSection = {
     // Read again now, drawn when the pass is done; later passes (a note edited while the tab is open) draw again.
     void agents.refresh().then(draw).catch((error: unknown) => context.log.error('The agent notes could not be listed', error));
     tab.onCleanup(agents.onChange(draw));
+
+    new Setting(containerEl)
+      .setName('New agent')
+      .setDesc(NEW_AGENT_DESCRIPTION)
+      .addButton((button) =>
+        button.setButtonText('New agent').setCta().onClick(() => {
+          void agents.newAgentNote().then(() => tab.redraw()).catch((error: unknown) => context.log.error('A new agent note could not be created', error));
+        }),
+      );
   },
 };
