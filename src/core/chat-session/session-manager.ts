@@ -145,6 +145,8 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   turnNotes?: TurnNotes;
   /** A new Copilot session started for a conversation (conversation-store, Decision 8): the store records its id. */
   onSessionCreated?: (threadId: string, sessionId: string) => void;
+  /** A session was created or resumed and its instruction notes are known (instruction-notes): the chat's row shows them. */
+  onInstructionNotes?: (threadId: string) => void;
 }
 
 /** What an edit's rewind came to (message-edit, design.md Decision 5). */
@@ -301,6 +303,7 @@ export class ChatSessionManager {
     this.options.instructionChanges?.begin(thread.id, instructions?.notes ?? []);
     const leftOut = (instructions?.notes ?? []).filter((note) => note.status === 'left-out');
     if (leftOut.length > 0) this.options.onInstructionsLeftOut?.(thread.id, leftOut);
+    this.options.onInstructionNotes?.(thread.id);
   }
 
   /**

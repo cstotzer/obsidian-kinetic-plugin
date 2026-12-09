@@ -13,7 +13,26 @@ const { loadSource } = require('./load-source.cjs');
 const { NoteNameIndex } = loadSource('core/notes/note-identity.ts');
 const { NotePicker } = loadSource('core/notes/note-picker.ts');
 
+/** An `InstructionChanges` the test drives: `markers` per thread, `changed(thread)` notifies a thread's listeners, `batch()` the batch ones. */
+function fakeInstructionChanges() {
+  const markers = new Map();
+  const listeners = new Set();
+  const batchListeners = new Set();
+  return {
+    markers,
+    begin() {},
+    end() {},
+    changesOf: (threadId) => markers.get(threadId) ?? new Map(),
+    onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    onBatch: (listener) => { batchListeners.add(listener); return () => batchListeners.delete(listener); },
+    changed(threadId, map) { markers.set(threadId, map); for (const l of [...listeners]) l(threadId); },
+    batch() { for (const l of [...batchListeners]) l(); },
+    dispose() {},
+  };
+}
+
 function fakeChatHost(values = {}) {
+  const sharedChanges = fakeInstructionChanges();
   const backing = {
     runtime: null,
     logger: null,
@@ -25,7 +44,7 @@ function fakeChatHost(values = {}) {
     vaultTools: null,
     instructionNotes: async () => ({ text: null, notes: [], used: 0 }),
     previewInstructionNotes: async () => ({ text: null, notes: [], used: 0 }),
-    instructionChanges: () => undefined,
+    instructionChanges: () => sharedChanges,
     conversations: {},
     chatData: { threads: [], currentThreadId: null, autoIncludeContext: false },
     settingsStore: null,

@@ -1645,3 +1645,43 @@
   top: auto;
   bottom: 0;
 }
+
+/* The "Instructions:" row under the chat header: the notes a conversation's session follows (instruction-notes). */
+.kinetic-instructions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2-1) var(--size-4-2);
+  padding: var(--size-2-1) var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.kinetic-instructions-row.is-hidden {
+  display: none;
+}
+
+.kinetic-instructions-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2-1);
+  min-width: 0;
+}
+
+.kinetic-instructions-note-left-out {
+  color: var(--text-warning);
+}
+
+.kinetic-instructions-note-left-out a {
+  text-decoration: line-through;
+}
+
+.kinetic-instructions-note-unreadable {
+  color: var(--text-error);
+}
+
+.kinetic-instructions-changed {
+  color: var(--text-accent);
+  font-size: var(--font-ui-smaller);
+  line-height: 1;
+}
