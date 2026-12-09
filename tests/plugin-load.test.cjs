@@ -74,6 +74,7 @@ const mocks = {
   './core/chat-session/session-manager': {},
   './ui/chat/chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' },
   './chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' },
+  './adapters/obsidian/vault-watcher': { ObsidianVaultWatcher: class { register() {} watch() { return () => {}; } unload() {} } },
   fs: { existsSync: () => false, mkdirSync: () => {} },
 };
 // editor-actions.ts imports the editor modules by their own paths and main.ts by ui/editor/...; loadSource matches the specifier as written, so one stub sits under each.
