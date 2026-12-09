@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The user limits vault tools to allowed folders
-The "Vault tools" section SHALL offer "Allowed folders": vault folders, one per line (default: empty, meaning the whole vault apart from the config folder, `.trash` and the Kinetic folder). A folder SHALL count with everything below it. An entry that is absolute, contains `..`, or names the config folder or `.trash` SHALL be ignored and listed in the section with the reason. When every entry is ignored, no note SHALL be in the scope. A change SHALL apply from the next tool call on.
+The "Vault tools" section SHALL offer "Allowed folders": vault folders, one per line (default empty: all but the config folder, `.trash` and the Kinetic folder). A folder SHALL count with all below it. An entry that is absolute, contains `..`, or names the config folder or `.trash` SHALL be ignored and listed with the reason. A Kinetic-folder entry SHALL open that part, not narrow the rest. If every entry is ignored, the scope SHALL be empty. A change SHALL apply from the next tool call on.
 
 #### Scenario: One allowed folder
 - **GIVEN** "Allowed folders" holds `Projects`
@@ -19,7 +19,7 @@ The "Vault tools" section SHALL offer "Allowed folders": vault folders, one per 
 - **THEN** the first read succeeds and the second is refused
 
 ### Requirement: Vault tool calls are logged without note content
-Reads, lists and searches SHALL be logged from `vault-tools` at debug with the tool, the path or query length, the result count and the duration; a note link at debug with the note it resolved to, never its heading or display text. A refused path or link SHALL be logged with the tool, the path or link and the rule, at warn (debug for the Kinetic-folder rule). A failure inside a tool SHALL be logged at error. No log line SHALL contain note text or a search query's text.
+Each read, list and search SHALL be logged from `vault-tools` at debug with the tool, the path or the query's length, the number of results and the duration. A note link SHALL be logged at debug with the note it resolved to, never with its heading or display text. A refused path or link SHALL be logged at warn (Kinetic folder: debug) with the tool, the path or link and the rule. A failure inside a tool SHALL be logged at error. No log line SHALL contain note text or the text of a search query.
 
 #### Scenario: A search at debug
 - **GIVEN** "Log level" is debug
@@ -43,7 +43,7 @@ Reads, lists and searches SHALL be logged from `vault-tools` at debug with the t
 ## ADDED Requirements
 
 ### Requirement: The Kinetic folder is hidden from the vault tools unless Allowed folders opens it
-Every vault tool SHALL refuse a path in the Kinetic folder, and folder listings and search results SHALL leave the folder and its notes out, also with empty "Allowed folders". An "Allowed folders" entry that is the Kinetic folder or a folder inside it SHALL open that part only. The refusal SHALL tell the agent that the folder holds the user's agent configuration and that the user can open it in "Allowed folders". The root `AGENTS` note SHALL stay an ordinary note.
+Every vault tool SHALL refuse a path in the Kinetic folder, and folder listings and search results SHALL leave the folder and its notes out, also with empty "Allowed folders". An "Allowed folders" entry that is the Kinetic folder or a folder inside it SHALL open that part, in addition to the rest. The refusal SHALL tell the agent that the folder holds the user's agent configuration and that the user can open it in "Allowed folders". The root `AGENTS` note SHALL stay an ordinary note.
 
 #### Scenario: Read, create and edit are refused
 - **GIVEN** "Allowed folders" is empty, "Kinetic folder" is `Kinetic` and "Agents can change notes" is on
@@ -67,9 +67,19 @@ Every vault tool SHALL refuse a path in the Kinetic folder, and folder listings 
 - **THEN** it gets `[[Projects/Plan]]` only
 
 #### Scenario: Allowed folders opens part of it
+- **GIVEN** "Allowed folders" holds only `Kinetic/instructions`
+- **WHEN** the agent reads `Projects/Plan.md`, `Kinetic/instructions/House rules.md` and `Kinetic/agents/Writer.md`
+- **THEN** the first two reads succeed and the third is refused, as outside the allowed folders
+
+#### Scenario: The other entries still narrow the rest
 - **GIVEN** "Allowed folders" holds `Projects` and `Kinetic/instructions`
-- **WHEN** the agent reads `Kinetic/instructions/House rules.md` and then `Kinetic/agents/Writer.md`
+- **WHEN** the agent reads `Kinetic/instructions/House rules.md` and `Archive/Old.md`
 - **THEN** the first read succeeds and the second is refused, as outside the allowed folders
+
+#### Scenario: The section names an entry that opens part of it
+- **GIVEN** "Allowed folders" holds `Projects` and `Kinetic/instructions`
+- **WHEN** the user looks at the "Vault tools" section
+- **THEN** a line under the field names `Kinetic/instructions` as opening part of the Kinetic folder and says the rest of the vault is unchanged, and no warning shows
 
 #### Scenario: The note picker and the chips follow
 - **GIVEN** "Allowed folders" is empty

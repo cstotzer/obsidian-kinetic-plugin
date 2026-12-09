@@ -21,7 +21,7 @@ See proposal.md (Why). Today, on `main` at `a3b47a7`:
 | chat-session: "Session created" logged by kind (MODIFIED) | `session-manager.ts:286`–`:290` | same line, `instructionNotes` field | `tests/chat-session-manager.test.cjs:685`, `:714`, `:1095`; task 3.2 |
 | chat-session: AGENTS note gives instructions; only chat sessions; ordinary note (unchanged) | `session-manager.ts:216`, `:268`; `copilot-runtime.ts:~553` | AGENTS is note 1 of the list | `tests/chat-session-manager.test.cjs` (R1 cases), `tests/sdk-copilot-runtime.test.cjs`; task 3.2 keeps them green |
 | vault-tools: Vault tools reach only Markdown notes inside the scope; config folder | `scope.ts:54`–`:66`, `:105` | rule `kinetic folder` after `trash` | `tests/vault-scope.test.cjs:54`, `:68`, `:82`; `tests/vault-read-tools.test.cjs:97` |
-| vault-tools: The user limits vault tools to allowed folders (MODIFIED) | `scope.ts:80`, `:116`–`:126` | entry inside the Kinetic folder opens it | `tests/vault-scope.test.cjs:88`, `:102`, `:113` |
+| vault-tools: The user limits vault tools to allowed folders (MODIFIED) | `scope.ts:80`, `:116`–`:126` | entry inside the Kinetic folder opens that part in addition; the other entries alone narrow the rest | `tests/vault-scope.test.cjs:88`, `:102`, `:113` |
 | vault-tools: list without config folder and `.trash` | `read-tools.ts:197` | children filtered by the new rule too | `tests/vault-read-tools.test.cjs:160` |
 | vault-tools: search inside the scope | `search.ts:103` | candidates filtered by the new rule too | `tests/vault-search.test.cjs:122` |
 | vault-tools: refused path logged at warn (MODIFIED) | `context.ts:44` | debug for `kinetic folder` | `tests/vault-read-tools.test.cjs:121` |
@@ -69,7 +69,7 @@ All thirteen picks of the BRIEF (`runs/instruction-notes.md`, "Picks") were acce
 - **P12. Checks. Accepted.** Integration and UI checks as tasks 3.3, 6.1, 6.2.
 - **P13. Known gaps. Accepted.** Fixes none; finds listed in proposal.md.
 
-### Q1. What the model gets — Proposed
+### Q1. What the model gets — accepted by Christoph on 2026-12-09 (gate P)
 
 `organizationText` is one string:
 
@@ -87,13 +87,13 @@ The user keeps standing instructions as notes in the vault. Each note below star
 
 - **The heading** is `## ` plus the note's canonical link `[[Folder/Note]]` (ADR 0034: full path from the root, no `.md`), so the model can tell the notes apart and cite them as links the chat renders. `##` and not `#`: the CLI frames `organizationText` under its own heading.
 - **The intro line** (one, fixed apart from the folder name) says that the headings are links, that the order is the order to follow, and that the Kinetic folder is closed to the vault tools. The last clause is left out when "Allowed folders" opens part of the folder (the tools then can read that part). No note count and no sizes: they cost tokens and say nothing the headings don't.
-- **Budget counting**: the intro line counts once, then each note counts its heading line, the blank lines around it and its text (`heading.length + 2 + text.length + 2`). So what reaches the CLI is never over 24,000 UTF-16 code units, and the settings section shows the same number. "Exactly at the budget" in the spec means this count.
+- **Budget counting**: the budget counts what reaches Copilot. The intro line counts once, then each note counts its heading line, the blank lines around it and its text (`heading.length + 2 + text.length + 2`). So what reaches the CLI is never over 24,000 UTF-16 code units, and the settings section's budget line shows the same number (so a 1,200-character `AGENTS` alone shows more than 1,200 used). "Exactly at the budget" in the spec means this count.
 - With no note at all, no `instructions` key is sent (R1 rule kept).
 - Canary: two notes in this format both reach the model, in order (Integration result).
 
 Alternatives: XML-like tags per note (rejected: not how Obsidian users read notes; links are what the chat already renders); no intro (rejected: the model then tries to read `Kinetic/…` links with the vault tools and gets refusals).
 
-### Q2. Where the setting lives — Proposed
+### Q2. Where the setting lives — accepted by Christoph on 2026-12-09 (gate P)
 
 A new core folder `src/core/kinetic-folder/` (inside `src/core/`, so the existing core lint block covers it; no new top-level `src/` folder):
 
@@ -104,23 +104,22 @@ Other capabilities read it as `effectiveKineticFolder(settingsStore.get('kinetic
 
 Alternative: a field in the vault-tools section (rejected: the setting is shared by chat-session, vault-tools and A3/A2/A9, and owned by plugin-settings per the brief).
 
-### Q3. Hiding in listings and search — Proposed
+### Q3. Hiding in listings and search — accepted by Christoph on 2026-12-09 (gate P)
 
-`ScopeContext` gains `kineticFolder: string` (normalized, from `effectiveKineticFolder`). `ScopeRule` gains `'kinetic folder'`. In `checkPath`, after the location rules and the Markdown rule and before the allowed-folders rule:
+`ScopeContext` gains `kineticFolder: string` (normalized, from `effectiveKineticFolder`). `ScopeRule` gains `'kinetic folder'`. `effectiveFolders` splits the valid entries in two: **Kinetic entries** (the Kinetic folder or a folder inside it) and **the rest**. Kinetic entries only ever open; they never narrow the vault outside the Kinetic folder (Q7). In `checkPath`, after the location rules and the Markdown rule:
 
-- if the path is the Kinetic folder or below it (`isWithin`), it is refused with rule `kinetic folder` **unless** some allowed folder is within the Kinetic folder and the path is within that allowed folder; then the allowed-folders rule decides as usual (`full`).
-- for a folder that is an ancestor of an allowed folder inside the Kinetic folder (e.g. `Kinetic` itself when `Kinetic/instructions` is allowed), the existing pass-through rule applies, so a listing of `Kinetic` shows only `instructions/`.
-- An allowed entry that is an **ancestor** of the Kinetic folder (e.g. `Config` when the folder is `Config/Agent`) does not open it.
+- **A path in the Kinetic folder** (the folder or below it, `isWithin`): with no Kinetic entry, refused with rule `kinetic folder`. With Kinetic entries, a path within one of them is in the scope (`full`); a folder that is an ancestor of one (e.g. `Kinetic` itself when `Kinetic/instructions` is allowed) passes through, so a listing of `Kinetic` shows only `instructions/`; any other path is refused by the allowed-folders rule (outside the allowed folders).
+- **A path outside the Kinetic folder** is decided by the rest only, as today: no other entry means the whole vault (apart from the config folder, `.trash` and the Kinetic folder); other entries narrow it to themselves, with the usual pass-through for their ancestors; when the rest had entries and all were ignored, nothing outside the Kinetic folder is in the scope. So `Kinetic/instructions` alone keeps `Projects/Plan.md` readable, and `Projects` plus `Kinetic/instructions` still refuses `Archive/Old.md`.
+- A rest entry that is an **ancestor** of the Kinetic folder (e.g. `Config` when the folder is `Config/Agent`) does not open it: the Kinetic folder is decided by the first branch.
+- The "no folder is available" warning keeps its meaning: it shows when no entry is left at all (Kinetic entries count). When the rest are all ignored next to a Kinetic entry, the "Ignored:" line names them. (This bullet is Proposed, added in UPDATE-1; not part of Christoph's answer.)
 
 Listings and search need no code of their own: their child and candidate filters already call `checkPath`, so the root listing drops `Kinetic/` and search drops its notes, without a log line (the model did not ask for them). Only a path the model names gets the refusal, logged in `checkScoped` at debug for this rule (warn for the others). The message (a clause, `refusal()` makes it the sentence):
 
 > `Kinetic` holds the user's agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders"
 
-Root `AGENTS` is outside the folder by construction (the folder can't be the root), so it stays ordinary. `effectiveFolders` keeps accepting entries inside the Kinetic folder (that is how the user opens it); the "Vault tools" section shows no warning for them.
+Root `AGENTS` is outside the folder by construction (the folder can't be the root), so it stays ordinary. `effectiveFolders` keeps accepting entries inside the Kinetic folder (that is how the user opens it); the "Vault tools" section shows no warning for them, but one line under the field names them as opening part of the Kinetic folder with the rest of the vault unchanged (text in Q6), so the different behaviour is visible in the field (Q7).
 
-Q7 below records the side effect for the whole-vault case.
-
-### Q4. The row without an open session — Proposed
+### Q4. The row without an open session — accepted by Christoph on 2026-12-09 (gate P)
 
 The row's model is a core `InstructionsView` value: `{ source: 'session' | 'preview'; notes: { path; size; status: 'used' | 'left-out' | 'unreadable'; changed?: 'changed' | 'added' | 'removed' }[] }`.
 
@@ -128,7 +127,7 @@ The row's model is a core `InstructionsView` value: `{ source: 'session' | 'prev
 - Without one (new conversation, a conversation whose session is closed): a preview read with the same reader the session uses (`readInstructionNotes`, which only does `cachedRead`s), at three moments only: when the view opens or switches conversation, when the watcher reports a change in the watched notes (already debounced, Q5), and when "Kinetic folder" changes. Never on a timer or per keystroke. The reader's result is cached by the view until one of these happens. A preview read logs nothing (no warn per left-out note): the warnings belong to sessions.
 - The settings section uses the same preview read when it renders.
 
-### Q5. Marker record and the watcher — Proposed
+### Q5. Marker record and the watcher — accepted by Christoph on 2026-12-09 (gate P)
 
 **Port** `src/core/ports/vault-watch.ts`: `VaultWatchPort.watch(filter: (path: string) => boolean, listener: (changes: VaultChange[]) => void): () => void`, `VaultChange = { event: 'create' | 'modify' | 'delete' | 'rename'; path: string; oldPath?: string }`. The filter decides by path (a rename passes when the old or the new path passes).
 
@@ -145,7 +144,7 @@ The row's model is a core `InstructionsView` value: `{ source: 'session' | 'prev
 
 The record holds paths and markers only, never text. A new session gets a fresh record, so a new conversation shows no markers.
 
-### Q6. Names — Proposed
+### Q6. Names — accepted by Christoph on 2026-12-09 (gate P)
 
 | Thing | Name |
 | --- | --- |
@@ -159,11 +158,16 @@ The record holds paths and markers only, never text. A new session gets a fresh 
 | UI | `src/ui/chat/instructions-row.ts` (`InstructionsRow`), `src/ui/settings/kinetic-folder-section.ts` |
 | CSS | `kinetic-instructions-row`, `kinetic-instructions-label`, `kinetic-instructions-note`, `kinetic-instructions-note-left-out`, `kinetic-instructions-note-unreadable`, `kinetic-instructions-changed` (ADR 0040) |
 | Row label and tooltips | "Instructions:"; left out: "Left out: 30,000 characters, over the budget of 24,000"; unreadable: "Could not be read"; marker: "Changed since this conversation's session started; applies in a new conversation." |
-| Settings texts | Setting "Kinetic folder", description "The folder that holds your agent configuration: instruction notes in its `instructions` folder. The vault tools cannot see it unless "Allowed folders" names it or a folder inside it."; invalid line "<reason>: `Kinetic` applies."; missing folder line "`Kinetic/instructions/` does not exist yet."; budget line "1,200 of 24,000 characters used"; button "New instructions note" |
+| "Vault tools" section line (Q3, Q7) | "Opens part of the Kinetic folder: `Kinetic/instructions`. The rest of the vault is unchanged." (entries comma-separated) |
+| Settings texts | Setting "Kinetic folder", description "The folder that holds your agent configuration: instruction notes in its `instructions` folder. The vault tools cannot see it unless "Allowed folders" names it or a folder inside it."; invalid line "<reason>: `Kinetic` applies."; missing folder line "`Kinetic/instructions/` does not exist yet."; budget line "<used> of 24,000 characters used" (`<used>` counted as in Q1, intro line and headings included, with thousands separators); button "New instructions note" |
 
-### Q7. Opening part of the Kinetic folder limits the vault tools to the listed folders — Proposed (new; for Christoph at gate P)
+### Q7. An entry in the Kinetic folder opens that part in addition — accepted by Christoph on 2026-12-09 (gate P)
 
-"Allowed folders" has no entry for "the whole vault": an empty list means the whole vault, any entry restricts the scope to the entries. So a user who wants the agent to read `Kinetic/instructions` and the rest of the vault must list every other folder too. Pick: **accept for this change** and say it in the setting's description and the "Vault tools" section (the tools can't otherwise know the user's intent), and record a known gap; a "whole vault" entry (e.g. `/`) is a vault-tools change of its own, also relevant to V11 `writable-folders`. Alternative: treat an entry inside the Kinetic folder as additive (the rest of the vault stays open). Rejected for now: it makes one kind of entry behave unlike every other, which the user can't see in the field.
+"Allowed folders" has no entry for "the whole vault": an empty list means the whole vault, and ordinary entries narrow the scope to themselves. An entry that is the Kinetic folder or inside it therefore works differently: it **opens that part in addition and does not narrow the rest of the vault**. The scope outside the Kinetic folder is decided by the other entries only (none: the whole vault apart from the config folder, `.trash` and the Kinetic folder; all of them ignored: nothing outside the Kinetic folder). The rule is in Q3.
+
+Why: the Kinetic folder is the one place closed by default, so naming part of it can only mean "open this"; P2's wording ("unless an Allowed folders entry is the folder or a folder inside it, that part only") already reads this way. The "Vault tools" section names such entries in a line under the field ("opens part of the Kinetic folder; the rest of the vault is unchanged", Q6), so the different behaviour is visible where the user types it. No whole-vault entry (`/`) is added and nothing is deferred: no known gap.
+
+Alternative: entries in the Kinetic folder narrow like any other (PROPOSE's pick, with a known gap). Rejected by Christoph at gate P: a change does not create new known gaps, and the user would have to list every other folder to open one instruction folder.
 
 ### The budget and the reader in detail
 
@@ -191,7 +195,7 @@ Platform: no OS difference; paths are vault paths (`/`), and Obsidian's vault ev
 
 ### ADR
 
-**ADR 0042 "The Kinetic folder holds agent config and is hidden from the vault tools"** ([docs/adr/0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md](../../../docs/adr/0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md)), **Proposed**: it constrains A3, A2 and A9 and the vault tools' scope. It extends ADR 0024 (notes reach the CLI as data, never as vault paths). Accepted only at gate P.
+**ADR 0042 "The Kinetic folder holds agent config and is hidden from the vault tools"** ([docs/adr/0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md](../../../docs/adr/0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md)), **accepted by Christoph on 2026-12-09 (gate P)**, with Q7's additive entries in its Decision 3: it constrains A3, A2 and A9 and the vault tools' scope. It extends ADR 0024 (notes reach the CLI as data, never as vault paths).
 
 ### Libraries considered
 
@@ -217,7 +221,6 @@ Removed: R1's "Instructions note over the cap" warn and the `instructionsLength`
 - [A vault whose `AGENTS` is over 24,000 characters loses it entirely, where R1 sent the first 8,000] → the notice and the row name it with its size; called out as BREAKING in proposal.md.
 - [The model sees links to notes it cannot read] → the intro line tells it so (Q1).
 - [A synced or shared vault's instruction notes steer the agent] → as R1: guidance only; tool approvals, the write review and the tool filter still decide; and now the agent cannot edit the folder unless the user opens it.
-- [Opening part of the folder restricts the rest of the vault] → Q7, known gap.
 - [V11 `writable-folders` also edits `scope.ts`] → whichever merges second rebases on `main` and re-runs the scope tests; the new rule is one function and one `ScopeContext` field.
 - [The watcher misses a change made while Obsidian was closed] → the row's markers are for the open session only; a resumed session reads the notes again anyway.
 

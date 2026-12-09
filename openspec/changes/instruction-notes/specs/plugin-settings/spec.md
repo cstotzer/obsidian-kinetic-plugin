@@ -39,12 +39,13 @@ The "Kinetic folder" section SHALL offer the setting "Kinetic folder": one vault
 - **THEN** "Kinetic folder" is `Kinetic`, and every other option keeps its saved value
 
 ### Requirement: The Kinetic folder section lists the instruction notes
-Below the setting, the section SHALL list the instruction notes a new chat session would get, in their order, each as a link with its size and status: used, left out (over budget), unreadable or empty, then the budget used out of 24,000 characters. A missing Kinetic folder or `instructions` folder SHALL show as one line, not as an error. One button "New instructions note", in the call-to-action style, SHALL create a note in the instructions folder and open it.
+Below the setting, the section SHALL list the instruction notes a new chat session would get, in their order, each as a link with its size and status: used, left out (over budget), unreadable or empty, then the budget used out of 24,000 characters, counted as for a session. A missing Kinetic folder or `instructions` folder SHALL show as one line, not as an error. One button "New instructions note", in the call-to-action style, SHALL create a note in the instructions folder and open it.
 
 #### Scenario: Notes with their status
 - **GIVEN** `AGENTS` holds 1,200 characters, `Kinetic/instructions/A` 30,000 and `Kinetic/instructions/B` only frontmatter
 - **WHEN** the user opens the settings tab
-- **THEN** the section lists `AGENTS` 1,200 used, `A` 30,000 left out (over budget), `B` empty, and "1,200 of 24,000 characters used"
+- **THEN** the section lists `AGENTS` 1,200 used, `A` 30,000 left out (over budget), `B` empty
+- **AND** a budget line shows the characters used out of 24,000, counting the intro line and `AGENTS` with its heading, so more than 1,200
 
 #### Scenario: No folder yet
 - **GIVEN** the vault has no folder `Kinetic`

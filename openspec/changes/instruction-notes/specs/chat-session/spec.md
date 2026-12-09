@@ -9,7 +9,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Instruction notes share one budget of 24,000 characters, whole notes only
-The instruction notes of a session SHALL share one budget of 24,000 characters, counting each note's text and its heading. Notes SHALL be taken in order; a note that does not fit SHALL be left out whole, never cut, and later notes SHALL still be tried. The root `AGENTS` note SHALL follow the same rule. When a note is left out, one notice SHALL show each time a chat session is created or resumed, naming each left-out note as a link with its size and the budget.
+The instruction notes of a session SHALL share one budget of 24,000 characters, counting what reaches Copilot: intro line, headings and texts. Notes SHALL be taken in order; a note that does not fit SHALL be left out whole, never cut, and later notes SHALL still be tried. The root `AGENTS` note SHALL follow the same rule. When a note is left out, one notice SHALL show each time a chat session is created or resumed, naming each left-out note as a link with its size and the budget.
 
 #### Scenario: A long note
 - **GIVEN** `AGENTS` holds 9,000 characters of text, starting with "Always end your reply with the word PINEAPPLE."
@@ -38,7 +38,7 @@ The instruction notes of a session SHALL share one budget of 24,000 characters, 
 - **THEN** the session gets the whole text, and no notice shows
 
 #### Scenario: Exactly at the budget
-- **GIVEN** the notes, with their headings, hold exactly 24,000 characters
+- **GIVEN** the notes, with the intro line and the headings, hold exactly 24,000 characters
 - **WHEN** a chat session is created
 - **THEN** the session gets every note, and no notice shows
 
@@ -165,7 +165,7 @@ Under the chat header, an "Instructions:" row SHALL list the instruction notes o
 - **THEN** no "Instructions:" row shows
 
 ### Requirement: The row marks instruction notes changed since the session started
-While a conversation's session is open, a note in its "Instructions:" row that was changed, added or removed after the session started SHALL get a marker whose tooltip says "Changed since this conversation's session started; applies in a new conversation." The open session SHALL keep the instructions it started with; nothing SHALL be read again or restarted.
+While a conversation's session is open, a note in its "Instructions:" row that was changed, added or removed after the session started SHALL get a marker whose tooltip says that the note changed since the session started and that the change applies in a new conversation. The open session SHALL keep the instructions it started with; nothing SHALL be read again or restarted.
 
 #### Scenario: An edited note
 - **GIVEN** a conversation's session is open and got `House rules`
