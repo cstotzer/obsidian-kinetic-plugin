@@ -188,3 +188,11 @@ test('search: the 50-result limit and the 160-character excerpt are unchanged', 
   const excerpt = out[0].split(' — "')[1].slice(0, -1);
   assert.ok(excerpt.length <= EXCERPT_MAX_CHARS);
 });
+
+test('baseline: with every folder allowed, notes in .trash and the config folder are no result and are never read (instruction-notes 1.1)', async () => {
+  const vault = fakeVault({ notes: { 'Projects/a.md': 'needle', '.trash/c.md': 'needle', '.obsidian/d.md': 'needle' } });
+  const { search } = setup({ vault });
+  const result = await search.handler({ query: 'needle' }, call);
+  assert.equal(result.text, '[[Projects/a]] — "needle"');
+  assert.deepEqual([...vault.reads.keys()], ['Projects/a.md']);
+});
