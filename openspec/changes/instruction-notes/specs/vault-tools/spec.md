@@ -81,10 +81,10 @@ Every vault tool SHALL refuse a path in the Kinetic folder, and folder listings 
 - **WHEN** the user looks at the "Vault tools" section
 - **THEN** a line under the field names `Kinetic/instructions` as opening part of the Kinetic folder and says the rest of the vault is unchanged, and no warning shows
 
-#### Scenario: The note picker and the chips follow
+#### Scenario: The note picker hides it and the chip marks it unreadable
 - **GIVEN** "Allowed folders" is empty
 - **WHEN** the user types `[[House` in the chat input, or opens `Kinetic/instructions/House rules.md` in the editor
-- **THEN** the picker offers no note in `Kinetic/`, and no context chip is offered for the open note
+- **THEN** the picker offers no note in `Kinetic/`, and the open note's context chip treats it as a note the agent cannot read, as for a note outside the allowed folders: sent inline when small, left out when too large
 
 #### Scenario: Another Kinetic folder
 - **GIVEN** "Kinetic folder" is `Config/Agent`

@@ -7,7 +7,7 @@ See proposal.md (Why). Today, on `main` at `a3b47a7`:
 - `readInstructionsNote(vault, log)` (`src/core/chat-session/instructions-note.ts:39`) finds the root `AGENTS` note (exact name, else the first case variant in code-point order), strips frontmatter through `VaultPort.withoutFrontmatter`, trims, cuts at `INSTRUCTIONS_CAP = 8000` (`:11`) and warns. `instructionsCutNoticeParts` (`:57`) builds R1's notice.
 - `ChatSessionManager` (`src/core/chat-session/session-manager.ts`): option `instructions` (`:136`) and `onInstructionsCut` (`:138`); `readInstructions(signal)` (`:256`) reads once per `openSession` (`:216`) and `resumeForRewind` (`:447`); `sessionOptions(thread, note)` (`:268`) puts `note.text` into `SessionOptions.instructions`; `register()` (`:280`) logs "Session created" with `instructions`, `instructionsLength`, `instructionsCut` (`:290`) and calls `onInstructionsCut` (`:294`).
 - `SdkCopilotRuntime.sessionConfig()` maps `SessionOptions.instructions` to `instructions.organizationText` for chat sessions only (`src/adapters/sdk/copilot-runtime.ts:~553`). Unchanged by this change.
-- The scope: `checkLocation` (`src/core/vault-tools/scope.ts:54`, rules absolute, parent, config, trash), `effectiveFolders` (`:80`), `checkPath` (`:105`). Every tool goes through `scopeOf(ctx)` and `checkScoped` (`src/core/vault-tools/context.ts:23`, `:37`; a refusal logs at warn). Listings filter children with `checkPath` (`src/core/vault-tools/read-tools.ts:197`), search filters candidates with it (`src/core/vault-tools/search.ts:103`), `VaultTools.canRead` uses it (`src/core/vault-tools/service.ts:89`), and the note picker and chips use `canRead` (`src/core/notes/note-picker.ts:96`, `src/ui/chat/chat-context.ts:102`, `:167`). So one new rule in `checkPath` reaches every tool, listing, search result, picker entry and chip.
+- The scope: `checkLocation` (`src/core/vault-tools/scope.ts:54`, rules absolute, parent, config, trash), `effectiveFolders` (`:80`), `checkPath` (`:105`). Every tool goes through `scopeOf(ctx)` and `checkScoped` (`src/core/vault-tools/context.ts:23`, `:37`; a refusal logs at warn). Listings filter children with `checkPath` (`src/core/vault-tools/read-tools.ts:197`), search filters candidates with it (`src/core/vault-tools/search.ts:103`), `VaultTools.canRead` uses it (`src/core/vault-tools/service.ts:89`), and the note picker and chips use `canRead` (`src/core/notes/note-picker.ts:96`, `src/ui/chat/chat-context.ts:102`, `:167`). So one new rule in `checkPath` reaches every tool, listing, search result, picker entry and chip: the picker leaves the note out, the chip marks it not readable (Q8).
 - `main.ts` already registers vault `create`/`delete`/`rename` for the name index (`src/main.ts:266`) and re-reads the picker when `vaultTools` settings change (`:275`).
 - Settings sections: `TabSectionInfo` orders 100 (Copilot CLI), 200 (Chat), 225 (Conversations), 250 (Vault tools), 300 (Editor actions), 900 (Diagnostics).
 - `VaultPort.createIfAbsent(path, text)` creates missing folders (`src/adapters/obsidian/vault.ts:138`).
@@ -25,10 +25,10 @@ See proposal.md (Why). Today, on `main` at `a3b47a7`:
 | vault-tools: list without config folder and `.trash` | `read-tools.ts:197` | children filtered by the new rule too | `tests/vault-read-tools.test.cjs:160` |
 | vault-tools: search inside the scope | `search.ts:103` | candidates filtered by the new rule too | `tests/vault-search.test.cjs:122` |
 | vault-tools: refused path logged at warn (MODIFIED) | `context.ts:44` | debug for `kinetic folder` | `tests/vault-read-tools.test.cjs:121` |
-| vault-context: picker and chips follow the scope (no delta) | `note-picker.ts:96`, `chat-context.ts:102`, `:167`, `main.ts:275` | also re-read when "Kinetic folder" changes | `tests/note-picker.test.cjs:92`, `tests/chat-context.test.cjs:90` |
+| vault-context: picker hides, chip marks not readable (no delta) | `note-picker.ts:96`, `chat-context.ts:102`, `:167`, `main.ts:275` | also re-read when "Kinetic folder" changes | `tests/note-picker.test.cjs:92`, `tests/chat-context.test.cjs:90` |
 | plugin-settings: sections in a fixed order (MODIFIED) | `main.ts:87`, `tab-sections.ts` | new section at 240 | `tests/settings-tab-sections.test.cjs:35` |
 
-Task 1.1 adds the missing baseline cases against today's code before anything moves (a root listing and a search with the config folder and `.trash` side by side; the picker and a chip refusing a note outside "Allowed folders").
+Task 1.1 adds the missing baseline cases against today's code before anything moves (a root listing and a search with the config folder and `.trash` side by side; the picker leaving out, and a chip marking not readable, a note outside "Allowed folders").
 
 ### Evidence: integration (canary for Q1), run during PROPOSE
 
@@ -56,7 +56,7 @@ See "Integration result" at the end of this file.
 All thirteen picks of the BRIEF (`runs/instruction-notes.md`, "Picks") were accepted as recommended: Christoph, 2026-12-09 13:45Z, "Picks ok!" (message `cmsg_01JFeYtwwdns7gBVg3jASaW54kEMUQdGUMkLUxXRbF8RBn`). No pick in the runs file differs from the brief.
 
 - **P1. The folder setting. Accepted.** "Kinetic folder", default `Kinetic`, a new setting with a default (no migration). An entry outside the vault, the root, `.obsidian` or `.trash` is shown with its reason and the default applies. A3, A2 and A9 read the same setting.
-- **P2. Hidden from the vault tools (D4). Accepted.** A new scope rule: read, list, search and write refuse paths in the folder; root listings and search results leave it out, unless an "Allowed folders" entry is the folder or inside it (that part only). Empty "Allowed folders" still hides it. The picker and the chips follow. Root `AGENTS` stays ordinary. The refusal names the folder and how the user opens it.
+- **P2. Hidden from the vault tools (D4). Accepted.** A new scope rule: read, list, search and write refuse paths in the folder; root listings and search results leave it out, unless an "Allowed folders" entry is the folder or inside it (that part only). Empty "Allowed folders" still hides it. The picker and the chips follow (the picker hides the note, the chip marks it not readable, Q8). Root `AGENTS` stays ordinary. The refusal names the folder and how the user opens it.
 - **P3. Which notes, in what order. Accepted.** Root `AGENTS`, then every Markdown note in `<Kinetic folder>/instructions/` and subfolders, code-point path order; frontmatter stripped, trimmed, empty skipped; each under a short heading with its link; read through the vault port at every create and resume.
 - **P4. Budget. Accepted.** 24,000 characters, a constant; whole notes in order, a misfit left out and the next tried; `AGENTS` too (R1's cut goes); one notice per created or resumed session.
 - **P5. What the chat shows. Accepted.** The "Instructions:" row (Q4).
@@ -169,6 +169,14 @@ The record holds paths and markers only, never text. A new session gets a fresh 
 Why: the Kinetic folder is the one place closed by default, so naming part of it can only mean "open this"; P2's wording ("unless an Allowed folders entry is the folder or a folder inside it, that part only") already reads this way. The "Vault tools" section names such entries in a line under the field ("opens part of the Kinetic folder; the rest of the vault is unchanged", Q6), so the different behaviour is visible where the user types it. No whole-vault entry (`/`) is added and nothing is deferred: no known gap.
 
 Alternative: entries in the Kinetic folder narrow like any other (PROPOSE's pick, with a known gap). Rejected by Christoph at gate P: a change does not create new known gaps, and the user would have to list every other folder to open one instruction folder.
+
+### Q8. The chip of an open note in the Kinetic folder — accepted by Christoph on 2026-12-09 (after VERIFY-1)
+
+The `@`/`[[` picker offers no note in the Kinetic folder. The active note's chip is not hidden: it follows the vault-context baseline for any note the vault tools cannot read (`readable` false; a small note goes inline, a large one is left out and its chip says so before the send). No vault-context delta and no code change: APPLY-1 built it this way (`tests/chat-context.test.cjs`, "instruction-notes 2.3") and VERIFY-1 saw it in the dev Obsidian (task 6.2(c)).
+
+Why: the user opened the note themself, so sending a small one inline shows the model nothing the user did not choose; the vault tools still cannot read or list it.
+
+Alternative: hide the chip (the earlier wording of the vault-tools scenario and tasks 1.1/2.3). Not chosen: it needs a code change in the chat context for one folder, and the baseline already covers notes outside the scope.
 
 ### The budget and the reader in detail
 
