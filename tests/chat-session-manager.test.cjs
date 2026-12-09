@@ -768,6 +768,16 @@ test('sub-agents: a new chat session gets the provider\'s agents and hides explo
   assert.deepEqual([...created[1].hiddenBuiltinAgents], ['explore']);
 });
 
+test('sub-agents: the Notes Explorer stays first and alone without agent notes, in a created and a resumed session, and explore is hidden', async () => {
+  const { manager, sessions, runtime } = setup({ agents: () => [explorerAgent] });
+  await sendAndIdle(manager, sessions, thread('na1'), 'hello');
+  await sendAndIdle(manager, sessions, recorded('na2', ['s-5']), 'hello');
+  assert.deepEqual(runtime.created[0].agents.map((a) => a.name), ['notes-explorer']);
+  assert.deepEqual(runtime.resumed[0][1].agents.map((a) => a.name), ['notes-explorer']);
+  assert.deepEqual([...runtime.created[0].hiddenBuiltinAgents], ['explore']);
+  assert.deepEqual([...runtime.resumed[0][1].hiddenBuiltinAgents], ['explore']);
+});
+
 test('sub-agents: with no agents option, agents is [] and explore is still hidden', async () => {
   const { manager, created } = agentSetup({ withProvider: false });
   await manager.getOrCreateSession(thread('a'));

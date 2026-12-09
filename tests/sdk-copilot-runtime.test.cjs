@@ -979,6 +979,16 @@ test('sub-agents: a chat session maps agents to definitions (infer, no model, a 
   assert.notStrictEqual(agents.excludedBuiltinAgents, hidden, 'excludedBuiltinAgents is a copy');
 });
 
+test('sub-agents: a definition never gets tools null or a modelPolicy, also with an empty tool list (vault-agents 1.1)', async () => {
+  const { runtime } = await permissionRuntime();
+  const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [{ ...probeAgent(), tools: [] }, probeAgent()], hiddenBuiltinAgents: [] });
+  for (const definition of chat.sdk.config.agents.definitions) {
+    assert.ok(Array.isArray(definition.tools), 'tools is a list');
+    assert.ok(!('modelPolicy' in definition));
+  }
+  assert.deepEqual(chat.sdk.config.agents.definitions[0].tools, []);
+});
+
 test('sub-agents: a chat session with only hidden built-ins gets excludedBuiltinAgents and no definitions', async () => {
   const { runtime } = await permissionRuntime();
   const chat = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents: [], hiddenBuiltinAgents: ['explore'] });

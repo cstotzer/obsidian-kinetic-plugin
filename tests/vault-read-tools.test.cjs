@@ -487,6 +487,13 @@ test('kinetic: Projects plus Kinetic/instructions reads the instructions and ref
   assert.equal((await read.handler({ path: 'Archive/Old.md' }, { toolCallId: 'c' })).reason, 'refused: allowed');
 });
 
+test('kinetic: listing Kinetic/agents is refused by the kinetic folder rule and the note in it is not read (vault-agents 1.1)', async () => {
+  const { read, list, vault } = setup({ vault: KINETIC_VAULT() });
+  assert.equal((await list.handler({ path: 'Kinetic/agents' }, { toolCallId: 'c' })).reason, 'refused: kinetic folder');
+  assert.equal((await read.handler({ path: 'Kinetic/agents/Writer.md' }, { toolCallId: 'c' })).reason, 'refused: kinetic folder');
+  assert.equal(vault.readCount, 0);
+});
+
 test('kinetic: another Kinetic folder moves the rule', async () => {
   const vault = fakeVault({ notes: { 'Kinetic/Notes.md': 'n', 'Config/Agent/instructions/Rules.md': 'r' } });
   const { read, kinetic } = setup({ vault });

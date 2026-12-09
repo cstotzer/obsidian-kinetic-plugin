@@ -8,7 +8,7 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 
 ## 1. Baseline tests first
 
-- [ ] 1.1 Against today's code, before anything moves (design.md, Evidence): in `tests/chat-session-manager.test.cjs` a session whose `agents` option returns only the Notes Explorer gets exactly `[notes-explorer]` and hides `explore`, created and resumed; in `tests/vault-read-tools.test.cjs` and `tests/vault-search.test.cjs` listing `Kinetic/agents` is refused by the `kinetic folder` rule and a search never returns or reads `Kinetic/agents/Writer.md`; in `tests/sdk-copilot-runtime.test.cjs` a definition never gets `tools: null` and has no `modelPolicy`; in `tests/settings-tab-sections.test.cjs` today's order holds. Add only what is missing. Verify: the new tests pass on the unchanged code; `npm test` and `npm run build:release` pass.
+- [x] 1.1 Against today's code, before anything moves (design.md, Evidence): in `tests/chat-session-manager.test.cjs` a session whose `agents` option returns only the Notes Explorer gets exactly `[notes-explorer]` and hides `explore`, created and resumed; in `tests/vault-read-tools.test.cjs` and `tests/vault-search.test.cjs` listing `Kinetic/agents` is refused by the `kinetic folder` rule and a search never returns or reads `Kinetic/agents/Writer.md`; in `tests/sdk-copilot-runtime.test.cjs` a definition never gets `tools: null` and has no `modelPolicy`; in `tests/settings-tab-sections.test.cjs` today's order holds. Add only what is missing. Verify: the new tests pass on the unchanged code; `npm test` and `npm run build:release` pass.
 
 ## 2. Parser and tool names
 

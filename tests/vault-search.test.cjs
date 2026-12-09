@@ -208,6 +208,14 @@ test('kinetic: search leaves the folder out, never reads its notes, and logs no 
   assert.deepEqual(entries.filter((e) => /refused/.test(e.text)), []);
 });
 
+test('kinetic: a search never returns or reads a note in Kinetic/agents (vault-agents 1.1)', async () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': 'researcher notes', 'Kinetic/agents/Writer.md': 'researcher prompt' } });
+  const { search } = setup({ vault });
+  const result = await search.handler({ query: 'researcher' }, call);
+  assert.equal(result.text, '[[Projects/Plan]] — "researcher notes"');
+  assert.deepEqual([...vault.reads.keys()], ['Projects/Plan.md']);
+});
+
 test('kinetic: searching in the folder is refused; with an opened part only that part is searched', async () => {
   const vault = fakeVault({ notes: { 'Projects/Plan.md': 'needle', 'Kinetic/instructions/A.md': 'needle', 'Kinetic/agents/B.md': 'needle' } });
   const closed = setup({ vault });
