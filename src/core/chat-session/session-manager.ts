@@ -19,6 +19,7 @@ import { RuntimeNotRunning, abortError, isRuntimeNotRunning } from '../runtime/s
 import type { TurnEvent } from '../turn/events';
 import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
 import { SentNotes, type SentNote, type SentNotesView } from '../vault-context/sent-notes';
+import type { InstructionChanges } from './instruction-changes';
 import type { InstructionNoteEntry, InstructionNotes } from './instruction-notes';
 import { rewindResult } from './message-edit';
 import { TodoTracker } from './todos';
@@ -136,6 +137,8 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   instructions?: () => Promise<InstructionNotes>;
   /** A session was created or resumed with notes left out over the budget: those notes, once per session. */
   onInstructionsLeftOut?: (threadId: string, notes: InstructionNoteEntry[]) => void;
+  /** Keeps the markers of notes changed since a session started: a record per open session (instruction-notes). */
+  instructionChanges?: InstructionChanges;
   /** The line added to every chat prompt (note-link-guidance); called per new or resumed session. Default: CHAT_NOTE_LINKS_REMINDER; null or empty: none. */
   linkReminder?: () => string | null;
   /** Declined notes for the agent (turn-review, Decision 7); none by default. */
@@ -295,6 +298,7 @@ export class ChatSessionManager {
     });
     this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
     this.sessionNotes.set(thread.id, instructions?.notes ?? []);
+    this.options.instructionChanges?.begin(thread.id, instructions?.notes ?? []);
     const leftOut = (instructions?.notes ?? []).filter((note) => note.status === 'left-out');
     if (leftOut.length > 0) this.options.onInstructionsLeftOut?.(thread.id, leftOut);
   }
@@ -497,6 +501,7 @@ export class ChatSessionManager {
     this.activeSessions.clear();
     this.todoTrackers.clear();
     this.pluginToolNames.clear();
+    for (const id of this.sessionNotes.keys()) this.options.instructionChanges?.end(id);
     this.sessionNotes.clear();
   }
 
@@ -505,6 +510,7 @@ export class ChatSessionManager {
     this.todoTrackers.delete(threadId);
     this.pluginToolNames.delete(threadId);
     this.sessionNotes.delete(threadId);
+    this.options.instructionChanges?.end(threadId);
   }
 
   /** The instruction notes the thread's open session got, or null without an open session (instruction-notes). */

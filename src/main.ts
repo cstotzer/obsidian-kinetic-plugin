@@ -16,6 +16,7 @@ import { actionCommandId, actionCommandIds } from './core/actions/run';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
 import { readInstructionNotes, type InstructionNotes } from './core/chat-session/instruction-notes';
+import { InstructionChanges } from './core/chat-session/instruction-changes';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
@@ -149,6 +150,7 @@ export default class CopilotPlugin extends Plugin {
   private obsidianVault?: ObsidianVault;
   private kineticFolderInstance?: KineticFolder;
   private vaultWatcherInstance?: ObsidianVaultWatcher;
+  private instructionChangesInstance?: InstructionChanges;
   private noteNameIndex?: NoteNameIndex;
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
@@ -205,6 +207,15 @@ export default class CopilotPlugin extends Plugin {
    */
   get vaultWatcher(): VaultWatchPort {
     return (this.vaultWatcherInstance ??= new ObsidianVaultWatcher(this.app));
+  }
+
+  /** The notes changed since each open session started (instruction-notes); built on first use, watching until unload. */
+  get instructionChanges(): InstructionChanges {
+    return (this.instructionChangesInstance ??= new InstructionChanges({
+      watch: this.vaultWatcher,
+      kineticFolder: () => this.kineticFolder(),
+      log: this.logger.forSource('chat-session'),
+    }));
   }
 
   /** The vault behind the vault tools (vault-tools); reads Obsidian's vault only when used. */
@@ -277,6 +288,7 @@ export default class CopilotPlugin extends Plugin {
       vaultTools: () => this.vaultTools,
       instructionNotes: () => this.instructionNotes(),
       previewInstructionNotes: () => this.previewInstructionNotes(),
+      instructionChanges: () => this.instructionChanges,
       log: (source) => this.logger.forSource(source),
       chatSession: () => this.settingsStore.get('chatSession'),
       onVaultToolsChange: (listener) => {
@@ -659,6 +671,7 @@ export default class CopilotPlugin extends Plugin {
     // Abort any in-flight requests
     this.editorActionsInstance?.abortAll();
 
+    this.instructionChangesInstance?.dispose();
     // Close chat sessions, then stop the CLI with a bounded wait; then write
     // what is pending to the log file (later lines reach the console only).
     // Obsidian does not await onunload(), so this runs on in the background.
