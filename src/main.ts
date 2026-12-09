@@ -21,6 +21,7 @@ import { chatSessionSection, type ChatSessionSettings } from './core/chat-sessio
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
 import { AgentRegistry } from './core/custom-agents/registry';
+import { agentsFolderOf } from './core/custom-agents/paths';
 import { CHAT_BUILTIN_TOOL_NAMES } from './adapters/sdk/permissions';
 import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstructionsNotePath } from './core/kinetic-folder/folder';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
@@ -37,6 +38,7 @@ import { ObsidianActiveNote, selectionLines } from './adapters/obsidian/active-n
 import type { ActiveNotePort } from './core/ports/active-note';
 import { vaultToolsSettingsSection } from './ui/settings/vault-tools-section';
 import { kineticFolderSettingsSection } from './ui/settings/kinetic-folder-section';
+import { agentsSettingsSection } from './ui/settings/agents-section';
 import type { ChatData, ChatOptions } from './core/chat/types';
 import type { ConversationStorage } from './core/ports/conversation-storage';
 import type { CatalogModel } from './core/ports/copilot-runtime';
@@ -93,7 +95,7 @@ const SETTINGS_SECTIONS = {
 };
 
 /** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
-const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, kineticFolderSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, kineticFolderSettingsSection, agentsSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
 
 export type PluginSettings = {
   runtime: RuntimeSettings;
@@ -998,6 +1000,19 @@ export default class CopilotPlugin extends Plugin {
         instructionsFolderExists: () => this.vaultPort.stat(instructionsFolderOf(this.kineticFolder()))?.type === 'folder',
         previewNotes: () => this.previewInstructionNotes(),
         newInstructionsNote: () => this.createInstructionsNote(),
+        openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
+      },
+      agents: {
+        refresh: () => {
+          this.agents.reload({ kind: 'section' });
+          return this.agents.settled();
+        },
+        snapshot: () => this.agents.snapshot(),
+        onChange: (listener) => this.agents.onChange(listener),
+        kineticFolder: () => this.kineticFolder(),
+        folderExists: () => this.vaultPort.stat(agentsFolderOf(this.kineticFolder()))?.type === 'folder',
+        models: () => (this.availableModels.length > 0 ? this.availableModels.map((model) => model.id) : null),
+        label: (path) => this.noteNames.identity(path).label,
         openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
       },
       log: this.logger.forSource('runtime-connection'),

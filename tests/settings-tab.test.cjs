@@ -88,7 +88,7 @@ function openTab(plugin, context = {}) {
 const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
 /** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
 function under(heading) {
-  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics'];
+  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics'];
   const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
   const names = [];
   for (const s of ui.settings.slice(start + 1)) {
@@ -112,8 +112,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
   // MODIFIED by vault-read-tools: "Vault tools" between Chat and Editor actions.
   // MODIFIED by conversation-retention: "Conversations" between Chat and Vault tools.
-  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
-  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Vault tools', 'Editor actions', 'Diagnostics']);
+  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
+  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics']);
   assert.equal(headings().at(-1), 'Diagnostics');
   // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
   // MODIFIED by cli-environment-and-discovery: the three environment settings after the path field.
@@ -125,6 +125,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   assert.deepEqual(under('Conversations'), ['Delete conversations after']);
   // VERIFY-3 (instruction-notes 6.7): the notes list is a setting of its own, so it sits in a card.
   assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'Instruction notes', 'New instructions note']);
+  // vault-agents 5.1: the Agents section sits after the Kinetic folder and before Vault tools.
+  assert.deepEqual(under('Agents'), ['Agent notes']);
   assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -1063,4 +1065,69 @@ test('Kinetic folder: a note that cannot be created shows a notice and logs an e
   assert.deepEqual(opened, []);
   assert.deepEqual(notices, ['Kinetic could not create the instructions note. See the log for details.']);
   assert.equal(plugin.logged.filter((e) => e.source === 'plugin-settings' && e.level === 'error').length, 1);
+});
+
+// ── vault-agents 5.1: the Agents section ──────────────────────────────────────
+
+const agentNote = (name, extra = '') => `---\ndescription: d\ntools:\n  - read\n${name ? `name: ${name}\n` : ''}${extra}---\nDo the work.\n`;
+
+async function agentsTab(notes) {
+  const world = await kineticTab(notes);
+  await settle();
+  const list = world.block('kinetic-agent-list');
+  const rows = () => list.children.map((c) => [c.cls, ui.textOf(c)]);
+  return { ...world, list, rows };
+}
+
+test('Agents: the spec\'s three notes in path order, valid with name, tools and model, invalid with their reason', async () => {
+  const { rows } = await agentsTab({
+    'Kinetic/agents/Researcher.md': agentNote('', 'model: gpt-5\n'),
+    'Kinetic/agents/Broken.md': '---\ndescription: d\n---\nText\n',
+    'Kinetic/agents/Writer.md': agentNote('', 'handoffs: x\n'),
+  });
+  const text = rows();
+  assert.deepEqual(text.map(([cls]) => cls), ['kinetic-agent-item kinetic-agent-invalid', 'kinetic-agent-item', 'kinetic-agent-item']);
+  assert.match(text[0][1], /^Broken invalid: no tools list$/);
+  assert.match(text[1][1], /^Researcher researcher tools: vault_read_note.*model: gpt-5/);
+  assert.match(text[2][1], /^Writer writer tools: .*ignored: handoffs$/);
+});
+
+test('Agents: labels are the shortest unique label, never a path or .md', async () => {
+  const { list } = await agentsTab({ 'Kinetic/agents/Researcher.md': agentNote('') });
+  const link = list.children[0].children[0];
+  assert.equal(link.text, 'Researcher');
+  assert.ok(!/\.md|\//.test(link.text));
+});
+
+test('Agents: a click on a note opens it', async () => {
+  const { list, opened } = await agentsTab({ 'Kinetic/agents/Researcher.md': agentNote('') });
+  list.children[0].children[0].fire('click');
+  assert.deepEqual(opened, [['Kinetic/agents/Researcher.md', '', false]]);
+});
+
+test('Agents: a name taken by an earlier note names the winner as a link', async () => {
+  const { list } = await agentsTab({
+    'Kinetic/agents/A.md': agentNote('same'),
+    'Kinetic/agents/B.md': agentNote('same'),
+  });
+  const invalid = list.children[1];
+  assert.match(ui.textOf(invalid), /^B invalid: the name same is taken by A$/);
+  assert.equal(invalid.children.at(-1).children.at(-1).text, 'A');
+});
+
+test('Agents: a reserved name says so', async () => {
+  const { rows } = await agentsTab({ 'Kinetic/agents/explore.md': agentNote('explore') });
+  assert.match(rows()[0][1], /the name explore is reserved/);
+});
+
+test('Agents: a missing folder says so; an empty one says there are no notes', async () => {
+  const missing = await agentsTab({});
+  assert.deepEqual(missing.list.children.map((c) => ui.textOf(c)), ['Kinetic/agents/ does not exist yet.']);
+  const empty = await agentsTab({ 'Kinetic/agents/readme.txt': 'x' });
+  assert.deepEqual(empty.list.children.map((c) => ui.textOf(c)), ['No agent notes yet.']);
+});
+
+test('Agents: a model missing from the catalog is flagged', async () => {
+  const { rows } = await agentsTab({ 'Kinetic/agents/R.md': agentNote('', 'model: no-such-model\n') });
+  assert.match(rows()[0][1], /model: no-such-model \(not in the model list\)/);
 });
