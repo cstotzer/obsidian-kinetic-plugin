@@ -68,7 +68,7 @@ All fourteen picks of the BRIEF (`runs/vault-agents.md`, "Picks", refreshed 2026
 - **P9. Libraries. Accepted.** None (below).
 - **P10. Logging. Accepted.** Log points table below.
 - **P11. ADR and spec. Accepted.** ADR 0043 (Proposed in PROPOSE, accepted by Christoph on 2026-12-09 (gate P)); new spec `custom-agents` (with the Agents section and "New agent", gate P F2); `plugin-settings` delta for the section order only, and the `chat-session` delta.
-- **P12. Size. Accepted.** One change, 13 tasks (tasks.md), so no split.
+- **P12. Size. Accepted.** One change, 14 tasks (tasks.md; 5.3 added in UPDATE-2), so no split.
 - **P13. Checks. Accepted.** Integration in task 4.3, UI checks in task 6.2.
 - **P14. Known gaps. Accepted.** proposal.md, Known gaps.
 
@@ -116,7 +116,7 @@ As proposed, accepted by Christoph on 2026-12-09 (gate P) (as Q2).
 
 - Description (in the first setting's description): "Sub-agents defined as notes in `<folder>/agents/`. A new or continued conversation gets the valid ones; starting one always asks."
 - One row per note, in code-point path order, valid and invalid mixed so a clash is next to its winner:
-  - valid: the note as a link (shortest unique label, ADR 0034; click opens it), then `` `wiki-keeper` ``, then "tools: vault_read_note, vault_search_notes" (or "tools: none"), then "model: gpt-5" when set, with " (not in the model list)" when the catalog is known and lacks it; ignored fields and dropped tools as a muted line "ignored: execute, handoffs".
+  - valid: the note as a link (the agent label below; click opens it), then `` `wiki-keeper` ``, then "tools: vault_read_note, vault_search_notes" (or "tools: none"), then "model: gpt-5" when set, with " (not in the model list)" when the catalog is known and lacks it; ignored fields and dropped tools as a muted line "ignored: execute, handoffs".
   - invalid: the link, then "invalid:" and the reason, in the warning colour. Reason texts:
     - "the frontmatter could not be read"
     - "no `tools` list"
@@ -124,8 +124,9 @@ As proposed, accepted by Christoph on 2026-12-09 (gate P) (as Q2).
     - "no prompt: the note has no text below its properties"
     - "no usable name"
     - "the name `writer` is reserved"
-    - "the name `writer` is taken by [[Kinetic/agents/a/Writer|Writer]]" (a link)
+    - "the name `writer` is taken by [[Kinetic/agents/a/Writer|Writer]]" (a link to the winner, with the agent label below)
     - "the note could not be read"
+- **Agent label** (accepted by Christoph on 2026-12-09 (VERIFY-2), option A): every agent-note link the section draws, valid and invalid rows and the clash reason's link to the winner, shows the note's shortest unique label (ADR 0032, `NoteNameIndex.identity`) with a final `.agent` (any case) dropped, unless the shortened label equals another note's shortest unique label in the vault (compared without case); then the full label stays. Examples: `Kinetic/agents/Researcher.agent.md` → `Researcher`; with a second `Researcher.agent.md` elsewhere, `Kinetic/agents/a/Researcher.agent.md` (label `a/Researcher.agent`) → `a/Researcher`; `Researcher.md` next to `Researcher.agent.md` → `Researcher` and `Researcher.agent`; a vault note `Projects/Researcher.md` keeps `Researcher.agent`. Never a path or `.md`. It lives in a pure helper `agentLabelOf(label, isTaken)` in `src/core/custom-agents/paths.ts` next to `agentTitleOf`, fed the note's shortest unique label and a lookup that says whether another note has a given label (case-insensitive); the section's `label` in the `main.ts` wiring calls it with `NoteNameIndex`. Why: dropping `.agent` alone can give two notes one label, and a link whose label names another note misleads.
 - No notes and the folder exists: "No agent notes yet." The folder missing: "`Kinetic/agents/` does not exist yet." (as instruction-notes' line).
 - Button row "New agent", description "Creates an agent note in the agents folder and opens it.", call-to-action style (the section's only button, ADR 0014).
 - The section reads `registry.snapshot()` after `settled()` on each render and redraws on `onChange` while the tab is open.
