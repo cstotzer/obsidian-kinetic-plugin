@@ -59,6 +59,10 @@ export interface AgentDefinition {
   prompt: string;
   /** Tool names; never more than the session's filter offers, and never left out (the SDK reads that as all tools; ADR 0024). */
   tools: readonly string[];
+  /** A model id the agent prefers (custom-agents); left out, the agent inherits the chat's model. Never a requirement. */
+  model?: string;
+  /** `false` turns delegation to the agent off (custom-agents); left out, the SDK's default applies. */
+  infer?: boolean;
 }
 
 export interface SessionOptions {

@@ -1,0 +1,145 @@
+// Names and validity of agent notes (vault-agents 3.1; design.md Q1, pick 4).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { loadSource } = require('./helpers/load-source.cjs');
+const { fakeVault } = require('./helpers/fake-vault.cjs');
+
+const { parseAgentNote } = loadSource('core/custom-agents/agent-note.ts');
+const { kebabName, CLI_BUILTIN_AGENT_NAMES, RESERVED_AGENT_NAMES, evaluateAgentNote, resolveAgents, compareCodePoints, unreadableNote } = loadSource('core/custom-agents/validity.ts');
+const { CHAT_BUILTIN_TOOL_NAMES } = loadSource('adapters/sdk/permissions.ts');
+
+const vault = fakeVault();
+const builtins = new Set(CHAT_BUILTIN_TOOL_NAMES);
+const evaluate = (path, text) => evaluateAgentNote(path, parseAgentNote(text, { path, vault }), builtins);
+const note = (front, body = 'Do the work.') => `---\n${front}\n---\n${body}`;
+const GOOD = 'description: d\ntools: [read]';
+const resolve = (files) => resolveAgents(Object.entries(files).map(([path, text]) => evaluate(path, text)));
+const reasonsOf = (resolved) => Object.fromEntries(resolved.invalid.map((n) => [n.path, n.reason]));
+
+test('kebabName: spaces, marks, digits and nothing usable', () => {
+  assert.equal(kebabName('Wiki keeper'), 'wiki-keeper');
+  assert.equal(kebabName('Übersicht 2'), 'ubersicht-2');
+  assert.equal(kebabName('  --Mixed_Case!! name--  '), 'mixed-case-name');
+  assert.equal(kebabName('日本語'), '');
+  assert.equal(kebabName('---'), '');
+  assert.equal(kebabName('ＦＵＬＬ width'), 'full-width');
+});
+
+test('the reserved names: notes-explorer and the CLI built-ins', () => {
+  assert.deepEqual([...CLI_BUILTIN_AGENT_NAMES], ['explore', 'general-purpose', 'rubber-duck', 'code-review', 'research', 'security-review']);
+  assert.deepEqual([...RESERVED_AGENT_NAMES], ['notes-explorer', ...CLI_BUILTIN_AGENT_NAMES]);
+});
+
+test('a valid note gives the definition: kebab name, display name as typed, mapped tools, model, infer, prompt', () => {
+  const resolved = resolve({ 'Kinetic/agents/Researcher.agent.md': note('name: Wiki keeper\ndescription: Finds notes\ntools: [read, search, execute]\nmodel: gpt-5\ninfer: false', 'Research the topic.') });
+  assert.equal(resolved.invalid.length, 0);
+  const [valid] = resolved.valid;
+  assert.equal(valid.path, 'Kinetic/agents/Researcher.agent.md');
+  assert.equal(valid.title, 'Researcher');
+  assert.deepEqual(valid.dropped, ['execute']);
+  const { definition } = valid;
+  assert.equal(definition.name, 'wiki-keeper');
+  assert.equal(definition.displayName, 'Wiki keeper');
+  assert.equal(definition.description, 'Finds notes');
+  assert.deepEqual(definition.tools, ['vault_read_note', 'vault_list_folder', 'vault_search_notes']);
+  assert.equal(definition.model, 'gpt-5');
+  assert.equal(definition.infer, false);
+  assert.ok(definition.prompt.startsWith('Research the topic.'));
+});
+
+test('without name, model and infer: the title is the name, and the optional fields are left out', () => {
+  const { valid } = resolve({ 'Kinetic/agents/Wiki keeper.md': note(GOOD) });
+  assert.equal(valid[0].definition.name, 'wiki-keeper');
+  assert.equal(valid[0].definition.displayName, 'Wiki keeper');
+  assert.ok(!('model' in valid[0].definition));
+  assert.ok(!('infer' in valid[0].definition));
+});
+
+test('missing tools: invalid with the no-tools reason, never offered', () => {
+  const resolved = resolve({ 'Kinetic/agents/Draft.md': note('description: d') });
+  assert.deepEqual(resolved.valid, []);
+  assert.deepEqual(resolved.invalid[0].reason, { kind: 'no-tools' });
+});
+
+test('every tool dropped: invalid and the reason names the dropped tools', () => {
+  const resolved = resolve({ 'Kinetic/agents/Shell.md': note('description: d\ntools: [execute, shell]') });
+  assert.deepEqual(resolved.invalid[0].reason, { kind: 'all-tools-dropped', dropped: ['execute', 'shell'] });
+});
+
+test('tools: [] is valid with an empty tool list', () => {
+  const { valid, invalid } = resolve({ 'Kinetic/agents/Talker.md': note('description: d\ntools: []') });
+  assert.equal(invalid.length, 0);
+  assert.deepEqual(valid[0].definition.tools, []);
+});
+
+test('an empty body is invalid: no prompt', () => {
+  const { invalid } = resolve({ 'Kinetic/agents/Empty.md': '---\ndescription: d\ntools: [read]\n---\n\n' });
+  assert.deepEqual(invalid[0].reason, { kind: 'no-prompt' });
+});
+
+test('unreadable frontmatter is invalid, and a note that could not be read has its own reason', () => {
+  const { invalid } = resolveAgents([evaluate('Kinetic/agents/Broken.md', note('broken: [unclosed\njust text')), unreadableNote('Kinetic/agents/Gone.md', 'Gone')]);
+  assert.deepEqual(invalid.map((n) => [n.path, n.reason.kind]), [['Kinetic/agents/Broken.md', 'unreadable-frontmatter'], ['Kinetic/agents/Gone.md', 'unreadable-note']]);
+});
+
+test('no usable name: a title or name that kebab-cases to nothing', () => {
+  const { invalid } = resolve({ 'Kinetic/agents/日本語.md': note(GOOD), 'Kinetic/agents/Ok.md': note('name: "---"\n' + GOOD) });
+  assert.deepEqual(invalid.map((n) => n.reason.kind), ['no-name', 'no-name']);
+});
+
+test('the checks run in the spec order: frontmatter, tools, tools left, prompt, name', () => {
+  assert.equal(resolve({ 'Kinetic/agents/日本語.md': '---\ndescription: d\n---\n' }).invalid[0].reason.kind, 'no-tools');
+  assert.equal(resolve({ 'Kinetic/agents/日本語.md': '---\ntools: [execute]\n---\n' }).invalid[0].reason.kind, 'all-tools-dropped');
+  assert.equal(resolve({ 'Kinetic/agents/日本語.md': '---\ntools: [read]\n---\n' }).invalid[0].reason.kind, 'no-prompt');
+});
+
+test('reserved names: notes-explorer, general-purpose and explore are invalid; the reason names the name', () => {
+  const resolved = resolve({
+    'Kinetic/agents/notes-explorer.md': note(GOOD),
+    'Kinetic/agents/General Purpose.md': note(GOOD),
+    'Kinetic/agents/explore.agent.md': note(GOOD),
+  });
+  assert.deepEqual(resolved.valid, []);
+  assert.deepEqual(resolved.invalid.map((n) => n.reason), [
+    { kind: 'reserved', name: 'general-purpose' },
+    { kind: 'reserved', name: 'explore' },
+    { kind: 'reserved', name: 'notes-explorer' },
+  ], 'in path order');
+  assert.deepEqual(resolved.invalid.map((n) => n.reason.name).sort(), ['explore', 'general-purpose', 'notes-explorer']);
+});
+
+test('a name clash: the first path in code-point order keeps the name, later notes link it', () => {
+  const resolved = resolve({
+    'Kinetic/agents/b/Writer.agent.md': note(GOOD),
+    'Kinetic/agents/a/Writer.md': note(GOOD),
+    'Kinetic/agents/c/writer.md': note('name: WRITER\n' + GOOD),
+  });
+  assert.deepEqual(resolved.valid.map((n) => n.path), ['Kinetic/agents/a/Writer.md']);
+  assert.deepEqual(reasonsOf(resolved), {
+    'Kinetic/agents/b/Writer.agent.md': { kind: 'name-taken', name: 'writer', winner: 'Kinetic/agents/a/Writer.md' },
+    'Kinetic/agents/c/writer.md': { kind: 'name-taken', name: 'writer', winner: 'Kinetic/agents/a/Writer.md' },
+  });
+});
+
+test('a reserved name never claims the slot, and an invalid note never holds a name', () => {
+  const resolved = resolve({
+    'Kinetic/agents/a/Research.md': note(GOOD),
+    'Kinetic/agents/b/Writer.md': note('description: d'),
+    'Kinetic/agents/c/Writer.md': note(GOOD),
+  });
+  assert.deepEqual(resolved.valid.map((n) => n.path), ['Kinetic/agents/c/Writer.md']);
+  assert.equal(reasonsOf(resolved)['Kinetic/agents/a/Research.md'].kind, 'reserved');
+  assert.equal(reasonsOf(resolved)['Kinetic/agents/b/Writer.md'].kind, 'no-tools');
+});
+
+test('all notes come back in code-point path order, valid and invalid mixed', () => {
+  const resolved = resolve({ 'Kinetic/agents/b.md': note(GOOD), 'Kinetic/agents/B.md': note('description: d'), 'Kinetic/agents/a/z.md': note(GOOD) });
+  assert.deepEqual(resolved.all.map((n) => n.path), ['Kinetic/agents/B.md', 'Kinetic/agents/a/z.md', 'Kinetic/agents/b.md']);
+});
+
+test('compareCodePoints: by code point, not by locale; a prefix sorts first', () => {
+  assert.ok(compareCodePoints('B', 'a') < 0);
+  assert.ok(compareCodePoints('a', 'ab') < 0);
+  assert.equal(compareCodePoints('x', 'x'), 0);
+  assert.ok(compareCodePoints('\u{1F600}', '￿') > 0, 'an astral code point sorts after the BMP');
+});
