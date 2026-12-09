@@ -373,7 +373,7 @@ test('plugin-settings: version 3 data with vault tools off and no conversation l
   };
   const { plugin, file } = await loadPlugin(saved);
   assert.equal(file.writes, 0, 'loading writes nothing');
-  assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultWriteToolsEnabled: false, vaultToolsFolders: [] });
+  assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultWriteToolsEnabled: false, vaultToolsFolders: [], vaultWritableFolders: [] });
   const control = await settingsTab(plugin);
   await control('text', 'Path to Copilot executable').handler('/opt/copilot2');
   assert.equal(file.data.settingsVersion, 5);
@@ -397,7 +397,7 @@ test('plugin-settings: a new setting with a default keeps the version (version 5
   const disk = pluginDisk(saved);
   disk.conversations.files.set('t1', JSON.stringify({ formatVersion: 1, ...conversation('t1') }));
   const { plugin, file } = await loadPlugin(undefined, disk);
-  assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultWriteToolsEnabled: true, vaultToolsFolders: [] });
+  assert.deepEqual(plugin.settingsStore.get('vaultTools'), { vaultWriteToolsEnabled: true, vaultToolsFolders: [], vaultWritableFolders: [] });
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Projects']; });
   assert.equal(file.data.settingsVersion, 5);
   assert.deepEqual(file.data.vaultToolsFolders, ['Projects']);
