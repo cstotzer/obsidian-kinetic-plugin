@@ -7,6 +7,46 @@
 // them throw, `setText` edits a note as the user would, `textOf` reads it.
 // trashIfUnchanged (vault-undo) removes the note and records ['trash', path].
 
+/**
+ * A small stand-in for Obsidian's parseYaml: `key: value` lines, quoted strings, `true`/`false`, `[a, b]`,
+ * and a block list under `key:`. Anything else (an unclosed `[`, a line that is no key) throws, as a YAML error does.
+ */
+function fakeParseYaml(raw) {
+  const data = {};
+  let listKey = null;
+  const scalar = (value) => {
+    const v = value.trim();
+    if (v === '') return null;
+    if (/^"(.*)"$/.test(v) || /^'(.*)'$/.test(v)) return v.slice(1, -1);
+    if (v === 'true') return true;
+    if (v === 'false') return false;
+    return v;
+  };
+  for (const line of raw.split(/\r?\n/)) {
+    if (line.trim() === '') continue;
+    const item = /^\s+-\s+(.*)$/.exec(line);
+    if (item && listKey !== null) {
+      if (!Array.isArray(data[listKey])) data[listKey] = [];
+      data[listKey].push(scalar(item[1]));
+      continue;
+    }
+    const pair = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(line);
+    if (!pair) throw new Error(`bad YAML line: ${line}`);
+    const [, key, value = ''] = pair;
+    listKey = key;
+    if (value.startsWith('[')) {
+      if (!value.endsWith(']')) throw new Error('unclosed flow list');
+      const inner = value.slice(1, -1).trim();
+      data[key] = inner === '' ? [] : inner.split(',').map((x) => scalar(x));
+    } else {
+      data[key] = scalar(value);
+    }
+  }
+  return data;
+}
+
+const FRONTMATTER = /^---\r?\n((?:[\s\S]*?\r?\n)?)---[ \t]*(?:\r?\n|$)/;
+
 /** Obsidian's normalizePath (obsidian.d.ts / app.js, 1.12). */
 function normalizePath(path) {
   let result = path.replace(/([\\/])+/g, '/').replace(/(^\/+|\/+$)/g, '');
@@ -66,6 +106,16 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
     },
     withoutFrontmatter(text) {
       return text.replace(/^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/, '');
+    },
+    frontmatter(text) {
+      const block = FRONTMATTER.exec(text);
+      if (!block) return { found: false };
+      const raw = block[1].replace(/\r?\n$/, '');
+      try {
+        return { found: true, data: fakeParseYaml(raw) };
+      } catch {
+        return { found: true, error: true, raw };
+      }
     },
     listFolder(path) {
       if (path !== '' && entries.get(path) !== 'folder') return null;
@@ -219,4 +269,4 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
   return vault;
 }
 
-module.exports = { fakeVault, normalizePath };
+module.exports = { fakeVault, fakeParseYaml, normalizePath };

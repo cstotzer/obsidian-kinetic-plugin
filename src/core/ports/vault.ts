@@ -10,6 +10,15 @@ export type VaultEntryType = 'note' | 'folder' | 'file';
 /** A text search prepared once and run on many texts (Obsidian's prepareSimpleSearch). */
 export type PreparedSearch = (text: string) => { score: number; matches: [number, number][] } | null;
 
+/**
+ * A note's frontmatter read as YAML (custom-agents, design.md Q5): no block, the properties as an object, or
+ * a block Obsidian's YAML parser rejects (or that is not a map) with its raw text for a fallback reader.
+ */
+export type VaultFrontmatter =
+  | { found: false }
+  | { found: true; data: Record<string, unknown> }
+  | { found: true; error: true; raw: string };
+
 export interface VaultPort {
   /** The vault's config folder (`app.vault.configDir`), e.g. `.obsidian`. */
   readonly configDir: string;
@@ -21,6 +30,8 @@ export interface VaultPort {
   readNote(path: string): Promise<string>;
   /** `text` without its frontmatter block, by Obsidian's own rule (getFrontMatterInfo). */
   withoutFrontmatter(text: string): string;
+  /** The frontmatter of `text` parsed with Obsidian's YAML (getFrontMatterInfo + parseYaml); never throws. */
+  frontmatter(text: string): VaultFrontmatter;
   /** The folder's direct subfolders and Markdown notes, as full vault paths; null when it is not a folder. `''` is the root. */
   listFolder(path: string): { folders: string[]; notes: string[] } | null;
   /** Every Markdown note's path. */

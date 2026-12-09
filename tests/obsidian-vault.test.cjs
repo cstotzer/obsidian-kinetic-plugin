@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
-const { normalizePath } = require('./helpers/fake-vault.cjs');
+const { normalizePath, fakeParseYaml } = require('./helpers/fake-vault.cjs');
 
 class TAbstractFile { constructor(path) { this.path = path; this.name = path.split('/').pop(); } }
 class TFile extends TAbstractFile { constructor(path) { super(path); this.extension = path.includes('.') ? path.split('.').pop() : ''; } }
@@ -28,8 +28,15 @@ const obsidian = {
   },
   // Where the frontmatter ends, as Obsidian answers: 0 without a leading `---` block.
   getFrontMatterInfo: (content) => {
-    const block = /^---\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/.exec(content);
-    return { exists: block !== null, contentStart: block ? block[0].length : 0 };
+    const block = /^---\r?\n((?:[\s\S]*?\r?\n)?)---[ \t]*(?:\r?\n|$)/.exec(content);
+    return { exists: block !== null, frontmatter: block ? block[1].replace(/\r?\n$/, '') : '', contentStart: block ? block[0].length : 0 };
+  },
+  // Obsidian's parseYaml: null for an empty text, a throw on an error, any value otherwise (a scalar line stays a string).
+  parseYaml: (text) => {
+    if (text.trim() === '') return null;
+    if (/^\s*[A-Za-z]+\s*$/.test(text)) return text.trim();
+    if (/^\s*-\s/.test(text)) return ['a'];
+    return fakeParseYaml(text);
   },
   prepareFuzzySearch: (query) => {
     fuzzied.push(query);
@@ -91,6 +98,17 @@ test('stat: note, folder, other file, root and nothing', () => {
   assert.deepEqual(vault.stat('VT/image.png'), { type: 'file' });
   assert.equal(vault.stat('Missing.md'), null);
   assert.equal(vault.configDir, '.obsidian');
+});
+
+test('frontmatter: no block, a YAML map, an empty block, and an error or a non-map with the raw block (custom-agents 2.1)', () => {
+  const vault = new ObsidianVault(app());
+  assert.deepEqual(vault.frontmatter('Just text'), { found: false });
+  assert.deepEqual(vault.frontmatter('---\nname: Writer\ntools: [read, edit]\n---\nBody'), { found: true, data: { name: 'Writer', tools: ['read', 'edit'] } });
+  assert.deepEqual(vault.frontmatter('---\n---\nBody'), { found: true, data: {} });
+  assert.deepEqual(vault.frontmatter('---\ndescription: ok\ntools: [read\n---\nBody'), { found: true, error: true, raw: 'description: ok\ntools: [read' });
+  assert.deepEqual(vault.frontmatter('---\njust a scalar\n---\nBody'), { found: true, error: true, raw: 'just a scalar' });
+  assert.deepEqual(vault.frontmatter('---\n- a\n---\nBody'), { found: true, error: true, raw: '- a' });
+  assert.deepEqual(vault.frontmatter('---\nname: Open\nNo closing line'), { found: false }, 'an unclosed block is no frontmatter');
 });
 
 test('listFolder: subfolders and Markdown notes only, as full paths; null for a note or nothing', () => {
