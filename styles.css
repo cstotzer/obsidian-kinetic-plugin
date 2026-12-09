@@ -1730,8 +1730,10 @@
   font-family: var(--font-interface);
 }
 
-/* A chat view narrower than 320px keeps the glyph only; the tooltip and accessible name keep the name. */
-@container kinetic-chat-view (max-width: 320px) {
+/* A chat view narrower than 320px keeps the glyph only; the tooltip and accessible name keep the name.
+   The container is the model row, 40px narrower than the view (Obsidian's view padding --size-4-3 and the
+   input container's --size-4-2, on each side), so a 320px view is a 280px row. */
+@container kinetic-chat-view (max-width: 280px) {
   .kinetic-agent-picker-label {
     display: none;
   }
