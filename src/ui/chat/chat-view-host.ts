@@ -1,4 +1,5 @@
 import type { ChatData } from '../../core/chat/types';
+import type { InstructionChanges } from '../../core/chat-session/instruction-changes';
 import type { InstructionNotes } from '../../core/chat-session/instruction-notes';
 import type { ChatSessionSettings } from '../../core/chat-session/settings';
 import type { ConversationStore } from '../../core/conversation-history/store';
@@ -27,6 +28,8 @@ export interface ChatViewHost {
   instructionNotes(): Promise<InstructionNotes>;
   /** What a new session would get, read without a log line (instruction-notes); never rejects. */
   previewInstructionNotes(): Promise<InstructionNotes>;
+  /** The notes changed since each open session started (instruction-notes). */
+  instructionChanges(): InstructionChanges;
   /** The logger of one source (`logger.forSource(source)`). */
   log(source: string): Log;
   /** The chat session settings, read per call (`settingsStore.get('chatSession')`). */

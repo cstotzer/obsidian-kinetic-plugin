@@ -106,6 +106,7 @@ export class CopilotChatView extends ItemView {
       systemMessage: () => { const vaultTools = host.vaultTools(); return vaultTools ? chatSystemMessage(vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE; },
       // The instruction notes, read per new or resumed session, with or without VaultTools (instruction-notes).
       instructions: () => host.instructionNotes(),
+      instructionChanges: host.instructionChanges(),
       onInstructionsLeftOut: (_threadId, notes) => showNoteNotice(instructionsLeftOutNoticeParts(notes), noteNoticeDeps(this.app, host.noteNames(), this.log)),
       // Declined notes for the agent (turn-review, Decision 7), read when used like the tools above.
       turnNotes: {

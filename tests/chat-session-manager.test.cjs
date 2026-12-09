@@ -50,6 +50,7 @@ function setup(options = {}) {
     ...(options.linkReminder ? { linkReminder: options.linkReminder } : {}),
     ...(options.instructions ? { instructions: options.instructions } : {}),
     ...(options.onInstructionsLeftOut ? { onInstructionsLeftOut: options.onInstructionsLeftOut } : {}),
+    ...(options.instructionChanges ? { instructionChanges: options.instructionChanges } : {}),
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
@@ -1648,4 +1649,17 @@ test('instructions: no "Session created" line at level info', async () => {
   const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers(), instructions: async () => instructionNotes('x') });
   await manager.getOrCreateSession(thread('a'));
   assert.deepEqual(entries.filter((e) => e.text.includes('Session created') || /instructions/i.test(e.text)), []);
+});
+
+test('instruction changes: a record begins with each created or resumed session and ends when the session is forgotten', async () => {
+  const calls = [];
+  const instructionChanges = { begin: (id, notes) => calls.push(['begin', id, notes.map((n) => n.path)]), end: (id) => calls.push(['end', id]) };
+  const { manager, sessions } = setup({ instructions: async () => instructionNotes('x'), instructionChanges });
+  await sendAndIdle(manager, sessions, thread('a'), 'one');
+  await manager.getOrCreateSession(recorded('r', ['s-r']));
+  assert.deepEqual(calls, [['begin', 'a', ['AGENTS.md']], ['begin', 'r', ['AGENTS.md']]]);
+  manager.resetSession('a');
+  assert.deepEqual(calls.at(-1), ['end', 'a']);
+  manager.forgetAllSessions();
+  assert.deepEqual(calls.slice(-1), [['end', 'r']]);
 });
