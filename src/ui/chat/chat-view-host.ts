@@ -5,12 +5,16 @@ import type { ChatSessionSettings } from '../../core/chat-session/settings';
 import type { ConversationStore } from '../../core/conversation-history/store';
 import type { Log } from '../../core/diagnostics/logger';
 import type { ActiveNotePort } from '../../core/ports/active-note';
+import type { AgentSnapshot } from '../../core/custom-agents/registry';
 import type { AgentDefinition, CatalogModel } from '../../core/ports/copilot-runtime';
 import type { CopilotSession } from '../../core/ports/copilot-session';
 import type { NoteNameIndex } from '../../core/notes/note-identity';
 import type { NotePicker } from '../../core/notes/note-picker';
 import type { RuntimeManager } from '../../core/runtime/manager';
 import type { VaultTools } from '../../core/vault-tools/service';
+
+/** The agent notes as the selection reads them (agent-picker). */
+export type AgentRegistrySnapshot = Pick<AgentSnapshot, 'all' | 'valid' | 'invalid'>;
 
 /**
  * What the chat view needs from the plugin, and no more. `main.ts` builds it from
@@ -30,9 +34,16 @@ export interface ChatViewHost {
   previewInstructionNotes(): Promise<InstructionNotes>;
   /**
    * The agent notes (custom-agents): the valid agents as of now, a wait for pending reads that resolves with the
-   * number of invalid notes (never rejects), and the built-in tool names the chat filter offers. Null without them.
+   * number of invalid notes (never rejects), the built-in tool names the chat filter offers, and (agent-picker) the
+   * snapshot of valid and invalid notes with its change events, for the agent menu and the selection. Null without them.
    */
-  customAgents(): { agents(): readonly AgentDefinition[]; settled(): Promise<{ invalid: number }>; builtinTools: ReadonlySet<string> } | null;
+  customAgents(): {
+    agents(): readonly AgentDefinition[];
+    settled(): Promise<{ invalid: number }>;
+    builtinTools: ReadonlySet<string>;
+    snapshot(): AgentRegistrySnapshot;
+    onChange(listener: () => void): () => void;
+  } | null;
   /** The notes changed since each open session started (instruction-notes). */
   instructionChanges(): InstructionChanges;
   /** The logger of one source (`logger.forSource(source)`). */

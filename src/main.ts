@@ -382,6 +382,8 @@ export default class CopilotPlugin extends Plugin {
           return { invalid: this.agents.snapshot().invalid.length };
         },
         builtinTools: new Set(CHAT_BUILTIN_TOOL_NAMES),
+        snapshot: () => this.agents.snapshot(),
+        onChange: (listener) => this.agents.onChange(listener),
       }),
       log: (source) => this.logger.forSource(source),
       chatSession: () => this.settingsStore.get('chatSession'),

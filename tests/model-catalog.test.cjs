@@ -95,6 +95,7 @@ function createPlugin() {
   chat.modelSelect = {
     options: [],
     value: '',
+    toggleClass() {}, setAttribute() {}, removeAttribute() {},
     empty() { this.options = []; },
     createEl(_tag, option) {
       const element = { value: option.value, text: option.text };

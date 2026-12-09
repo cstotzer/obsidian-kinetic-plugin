@@ -136,6 +136,8 @@ class FakeElement {
   setAttribute(name, value) { this.attributes[name] = String(value); }
   getAttribute(name) { return this.attributes[name] ?? null; }
   hasAttribute(name) { return name in this.attributes; }
+  removeAttribute(name) { delete this.attributes[name]; }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }; }
   setAttr(name, value) { this.setAttribute(name, value); }
   setCssProps(props) { Object.assign(this.cssProps, props); }
   addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }

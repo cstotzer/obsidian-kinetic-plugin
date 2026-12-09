@@ -1705,3 +1705,33 @@
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);
 }
+
+/* ── Agent picker (agent-picker) ─────────────────────────────────────────── */
+
+/* The agent button left of the model select: a quiet glyph like the select's text. */
+.kinetic-agent-picker {
+  color: var(--text-faint);
+  margin-right: var(--size-2-1);
+}
+
+.kinetic-agent-picker:hover:not(:disabled) {
+  color: var(--text-muted);
+}
+
+.kinetic-agent-picker:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The model select while the selected agent sets the model. */
+.kinetic-model-select.kinetic-model-locked,
+.kinetic-model-select.kinetic-model-locked:hover {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+/* The line a switch of the agent leaves in the transcript: muted, one row. */
+.kinetic-agent-switch {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}

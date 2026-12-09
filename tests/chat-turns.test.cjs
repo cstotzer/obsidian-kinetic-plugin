@@ -219,7 +219,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
     addClass(cls) { this.classes.add(cls); },
     removeClass(cls) { this.classes.delete(cls); },
   };
-  chat.modelSelect = { disabled: false };
+  chat.modelSelect = { disabled: false, toggleClass(cls, on) { (this.cls ??= new Set())[on ? 'add' : 'delete'](cls); }, setAttribute(name, value) { (this.attrs ??= {})[name] = value; }, removeAttribute(name) { delete (this.attrs ??= {})[name]; }, };
   // The shown messages (chat-transcript-layout); renderMessage is stubbed, so no message views are made.
   chat.contextUse = new Map();
   chat.statusLine = statusLine ? recordingStatusLine() : null;
@@ -709,6 +709,7 @@ function fallbackChat(model, catalog) {
   chat.host.values.availableModels = catalog;
   chat.modelSelect = {
     disabled: false, value: '', options: [],
+    toggleClass(cls, on) { (this.cls ??= new Set())[on ? 'add' : 'delete'](cls); }, setAttribute(name, value) { (this.attrs ??= {})[name] = value; }, removeAttribute(name) { delete (this.attrs ??= {})[name]; },
     empty() { this.options = []; },
     createEl(_tag, option) { const el = { value: option.value, text: option.text }; this.options.push(el); return el; },
   };
@@ -2935,7 +2936,7 @@ function chatWithHistory() {
   };
   const { chat, thread: t } = createChat({ threads: [earlier] });
   const calls = [];
-  chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'gpt' }] };
+  chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'gpt' }], toggleClass(cls, on) { (this.cls ??= new Set())[on ? 'add' : 'delete'](cls); }, setAttribute(name, value) { (this.attrs ??= {})[name] = value; }, removeAttribute(name) { delete (this.attrs ??= {})[name]; }, };
   chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.sessionManager.denyOpenPermissions = (id, reason) => calls.push(`deny ${id} ${reason}`);
@@ -4262,7 +4263,7 @@ test('context chips: switching conversations refreshes the chips with the shown 
   chat.settings.threads[0].model = 'small';
   chat.host.values.availableModels = [{ id: 'small', name: 'Small', maxPromptTokens: 128_000 }];
   chat.host.values.activeNote.note = noteSnapshot({ text: 'x'.repeat(40_000) });
-  chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'small' }] };
+  chat.modelSelect = { disabled: false, value: 'auto', options: [{ value: 'auto' }, { value: 'small' }], toggleClass() {}, setAttribute() {}, removeAttribute() {}, };
   chat.messagesContainer = { toggleClass() {}, empty() {}, appendChild() {} };
   chat.defaultChatModel = () => 'auto';
   chat.messageList.renderAll = () => {};

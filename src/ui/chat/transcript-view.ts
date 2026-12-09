@@ -9,6 +9,7 @@ import type { TranscriptItem } from '../../core/chat/transcript/items';
 import type { RenderContext } from './context';
 import { KeyedList, type Entry, type EntryView } from './keyed-list';
 import { FoldView, SubagentView, ToolView, type FoldValue, type ListRenderer } from './renderers/blocks';
+import { AgentSwitchView } from './renderers/agent-switch';
 import { CommandBlockView } from './renderers/command-block';
 import { PermissionView } from './renderers/permission';
 import { HiddenView, NoticeView, ReasoningView, TextView, UserView } from './renderers/simple';
@@ -68,6 +69,7 @@ export class TranscriptView {
       case 'user': return new UserView(el, item, this.ctx) as EntryView<Value>;
       case 'permission': return new PermissionView(el, item, this.ctx) as EntryView<Value>;
       case 'command': return new CommandBlockView(el, item, this.ctx) as EntryView<Value>;
+      case 'agent': return new AgentSwitchView(el, item, this.ctx) as EntryView<Value>;
       default: return new HiddenView(el) as EntryView<Value>;
     }
   }

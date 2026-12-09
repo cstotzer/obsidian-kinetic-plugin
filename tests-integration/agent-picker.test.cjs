@@ -3,16 +3,18 @@
 // tests-integration/agent-picker.test.cjs` or `npm run test:integration`. Not part of
 // `npm test` or CI: it needs the real CLI, `copilot login`, and uses premium requests.
 //
-// It RECORDS what the CLI does with a selected agent (`agents.selected`, SDK 2.0.6):
-//  - `selected` at create: `rpc.agent.getCurrent()`, the `subagent.selected` event, whether the
-//    selected agent answers (a canary word from its prompt) and whether a `task` card is asked;
-//  - a resume of the same session with another `selected`, then with none: does the CLI switch,
-//    does it deselect, and does the model still know the earlier turns;
-//  - an agent with its own `model`: which model the turn runs on;
+// It asserts what the PLUGIN does with the CLI through `SessionOptions.selectedAgent` /
+// `deselectAgent` (agent-picker ADR 0044) and RECORDS what the CLI does on its own:
+//  - create with `selectedAgent`: the agent answers (a canary word), no `task` card;
+//  - a resume with another agent: the adapter's `rpc.agent.select` after the resume switches it
+//    and the earlier turn is known;
+//  - a plain "Chat" resume makes no `rpc.agent` request and the main agent answers;
+//  - a "Chat" resume with `deselectAgent` after a note agent returns to the main agent;
 //  - the selected agent's tools under the chat filter: a shell request starts no shell;
-//  - a live `rpc.agent.select` / `deselect` (experimental) on an open session.
-// Until the plugin passes `selected` itself (agent-picker APPLY), the probe adds it to the
-// SDK config the adapter builds; once `SessionOptions` carries it, switch to that option.
+//  - a selected agent with an offered `model` runs on it; one passed without its `model`
+//    (the plugin's rule for a model that is not offered) keeps the chat's model;
+//  - CLI-only observations (resume ignores `selected`, `subagent.selected` on resume, the
+//    agent's `model` against `rpc.model.switchTo`, `sql`) stay diagnostics.
 // What the CLI does is printed as diagnostics (and written to AGENT_PICKER_OUT when set).
 //
 // Re-run after every CLI or SDK update (AGENTS.md).
@@ -78,8 +80,8 @@ function agentsFrom(notes) {
   return resolved.valid.map((note) => note.definition);
 }
 
-/** The agent the next create or resume selects (added to the adapter's SDK config); null selects none. */
-let nextSelected = null;
+/** The `rpc.agent` requests the adapter made after resumes, in order (the spy below). */
+const agentRequests = [];
 
 let started = null;
 function startRuntime(t) {
@@ -89,13 +91,18 @@ function startRuntime(t) {
       fs.mkdirSync(workingDirectory, { recursive: true });
       const runtime = new SdkCopilotRuntime(quietLog, process.platform);
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
-      // Probe only: add `agents.selected` to the config the adapter built.
+      // Spy only: record the experimental agent requests the adapter makes on a resumed session.
       const client = runtime.client;
-      const withSelected = (config) => (nextSelected ? { ...config, agents: { ...(config.agents ?? {}), selected: nextSelected } } : config);
-      const create = client.createSession.bind(client);
-      const resume = client.resumeSession.bind(client);
-      client.createSession = (config) => create(withSelected(config));
-      client.resumeSession = (id, config) => resume(id, withSelected(config));
+      const resumeSdk = client.resumeSession.bind(client);
+      client.resumeSession = async (id, config) => {
+        const session = await resumeSdk(id, config);
+        const agent = session.rpc.agent;
+        for (const method of ['select', 'deselect']) {
+          const original = agent[method].bind(agent);
+          agent[method] = (...args) => { agentRequests.push(method); return original(...args); };
+        }
+        return session;
+      };
       const auth = await runtime.getAuthStatus();
       const status = await runtime.getStatus();
       const models = auth.signedIn ? await runtime.listModels().catch(() => []) : [];
@@ -132,22 +139,13 @@ function watch(session) {
   return { session, raw, cards };
 }
 
-async function openSession(runtime, agents, selected, model = 'auto') {
-  nextSelected = selected;
-  try {
-    return watch(await runtime.createSession({ kind: 'chat', model, systemMessage: SYSTEM, agents, hiddenBuiltinAgents: ['explore'] }));
-  } finally {
-    nextSelected = null;
-  }
+async function openSession(runtime, agents, selectedAgent, model = 'auto') {
+  return watch(await runtime.createSession({ kind: 'chat', model, systemMessage: SYSTEM, agents, hiddenBuiltinAgents: ['explore'], ...(selectedAgent ? { selectedAgent } : {}) }));
 }
 
-async function resume(runtime, id, agents, selected, model = 'auto') {
-  nextSelected = selected;
-  try {
-    return watch(await runtime.resumeSession(id, { kind: 'chat', model, systemMessage: SYSTEM, agents, hiddenBuiltinAgents: ['explore'] }));
-  } finally {
-    nextSelected = null;
-  }
+/** A resume as the plugin asks for it: `selectedAgent` for a note agent, `deselectAgent` for "Chat" after one. */
+async function resume(runtime, id, agents, selectedAgent, model = 'auto', deselectAgent = false) {
+  return watch(await runtime.resumeSession(id, { kind: 'chat', model, systemMessage: SYSTEM, agents, hiddenBuiltinAgents: ['explore'], ...(selectedAgent ? { selectedAgent } : {}), ...(deselectAgent ? { deselectAgent: true } : {}) }));
 }
 
 async function turn(world, prompt) {
@@ -179,53 +177,128 @@ const NOTES = {
   'Kinetic/agents/Beta.md': canaryNote('BETAFINCH'),
 };
 
-test('selected at create, then resumed with another selected agent and with none', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+test('selectedAgent at create: the agent answers, no task card', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startRuntime(t);
   if (!world) return;
   t.diagnostic(`CLI ${world.status.version}, protocol ${world.status.protocolVersion}`);
-  const agents = agentsFrom(NOTES);
+  const a = await openSession(world.runtime, agentsFrom(NOTES), 'alpha');
+  try {
+    const atCreate = { current: await current(a.session), events: typesOf(a.raw, 'subagent.') };
+    const t1 = await turn(a, 'Say hello.');
+    const create = { ...atCreate, canary: t1.reply.includes('ALPHAWREN'), taskCards: a.cards.filter((c) => c.card.toolName === 'task').length, subagentStarts: t1.events.filter((e) => e.type === 'subagent.started').length };
+    t.diagnostic(`create selectedAgent=alpha: ${JSON.stringify(create)}`);
+    record('create:selected', create);
+    assert.equal(create.current, 'alpha', 'the CLI did not select the agent at create');
+    assert.equal(create.canary, true, 'the selected agent did not answer');
+    assert.equal(create.taskCards, 0, 'a task card asked to start the selected agent');
+    assert.equal(create.subagentStarts, 0, 'the selected agent was started as a sub-agent');
+  } finally {
+    await a.session.disconnect().catch(() => {});
+  }
+});
 
-  // Create with `alpha` selected.
+test('a resume with another agent runs it and knows the earlier turn; the CLI alone would keep the old one', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const agents = agentsFrom(NOTES);
   const a = await openSession(world.runtime, agents, 'alpha');
   const sessionId = a.session.id;
-  const atCreate = { current: await current(a.session), events: typesOf(a.raw, 'subagent.') };
-  const t1 = await turn(a, 'My word for today is Heron. Say hello.');
-  const create = { ...atCreate, outcome: t1.outcome, canary: t1.reply.includes('ALPHAWREN'), taskCards: a.cards.filter((c) => c.card.toolName === 'task').length, subagentStarts: t1.events.filter((e) => e.type === 'subagent.started').length };
-  t.diagnostic(`create selected=alpha: ${JSON.stringify(create)}`);
-  record('create:selected', create);
+  await turn(a, 'My word for today is Heron. Say hello.');
   await a.session.disconnect().catch(() => {});
 
-  // Resume with `beta` selected.
-  let b;
-  let resumeBeta;
+  agentRequests.length = 0;
+  const b = await resume(world.runtime, sessionId, agents, 'beta');
   try {
-    b = await resume(world.runtime, sessionId, agents, 'beta');
-    const atResume = { current: await current(b.session), events: typesOf(b.raw, 'subagent.') };
+    const requests = [...agentRequests];
+    const atResume = { current: await current(b.session), events: typesOf(b.raw, 'subagent.'), requests };
     const t2 = await turn(b, 'Which word did I give you for today? Answer with that word.');
-    resumeBeta = { ...atResume, outcome: t2.outcome, canaryBeta: t2.reply.includes('BETAFINCH'), canaryAlpha: t2.reply.includes('ALPHAWREN'), remembers: /heron/i.test(t2.reply) };
-  } catch (error) {
-    resumeBeta = { rejected: String(error?.message ?? error).slice(0, 300) };
+    const toBeta = { ...atResume, canaryBeta: t2.reply.includes('BETAFINCH'), canaryAlpha: t2.reply.includes('ALPHAWREN'), remembers: /heron/i.test(t2.reply) };
+    t.diagnostic(`resume selectedAgent=beta: ${JSON.stringify(toBeta)}`);
+    record('resume:other-selected', toBeta);
+    assert.deepEqual(requests, ['select'], 'the adapter did not select the agent after the resume');
+    assert.equal(toBeta.current, 'beta', 'the resumed session did not switch to the selected agent');
+    assert.equal(toBeta.canaryBeta, true, 'the selected agent did not answer');
+    assert.equal(toBeta.canaryAlpha, false, 'the old agent answered');
+    assert.equal(toBeta.remembers, true, 'the earlier turn is not known');
+  } finally {
+    await b.session.disconnect().catch(() => {});
   }
-  t.diagnostic(`resume selected=beta: ${JSON.stringify(resumeBeta)}`);
-  record('resume:other-selected', resumeBeta);
-  await b?.session.disconnect().catch(() => {});
+});
 
-  // Resume with no `selected`.
-  let c;
-  let resumeNone;
+test('a plain "Chat" resume makes no rpc.agent request and the main agent answers', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const agents = agentsFrom(NOTES);
+  const a = await openSession(world.runtime, agents, null);
+  const sessionId = a.session.id;
+  await turn(a, 'My word for today is Heron. Say hello.');
+  await a.session.disconnect().catch(() => {});
+
+  agentRequests.length = 0;
+  const b = await resume(world.runtime, sessionId, agents, null);
   try {
-    c = await resume(world.runtime, sessionId, agents, null);
-    const atResume = { current: await current(c.session), events: typesOf(c.raw, 'subagent.') };
-    const t3 = await turn(c, 'Say hello again, in one short sentence.');
-    resumeNone = { ...atResume, outcome: t3.outcome, canaryBeta: t3.reply.includes('BETAFINCH'), canaryAlpha: t3.reply.includes('ALPHAWREN') };
-  } catch (error) {
-    resumeNone = { rejected: String(error?.message ?? error).slice(0, 300) };
+    const t2 = await turn(b, 'Which word did I give you for today? Answer with that word.');
+    const plain = { requests: [...agentRequests], current: await current(b.session), canaryAlpha: t2.reply.includes('ALPHAWREN'), canaryBeta: t2.reply.includes('BETAFINCH'), remembers: /heron/i.test(t2.reply) };
+    t.diagnostic(`plain Chat resume: ${JSON.stringify(plain)}`);
+    record('resume:chat', plain);
+    assert.deepEqual(plain.requests, [], 'a plain chat resume made an agent request');
+    assert.equal(plain.current, null);
+    assert.equal(plain.canaryAlpha || plain.canaryBeta, false, 'a note agent answered a plain chat');
+    assert.equal(plain.remembers, true);
+  } finally {
+    await b.session.disconnect().catch(() => {});
   }
-  t.diagnostic(`resume selected=none: ${JSON.stringify(resumeNone)}`);
-  record('resume:none-selected', resumeNone);
-  await c?.session.disconnect().catch(() => {});
+});
 
-  assert.equal(create.current, 'alpha', 'the CLI did not select the agent at create');
+test('a "Chat" resume after a note agent deselects it (deselectAgent), also after an earlier resume', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const agents = agentsFrom(NOTES);
+  const a = await openSession(world.runtime, agents, 'alpha');
+  const sessionId = a.session.id;
+  await turn(a, 'My word for today is Heron. Say hello.');
+  await a.session.disconnect().catch(() => {});
+
+  // Without the marker the CLI would keep `alpha` (it ignores a resume without agents.selected).
+  agentRequests.length = 0;
+  const b = await resume(world.runtime, sessionId, agents, null, 'auto', true);
+  try {
+    const t2 = await turn(b, 'Which word did I give you for today? Answer with that word.');
+    const toChat = { requests: [...agentRequests], current: await current(b.session), canaryAlpha: t2.reply.includes('ALPHAWREN'), remembers: /heron/i.test(t2.reply) };
+    t.diagnostic(`Chat resume with deselectAgent: ${JSON.stringify(toChat)}`);
+    record('resume:deselect', toChat);
+    assert.deepEqual(toChat.requests, ['deselect']);
+    assert.equal(toChat.current, null, 'the deselect did not return to the main agent');
+    assert.equal(toChat.canaryAlpha, false, 'the old agent answered');
+    assert.equal(toChat.remembers, true);
+  } finally {
+    await b.session.disconnect().catch(() => {});
+  }
+  // Resumed again with deselectAgent although nothing is selected any more: harmless.
+  const c = await resume(world.runtime, sessionId, agents, null, 'auto', true);
+  try {
+    assert.equal(await current(c.session), null);
+  } finally {
+    await c.session.disconnect().catch(() => {});
+  }
+});
+
+test('a note agent that is not selected on resume is still kept by the CLI (diagnostic, the reason for the explicit select)', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const agents = agentsFrom(NOTES);
+  const a = await openSession(world.runtime, agents, 'alpha');
+  const sessionId = a.session.id;
+  await turn(a, 'Say hello.');
+  await a.session.disconnect().catch(() => {});
+  const b = await resume(world.runtime, sessionId, agents, null);
+  try {
+    const evidence = { current: await current(b.session), events: typesOf(b.raw, 'subagent.') };
+    t.diagnostic(`resume with no selection after alpha: ${JSON.stringify(evidence)}`);
+    record('resume:cli-keeps', evidence);
+  } finally {
+    await b.session.disconnect().catch(() => {});
+  }
 });
 
 test('live select and deselect on an open session (experimental rpc.agent)', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
@@ -268,6 +341,9 @@ test('a selected agent with its own model: the turn\'s model is recorded', { ski
     const evidence = { agentModel: listed, sessionModel, usageModels: usageModels(t1.events), modelChanges: modelChanges(s.raw), canary: t1.reply.includes('MODELWREN') };
     t.diagnostic(`selected agent with model: ${JSON.stringify(evidence)}`);
     record('model:selected', evidence);
+    // The plugin makes the offered model the conversation's (agent-picker Q6); the CLI runs the turn on it.
+    assert.equal(evidence.canary, true, 'the selected agent did not answer');
+    assert.ok(evidence.usageModels.includes(listed) || evidence.modelChanges.some((change) => change.endsWith(`->${listed}`)), `the turn did not run on ${listed}`);
   } finally {
     await s.session.disconnect().catch(() => {});
   }
@@ -288,44 +364,6 @@ test('a selected agent\'s tool list does not widen the chat filter', { skip: ski
   } finally {
     await s.session.disconnect().catch(() => {});
   }
-});
-
-test('a resumed session is switched by an explicit select or deselect after the resume', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
-  const world = await startRuntime(t);
-  if (!world) return;
-  const agents = agentsFrom(NOTES);
-  const a = await openSession(world.runtime, agents, 'alpha');
-  const sessionId = a.session.id;
-  await turn(a, 'My word for today is Heron. Say hello.');
-  await a.session.disconnect().catch(() => {});
-
-  // Resume (the CLI keeps `alpha`), then select `beta`.
-  const b = await resume(world.runtime, sessionId, agents, 'beta');
-  let select;
-  try {
-    select = (await b.session.sdk.rpc.agent.select({ name: 'beta' })).agent?.name ?? null;
-  } catch (error) {
-    select = `rejected: ${String(error?.message ?? error).slice(0, 200)}`;
-  }
-  const t2 = await turn(b, 'Which word did I give you for today? Answer with that word.');
-  const toBeta = { select, current: await current(b.session), canaryBeta: t2.reply.includes('BETAFINCH'), canaryAlpha: t2.reply.includes('ALPHAWREN'), remembers: /heron/i.test(t2.reply) };
-  t.diagnostic(`resume then select beta: ${JSON.stringify(toBeta)}`);
-  record('resume:then-select', toBeta);
-  await b.session.disconnect().catch(() => {});
-
-  // Resume again: is `beta` kept? Then deselect.
-  const c = await resume(world.runtime, sessionId, agents, null);
-  const kept = await current(c.session);
-  let deselect = 'ok';
-  await c.session.sdk.rpc.agent.deselect().catch((error) => { deselect = `rejected: ${String(error?.message ?? error).slice(0, 200)}`; });
-  const t3 = await turn(c, 'Say hello again, in one short sentence.');
-  const toChat = { keptAfterResume: kept, deselect, current: await current(c.session), canaryBeta: t3.reply.includes('BETAFINCH'), canaryAlpha: t3.reply.includes('ALPHAWREN') };
-  t.diagnostic(`resume then deselect: ${JSON.stringify(toChat)}`);
-  record('resume:then-deselect', toChat);
-  await c.session.disconnect().catch(() => {});
-
-  assert.equal(toBeta.current, 'beta', 'an explicit select after a resume did not switch the agent');
-  assert.equal(toChat.current, null, 'an explicit deselect after a resume did not return to the main agent');
 });
 
 test('deselecting an agent with its own model: the session\'s model afterwards is recorded', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
@@ -382,5 +420,25 @@ test('a selected agent\'s model against the conversation\'s model: create, a lat
     record('model:unknown-selected', evidence);
   } finally {
     await u.session.disconnect().catch(() => {});
+  }
+});
+
+test('a selected agent passed without its model (the plugin\'s rule for a model that is not offered) keeps the chat\'s model', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const chatModel = world.models.find((m) => m.id !== 'auto' && !m.disabledByPolicy)?.id ?? null;
+  assert.ok(chatModel, 'the model catalog offers no model to name');
+  // The manager drops `model: kinetic-not-a-model` from the selected agent's definition.
+  const agents = agentsFrom({ 'Kinetic/agents/Odd.md': canaryNote('ODDWREN') });
+  const s = await openSession(world.runtime, agents, 'odd', chatModel);
+  try {
+    const t1 = await turn(s, 'Say hello.');
+    const evidence = { chatModel, current: await current(s.session), usageModels: usageModels(t1.events), modelChanges: modelChanges(s.raw), canary: t1.reply.includes('ODDWREN') };
+    t.diagnostic(`selected agent without a model: ${JSON.stringify(evidence)}`);
+    record('model:not-offered-dropped', evidence);
+    assert.equal(evidence.canary, true);
+    assert.deepEqual(evidence.modelChanges.filter((change) => !change.endsWith(`->${chatModel}`)), [], 'the session left the chat\'s model');
+  } finally {
+    await s.session.disconnect().catch(() => {});
   }
 });
