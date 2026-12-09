@@ -26,8 +26,8 @@ export interface AgentRegistryOptions {
   log: Log;
 }
 
-/** What asked for a pass. */
-export type ReloadTrigger = { kind: 'load' } | { kind: 'kinetic folder' } | { kind: 'batch'; changes: readonly VaultChange[] };
+/** What asked for a pass: the first load, a changed "Kinetic folder", a model catalog that arrived, or a batch of note changes. */
+export type ReloadTrigger = { kind: 'load' } | { kind: 'kinetic folder' } | { kind: 'models' } | { kind: 'batch'; changes: readonly VaultChange[] };
 
 export interface AgentSnapshot {
   /** Every agent note in code-point path order, valid and invalid mixed. */

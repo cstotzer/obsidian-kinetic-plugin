@@ -45,6 +45,8 @@ function setup(options = {}) {
     ...(options.systemMessage ? { systemMessage: options.systemMessage } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
     ...(options.agents ? { agents: options.agents } : {}),
+    ...(options.agentsSettled ? { agentsSettled: options.agentsSettled } : {}),
+    ...(options.agentBuiltinTools ? { agentBuiltinTools: options.agentBuiltinTools } : {}),
     ...(options.onSessionCreated ? { onSessionCreated: options.onSessionCreated } : {}),
     ...(options.turnNotes ? { turnNotes: options.turnNotes } : {}),
     ...(options.linkReminder ? { linkReminder: options.linkReminder } : {}),
@@ -1681,4 +1683,140 @@ test('instruction notes: onInstructionNotes is called for each created or resume
   await sendAndIdle(manager, sessions, thread('a'), 'one');
   await manager.getOrCreateSession(recorded('r', ['s-r']));
   assert.deepEqual(calls, [['a', 1], ['r', 1]]);
+});
+
+// ── custom-agents (vault-agents 4.2): note agents reach each new or resumed session ──
+
+const noteAgent = (name, tools) => ({ name, displayName: name, description: 'NOTE AGENT DESCRIPTION', prompt: 'NOTE AGENT PROMPT', tools });
+const BUILTINS = new Set(['web_fetch', 'task', 'sql']);
+const readTool = (name) => ({ name, access: 'read' });
+const sessionLines = (entries) => entries.filter((e) => e.text.includes('Session created'));
+
+test('note agents: a new and a resumed session get the agents as they are when it opens', async () => {
+  const state = { agents: [explorerAgent, noteAgent('writer', ['vault_read_note'])] };
+  const { manager, sessions, runtime } = setup({ agents: () => state.agents, tools: () => [readTool('vault_read_note')], agentBuiltinTools: BUILTINS });
+  await sendAndIdle(manager, sessions, thread('n1'), 'hello');
+  state.agents = [explorerAgent, noteAgent('writer', ['vault_read_note']), noteAgent('reviewer', ['vault_read_note'])];
+  await sendAndIdle(manager, sessions, thread('n2'), 'hello');
+  state.agents = [explorerAgent];
+  await sendAndIdle(manager, sessions, recorded('n3', ['s-3']), 'hello');
+  assert.deepEqual(runtime.created.map((o) => o.agents.map((a) => a.name)), [['notes-explorer', 'writer'], ['notes-explorer', 'writer', 'reviewer']]);
+  assert.deepEqual(runtime.resumed[0][1].agents.map((a) => a.name), ['notes-explorer']);
+});
+
+test('note agents: an open session is not changed by a note edit; its agents are read once (design.md P6, a known gap, not a requirement)', async () => {
+  const state = { reads: 0, agents: [explorerAgent, noteAgent('writer', ['vault_read_note'])] };
+  const { manager, sessions, runtime } = setup({ agents: () => { state.reads++; return state.agents; }, tools: () => [readTool('vault_read_note')], agentBuiltinTools: BUILTINS });
+  const t = thread('open');
+  await sendAndIdle(manager, sessions, t, 'one');
+  state.agents = [explorerAgent];
+  await sendAndIdle(manager, sessions, t, 'two');
+  assert.equal(state.reads, 1);
+  assert.equal(runtime.created.length, 1);
+  assert.deepEqual(runtime.created[0].agents.map((a) => a.name), ['notes-explorer', 'writer']);
+});
+
+test('note agents: a session opened during a pass waits for it, then reads the agents', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const reads = [];
+  const { manager, runtime } = setup({
+    agentsSettled: async () => { await gate; return { invalid: 0 }; },
+    agents: () => { reads.push('agents'); return []; },
+  });
+  const opening = manager.getOrCreateSession(thread('wait'));
+  await flush();
+  assert.deepEqual(reads, [], 'not read while a pass runs');
+  assert.equal(runtime.created.length, 0);
+  release();
+  await opening;
+  assert.deepEqual(reads, ['agents']);
+  assert.equal(runtime.created.length, 1);
+});
+
+test('note agents: a resume and a rewind\'s resume wait for the pass too', async () => {
+  const order = [];
+  const { manager, runtime } = setup({
+    agentsSettled: async () => { order.push('settled'); return { invalid: 0 }; },
+    agents: () => { order.push('agents'); return []; },
+  });
+  await manager.getOrCreateSession(recorded('r1', ['s-1']));
+  assert.deepEqual(order, ['settled', 'agents']);
+  order.length = 0;
+  await manager.rewind(recorded('r2', ['s-2']), 'evt-1');
+  assert.deepEqual(order, ['settled', 'agents']);
+  assert.equal(runtime.resumed.length, 2);
+});
+
+test('note agents: a turn stopped while the pass is awaited opens no session', async () => {
+  for (const open of [
+    (manager, signal) => manager.getOrCreateSession(recorded(), signal),
+    (manager, signal) => manager.getOrCreateSession(thread('n'), signal),
+    (manager, signal) => manager.rewind(recorded(), 'evt-1', signal),
+  ]) {
+    const controller = new AbortController();
+    const { manager, runtime } = setup({ agentsSettled: async () => { controller.abort(); return { invalid: 1 }; } });
+    await assert.rejects(open(manager, controller.signal), (e) => e.name === 'AbortError');
+    assert.equal(runtime.resumed.length + runtime.created.length, 0);
+  }
+});
+
+test('note agents: a failing settle is logged at warn and the session opens with 0 invalid', async () => {
+  const { manager, runtime, entries } = setup({ agentsSettled: async () => { throw new Error('boom'); } });
+  await manager.getOrCreateSession(thread('f'));
+  assert.equal(runtime.created.length, 1);
+  assert.equal(entries.filter((e) => e.level === 'warn' && e.text.includes('Agent notes could not be awaited')).length, 1);
+  assert.match(sessionLines(entries)[0].text, /"invalidAgents":0/);
+});
+
+test('note agents: "Agents can change notes" off removes the write tools from a note agent and the line names them', async () => {
+  const writer = noteAgent('writer', ['vault_read_note', 'vault_create_note', 'vault_edit_note', 'web_fetch']);
+  const { manager, runtime, entries } = setup({ agents: () => [explorerAgent, writer], tools: () => [readTool('vault_read_note'), readTool('vault_list_folder'), readTool('vault_search_notes')], agentBuiltinTools: BUILTINS, agentsSettled: async () => ({ invalid: 1 }) });
+  await manager.getOrCreateSession(thread('off'));
+  const [, passed] = runtime.created[0].agents;
+  assert.deepEqual(passed.tools, ['vault_read_note', 'web_fetch']);
+  assert.deepEqual(runtime.created[0].agents[0].tools, explorerAgent.tools, 'the Notes Explorer keeps its read tools');
+  assert.equal(writer.tools.length, 4, 'the provider\'s definition is not changed');
+  const [line] = sessionLines(entries);
+  assert.equal(line.level, 'debug');
+  assert.match(line.text, /"agents":\["notes-explorer","writer"\]/);
+  assert.match(line.text, /"invalidAgents":1/);
+  assert.match(line.text, /"agentToolsRemoved":\{"writer":\["vault_create_note","vault_edit_note"\]\}/);
+});
+
+test('note agents: with the write tools on nothing is removed and the line has no agentToolsRemoved', async () => {
+  const writer = noteAgent('writer', ['vault_read_note', 'vault_create_note']);
+  const { manager, runtime, entries } = setup({ agents: () => [writer], tools: () => [readTool('vault_read_note'), { name: 'vault_create_note', access: 'write' }], agentBuiltinTools: BUILTINS });
+  await manager.getOrCreateSession(thread('on'));
+  assert.deepEqual(runtime.created[0].agents[0].tools, ['vault_read_note', 'vault_create_note']);
+  assert.ok(!sessionLines(entries)[0].text.includes('agentToolsRemoved'));
+  assert.match(sessionLines(entries)[0].text, /"invalidAgents":0/, '0 is named');
+});
+
+test('note agents: an agent left with no tools is passed with [], never dropped and never without the list', async () => {
+  const editor = noteAgent('editor', ['vault_create_note', 'vault_edit_note']);
+  const { manager, runtime } = setup({ agents: () => [editor], tools: () => [readTool('vault_read_note')], agentBuiltinTools: BUILTINS });
+  await manager.getOrCreateSession(thread('none'));
+  assert.deepEqual(runtime.created[0].agents.map((a) => [a.name, a.tools]), [['editor', []]]);
+});
+
+test('note agents: without agentBuiltinTools the agents pass as they are', async () => {
+  const writer = noteAgent('writer', ['vault_create_note']);
+  const { manager, runtime } = setup({ agents: () => [writer] });
+  await manager.getOrCreateSession(thread('plain'));
+  assert.deepEqual(runtime.created[0].agents, [writer]);
+});
+
+test('note agents: no prompt or description in the log, and nothing at info', async () => {
+  const { manager, entries } = setup({ agents: () => [noteAgent('writer', ['vault_create_note', 'vault_read_note'])], tools: () => [readTool('vault_read_note')], agentBuiltinTools: BUILTINS, agentsSettled: async () => ({ invalid: 2 }) });
+  await manager.getOrCreateSession(thread('log'));
+  for (const entry of entries) {
+    assert.ok(!entry.text.includes('NOTE AGENT PROMPT'), entry.text);
+    assert.ok(!entry.text.includes('NOTE AGENT DESCRIPTION'), entry.text);
+  }
+  const { logger, entries: info } = recordingLogger('info');
+  const runtime = { beginActivity: () => () => {}, createSession: async () => fakeSession() };
+  const quiet = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), { timers: fakeTimers(), agents: () => [noteAgent('writer', ['vault_read_note'])], agentsSettled: async () => ({ invalid: 2 }), agentBuiltinTools: BUILTINS });
+  await quiet.getOrCreateSession(thread('info'));
+  assert.deepEqual(info.filter((e) => /Session created|writer|invalidAgents/.test(e.text)), []);
 });

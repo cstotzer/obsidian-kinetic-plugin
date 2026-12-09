@@ -5,7 +5,7 @@ import type { ChatSessionSettings } from '../../core/chat-session/settings';
 import type { ConversationStore } from '../../core/conversation-history/store';
 import type { Log } from '../../core/diagnostics/logger';
 import type { ActiveNotePort } from '../../core/ports/active-note';
-import type { CatalogModel } from '../../core/ports/copilot-runtime';
+import type { AgentDefinition, CatalogModel } from '../../core/ports/copilot-runtime';
 import type { CopilotSession } from '../../core/ports/copilot-session';
 import type { NoteNameIndex } from '../../core/notes/note-identity';
 import type { NotePicker } from '../../core/notes/note-picker';
@@ -28,6 +28,11 @@ export interface ChatViewHost {
   instructionNotes(): Promise<InstructionNotes>;
   /** What a new session would get, read without a log line (instruction-notes); never rejects. */
   previewInstructionNotes(): Promise<InstructionNotes>;
+  /**
+   * The agent notes (custom-agents): the valid agents as of now, a wait for pending reads that resolves with the
+   * number of invalid notes (never rejects), and the built-in tool names the chat filter offers. Null without them.
+   */
+  customAgents(): { agents(): readonly AgentDefinition[]; settled(): Promise<{ invalid: number }>; builtinTools: ReadonlySet<string> } | null;
   /** The notes changed since each open session started (instruction-notes). */
   instructionChanges(): InstructionChanges;
   /** The logger of one source (`logger.forSource(source)`). */

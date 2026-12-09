@@ -94,11 +94,11 @@ function createPlugin() {
   useRecordingLogger(plugin);
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
-  const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], hoverSources: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
+  const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], hoverSources: [], ribbon: 0, order: [], vaultEvents: [], layoutReady: [], localStorage: {}, activeFile: null };
   plugin.manifest = require('../manifest.json');
   plugin.app = {
     vault: { getName: () => 'Vault', configDir: '.obsidian', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
-    workspace: { getLeavesOfType: () => [], on: () => ({}), getActiveFile: () => registered.activeFile },
+    workspace: { getLeavesOfType: () => [], on: () => ({}), getActiveFile: () => registered.activeFile, onLayoutReady: (callback) => { registered.layoutReady.push(callback); } },
     loadLocalStorage: (key) => registered.localStorage[key] ?? null,
     saveLocalStorage: (key, value) => { if (value === null) delete registered.localStorage[key]; else registered.localStorage[key] = value; },
   };
@@ -1170,4 +1170,75 @@ test('"Kinetic folder": the plugin reads it live, warns once per invalid value (
   gate.resolve();
   await settle();
   await plugin.runtime.shutdown();
+});
+
+// ── custom-agents (vault-agents 4.2): the registry and what the chat view's host gives ──
+
+test('agent notes: the registry loads at layout ready, the host gives the valid agents and the invalid count after the pass, and a changed "Kinetic folder" reads the new folder', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, registered, gate } = createPlugin();
+  plugin.availableModels = [];
+  const watchers = [];
+  plugin.vaultWatcherInstance = { register() {}, unload() {}, watch(filter, listener) { watchers.push({ filter, listener }); return () => {}; } };
+  const ok = '---\ndescription: d\ntools: [read]\n---\nDo the work.';
+  const vault = fakeVault({ notes: { 'Kinetic/agents/Writer.md': ok, 'Kinetic/agents/Draft.md': '---\ndescription: d\n---\nBody', 'Config/Agent/agents/Editor.md': ok } });
+  Object.defineProperty(plugin, 'vaultPort', { value: vault });
+  await plugin.onload();
+  assert.deepEqual(plugin.agents.snapshot().all, [], 'nothing before layout ready');
+  assert.equal(registered.layoutReady.length, 1);
+  assert.ok(watchers.some(({ filter }) => filter('Kinetic/agents/X.md') && !filter('AGENTS.md')), 'a subscriber for the agents folder');
+
+  const host = plugin.chatViewHost().customAgents();
+  registered.layoutReady[0]();
+  assert.deepEqual(await host.settled(), { invalid: 1 });
+  assert.deepEqual(host.agents().map((a) => a.name), ['writer']);
+  assert.ok(host.builtinTools.has('task') && host.builtinTools.has('web_fetch'));
+
+  await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Config/Agent'; });
+  assert.deepEqual(await host.settled(), { invalid: 0 });
+  assert.deepEqual(host.agents().map((a) => a.name), ['editor']);
+  gate.resolve();
+  await plugin.runtime.shutdown();
+});
+
+test('agent notes: a batch from the watcher reads again, and the model catalog arriving checks the notes\' models', async () => {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, registered, gate } = createPlugin();
+  plugin.availableModels = [];
+  const recorded = useRecordingLogger(plugin);
+  const firstSink = diag.sinks.length;
+  const warnings = () => loggedSince(recorded, firstSink).filter((e) => e.source === 'custom-agents' && e.level === 'warn').map((e) => e.text);
+  const watchers = [];
+  plugin.vaultWatcherInstance = { register() {}, unload() {}, watch(filter, listener) { watchers.push({ filter, listener }); return () => {}; } };
+  const vault = fakeVault({ notes: { 'Kinetic/agents/Writer.md': '---\ndescription: d\ntools: [read]\nmodel: not-a-model\n---\nBody' } });
+  Object.defineProperty(plugin, 'vaultPort', { value: vault });
+  await plugin.onload();
+  registered.layoutReady[0]();
+  const host = plugin.chatViewHost().customAgents();
+  await host.settled();
+  assert.deepEqual(warnings(), [], 'catalog unknown: no model warning');
+
+  vault.setText('Kinetic/agents/Reviewer.md', '---\ndescription: d\ntools: []\n---\nBody');
+  watchers.find(({ filter }) => filter('Kinetic/agents/X.md') && !filter('AGENTS.md')).listener([{ event: 'create', path: 'Kinetic/agents/Reviewer.md' }]);
+  await host.settled();
+  assert.deepEqual(host.agents().map((a) => a.name), ['reviewer', 'writer']);
+
+  plugin.runtime.listModels = async () => [{ id: 'gpt-5', name: 'GPT-5', disabledByPolicy: false }];
+  plugin.chatViews.populateModelSelects = () => {};
+  await plugin.fetchModels();
+  await host.settled();
+  assert.deepEqual(warnings(), ['Agent note model not offered {"path":"Kinetic/agents/Writer.md","model":"not-a-model"}']);
+  gate.resolve();
+  await plugin.runtime.shutdown();
+});
+
+test('agent notes: unload disposes the registry', async () => {
+  const { plugin, gate } = createPlugin();
+  plugin.availableModels = [];
+  const stops = [];
+  plugin.vaultWatcherInstance = { register() {}, unload() {}, watch() { return () => stops.push('stopped'); } };
+  await plugin.onload();
+  plugin.onunload();
+  assert.ok(stops.length >= 1);
+  gate.resolve();
 });

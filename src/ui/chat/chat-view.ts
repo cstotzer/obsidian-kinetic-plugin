@@ -111,7 +111,10 @@ export class CopilotChatView extends ItemView {
       onTodos: (threadId, items) => this.showTodos(threadId, items),
       // Read per new session: a settings change applies to the next conversation (vault-tools).
       tools: () => host.vaultTools()?.tools() ?? [],
-      agents: () => host.vaultTools()?.agents() ?? [],
+      // The Notes Explorer first, then the valid agent notes (custom-agents), read per new or resumed session after the notes are settled.
+      agents: () => [...(host.vaultTools()?.agents() ?? []), ...(host.customAgents()?.agents() ?? [])],
+      agentsSettled: () => host.customAgents()?.settled() ?? Promise.resolve({ invalid: 0 }),
+      ...(host.customAgents() ? { agentBuiltinTools: host.customAgents()?.builtinTools } : {}),
       // Without VaultTools the session gets no tools, so its message names none (vault-write-toggle, Decision 4).
       systemMessage: () => { const vaultTools = host.vaultTools(); return vaultTools ? chatSystemMessage(vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE; },
       // The instruction notes, read per new or resumed session, with or without VaultTools (instruction-notes).

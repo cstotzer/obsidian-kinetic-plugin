@@ -20,6 +20,8 @@ import { InstructionChanges } from './core/chat-session/instruction-changes';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
+import { AgentRegistry } from './core/custom-agents/registry';
+import { CHAT_BUILTIN_TOOL_NAMES } from './adapters/sdk/permissions';
 import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstructionsNotePath } from './core/kinetic-folder/folder';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
 import { ObsidianReviewCount } from './adapters/obsidian/review-count';
@@ -152,6 +154,7 @@ export default class CopilotPlugin extends Plugin {
   private kineticFolderInstance?: KineticFolder;
   private vaultWatcherInstance?: ObsidianVaultWatcher;
   private instructionChangesInstance?: InstructionChanges;
+  private agentRegistryInstance?: AgentRegistry;
   private noteNameIndex?: NoteNameIndex;
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
@@ -216,6 +219,22 @@ export default class CopilotPlugin extends Plugin {
       watch: this.vaultWatcher,
       kineticFolder: () => this.kineticFolder(),
       log: this.logger.forSource('chat-session'),
+    }));
+  }
+
+  /**
+   * The agent notes as the next chat session gets them (custom-agents): valid agents and invalid notes with reasons.
+   * Built on first use; watches `<Kinetic folder>/agents/` until unload.
+   */
+  get agents(): AgentRegistry {
+    return (this.agentRegistryInstance ??= new AgentRegistry({
+      vault: this.vaultPort,
+      watch: this.vaultWatcher,
+      kineticFolder: () => this.kineticFolder(),
+      builtinTools: new Set(CHAT_BUILTIN_TOOL_NAMES),
+      // The catalog is unknown until it loads; an empty one counts as unknown.
+      models: () => (this.availableModels.length > 0 ? this.availableModels.map((model) => model.id) : null),
+      log: this.logger.forSource('custom-agents'),
     }));
   }
 
@@ -314,6 +333,15 @@ export default class CopilotPlugin extends Plugin {
       instructionNotes: () => this.instructionNotes(),
       previewInstructionNotes: () => this.previewInstructionNotes(),
       instructionChanges: () => this.instructionChanges,
+      customAgents: () => ({
+        agents: () => this.agents.agents(),
+        // The notes are read as they are now before a session opens; the count is read after the wait.
+        settled: async () => {
+          await this.agents.settled();
+          return { invalid: this.agents.snapshot().invalid.length };
+        },
+        builtinTools: new Set(CHAT_BUILTIN_TOOL_NAMES),
+      }),
       log: (source) => this.logger.forSource(source),
       chatSession: () => this.settingsStore.get('chatSession'),
       onVaultToolsChange: (listener) => {
@@ -347,6 +375,10 @@ export default class CopilotPlugin extends Plugin {
     // An invalid "Kinetic folder" warns when the plugin loads and on each change (instruction-notes, ADR 0042).
     this.kineticFolder();
     this.settingsStore.subscribe('kineticFolder', () => { this.kineticFolder(); });
+    // Agent notes (custom-agents): the registry watches its folder, reads again when "Kinetic folder" changes, and loads once the vault is indexed.
+    const agents = this.agents;
+    this.settingsStore.subscribe('kineticFolder', () => agents.reload({ kind: 'kinetic folder' }));
+    this.app.workspace.onLayoutReady(() => agents.reload({ kind: 'load' }));
     // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
     for (const event of ['create', 'delete', 'rename'] as const) {
       this.registerEvent(this.app.vault.on(event as 'rename', (file?: TAbstractFile, oldPath?: string) => {
@@ -656,6 +688,8 @@ export default class CopilotPlugin extends Plugin {
     }
     this.availableModels = availableModels;
     this.logger.forSource('runtime-connection').info('Successfully fetched models:', this.availableModels.length);
+    // An agent note's `model` is compared with the catalog once it is known (custom-agents).
+    this.agentRegistryInstance?.reload({ kind: 'models' });
     this.chatViews.populateModelSelects();
   }
 
@@ -697,6 +731,7 @@ export default class CopilotPlugin extends Plugin {
     this.editorActionsInstance?.abortAll();
 
     this.instructionChangesInstance?.dispose();
+    this.agentRegistryInstance?.dispose();
     // Close chat sessions, then stop the CLI with a bounded wait; then write
     // what is pending to the log file (later lines reach the console only).
     // Obsidian does not await onunload(), so this runs on in the background.
