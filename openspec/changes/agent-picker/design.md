@@ -1,0 +1,183 @@
+# Design
+
+## Context
+
+`vault-agents` (0.3.0, PR 18, ADR 0043) brought agent notes: `plugin.agents` (`AgentRegistry`, `src/core/custom-agents/registry.ts`) reads `<Kinetic folder>/agents/`, every new or resumed chat session gets the Notes Explorer plus the valid agents as `agents.definitions` (`agentsConfig`, `src/adapters/sdk/copilot-runtime.ts:570`), each limited to the session's tools (`limitAgentTools`, `src/core/chat-session/session-manager.ts:323`). They run only by delegation through the `task` card. This change lets the user pick one agent per conversation (wiki requirement K-3), Kinetic A4, issue kinetic-changes #13.
+
+What exists to build on:
+
+- **Model per conversation**: `ChatThread.model` (`src/core/chat/types.ts`), the model select in the input's model row (`src/ui/chat/chat-view.ts:607`–`:619`): a change sets `thread.model`, calls `sessionManager.closeSession(id)` and saves; the next message resumes the session with the new model (`session-manager.ts:225`–`:275`). The catalog fallback with one notice (`chat-view.ts:639`–`:662`).
+- **Session options** are built per open in `sessionOptions()` (`session-manager.ts:307`) and the rewind resume (`:499`–`:527`); "Session created" (debug, `:344`) and "Session resumed" (info, `:257`, `:519`).
+- **Commands**: `CommandRegistry` (`src/core/commands/registry.ts`, ADR 0039), the plugin's four commands (`plugin-commands.ts`), the `/` menu as one source of the single `autocompletion()` (`src/ui/chat/command-menu.ts`, `input-completion.ts`). Commands have no argument completion today.
+- **Command blocks**: a `system` message with one `command` item (`src/ui/chat/command-runner.ts:94`–`:110`), saved, not sent, not activity (`ownMessages`).
+- **Settings**: `defaultChatModel` (`src/core/chat-session/settings.ts`), its dropdown in `src/ui/settings/chat-section.ts`.
+- **SDK 2.0.6**: `SessionAgentOptions.selected` ("equivalent to calling `session.rpc.agent.select({ name })` after creation"), experimental `rpc.agent.select`, `deselect`, `getCurrent`; events `subagent.selected` / `subagent.deselected`.
+
+### Evidence: baseline requirements touched (tests first)
+
+| Requirement | Today | Planned | Test |
+| --- | --- | --- | --- |
+| chat-session: "The user picks the model per conversation" (a model change closes the session; the next message resumes with the new model) | `chat-view.ts:610`–`:619`, `session-manager.ts:627` (`closeSession`) | the agent switch reuses `closeSession`; the model row gains the agent button | `tests/chat-session-manager.test.cjs:879`, `tests/chat-turns.test.cjs:3220` (exist); task 1.1 adds one that the agent field is left alone by a model change once it exists |
+| custom-agents: "Each new or resumed chat session gets the current valid agents" (MODIFIED) | `session-manager.ts:307`–`:315` | adds `selectedAgent` to the options; definitions unchanged | `tests/chat-session-manager.test.cjs:758`, `:773` (exist) |
+| custom-agents / ADR 0024: an agent's tools never widen the filter | `session-manager.ts:323`–`:335`; `tests-integration/tool-permissions.test.cjs` ("a note agent's tool list does not widen the chat filter") | unchanged for the selected agent | `tests-integration/agent-picker.test.cjs` "a selected agent's tool list does not widen the chat filter" (added in PROPOSE, passes) |
+| chat-commands: the menu lists commands by source; the plugin's commands | `registry.ts:83`–`:125`, `plugin-commands.ts:26`–`:50` | `/agent` joins the plugin source; argument completions | `tests/command-registry.test.cjs:20`, `tests/plugin-commands.test.cjs:25`, `:51` (exist; 25 and 51 name "the four", updated in task 6.1) |
+| conversation-history: unknown and malformed fields on load | `format.ts:156`–`:166` | `agent` read like `title` | `tests/conversation-format.test.cjs:19`, `:134` (exist) |
+| custom-agents: "An invalid agent note is never passed to Copilot" (MODIFIED) | `validity.ts:13`–`:16`, `:127` | `chat` reserved | `tests/custom-agents-validity.test.cjs` (exists; task 2.1 adds `chat`) |
+
+### Evidence: the probe (run during PROPOSE)
+
+`tests-integration/agent-picker.test.cjs` (committed with this proposal). It builds agents with the plugin's parser and validity, starts `SdkCopilotRuntime` with the plugin's own session config and, until `SessionOptions` carries the field, adds `agents.selected` to the SDK config the adapter built. Canary words in each agent's prompt show which agent answered. Copilot CLI **1.0.123**, protocol 4, SDK 2.0.6, macOS, signed in, 2026-12-09.
+
+| Case | Result |
+| --- | --- |
+| `selected: alpha` at create | `getCurrent()` = `alpha`; one `subagent.selected:alpha`; the reply has alpha's canary; **no `task` card**, no `subagent.started` |
+| resume of that session with `selected: beta` | `subagent.selected:beta` is emitted, but `getCurrent()` = **`alpha`** and the reply has **alpha's** canary; the earlier turn is known ("Heron") |
+| resume with no `selected` | `getCurrent()` = `alpha`, alpha answers: **resume neither switches nor deselects** |
+| resume, then `rpc.agent.select({ name: 'beta' })` | `getCurrent()` = `beta`, beta answers, "Heron" known |
+| resume again with no `selected` | `beta` kept; then `rpc.agent.deselect()` → `getCurrent()` = null, the main agent answers |
+| live `select` / `deselect` on an open session | `select` returns `beta` with `tools: []`, one `subagent.selected:beta`, beta answers; after `deselect` `getCurrent()` = null |
+| selected agent with `model: claude-sonnet-5.5`, session model `auto` | the session switches to the agent's model (`session.model_change auto→claude-sonnet-5.5`), the turn runs on it |
+| same, session model `claude-sonnet-5` | the agent's model wins at create; `rpc.model.switchTo(claude-sonnet-5)` afterwards wins and the agent stays selected |
+| after `deselect` of the modeled agent | the session stays on the agent's model |
+| selected agent with `model: kinetic-not-a-model` | no error; the session keeps `auto` |
+| selected agent from `tools: [view, bash, shell]` (mapped to `vault_read_note`, `vault_list_folder`) asked to run a shell command | no shell or file built-in started, no card; **`sql` ran** (a chat-filter built-in the agent's list does not name) |
+
+Reading: `selected` on create is reliable; on resume the CLI keeps the persisted selection and the `subagent.selected` event is not evidence of the agent in force. The explicit RPC works on a resumed session. An agent's `model` drives the session's model at every select.
+
+## Goals / Non-Goals
+
+**Goals**
+
+- One selected agent per conversation, stored with it, shown in the chat, switched from a glyph menu or `/agent`.
+- The selected agent answers the conversation itself (no `task` card), within the session's tools, with the earlier turns known after a switch.
+- A "Default agent" for new conversations; a fallback to "Chat" when a selection no longer resolves.
+- Names in logs, never prompts.
+
+**Non-Goals**
+
+- The chat-area overhaul, per-agent scopes (A9), skills (A2), agents for editor actions, agent runs without a chat (A11), a per-reply agent label, a "Changed" marker for agent notes, editing agents from the menu, an `icon` field.
+
+## Decisions
+
+### Accepted picks (BRIEF, 2026-12-09)
+
+Christoph's answers are quoted from `runs/agent-picker.md` in the PM repo. "Recommended" picks were written as the BRIEF recommended them and not objected to.
+
+| # | Pick | Status |
+| --- | --- | --- |
+| 1 | Switching keeps the conversation and transcript; its session restarts with the new agent like a model change (ADR 0026), and gets the current agent notes | Accepted (👍 20:28:19Z on `cmsg_01JFeYtwwdns7gBVg3jASaW53Mx2mYhdEMiZPeNVYmRZuZ`). The probe changes how the restart reaches the agent (Q1) |
+| 2 | A glyph button left of the model picker opening a pop-up menu, plus `/agent <name>` | Accepted, Christoph's words: "let the agent picker be a Glyph represnting an Agent left of the model picker that opens a pop up menu" (20:27:01Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5PS8ZuSLoiLruk6nfGBKanA`) |
+| 3 | "Chat" listed as an agent: first, own glyph, no note, not editable; `chat` reserved | Accepted, from "Well isn't chat an agent too?" (20:28:05Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5P3CXzGtTLx34J4bL4Wmj2f`) and 👍 20:28:19Z |
+| 4 | Setting "Default agent" next to "Default chat model", default "Chat" | Accepted (👍 20:28:19Z) |
+| 5 | Picking an agent with `model` switches the conversation's model when offered; user can change it afterwards; not offered: keep it, one notice | Accepted (👍 20:28:19Z). How it stays true against the CLI: Q6 |
+| 6 | Stored as an optional field on the conversation; missing = "Chat" | Recommended, not objected to |
+| 7 | Gone or invalid at the next create or resume → "Chat", one notice, saved | Recommended, not objected to |
+| 8 | The glyph shows the agent (icon, tooltip, accessible name); the menu checks it; a switch adds a transcript line not sent to the model | Recommended, not objected to; the line's shape is Q2 |
+| 9 | The selected agent's tools stay within the session's (`limitAgentTools`); "Chat" keeps today's | Recommended, not objected to; probe confirms |
+| 10 | Logging as in "Log points" | Recommended, not objected to |
+| 11 | Integration cases (`tests-integration/agent-picker.test.cjs`) | Recommended, not objected to; written as the probe in PROPOSE |
+| 12 | About 12 tasks; split past 15 into `agent-picker` and `agent-command` | Recommended; 13 tasks, no split |
+| 13 | ADR 0044, Proposed until gate P; ADR 0043 gets the reserved name `chat` | Recommended; drafted |
+| 14 | Known gaps: fixes "cannot pick an agent", partly fixes "an open conversation keeps its agents" | Recommended; proposal.md, tasks.md |
+
+Differences from the PROPOSE brief: (a) "Default agent" is specified in `chat-session` (it sits in the Chat section, owned by chat-session like "Default chat model"); `plugin-settings` only gets the section-order line. (b) `conversation-history` gets a delta (the stored field), which the brief did not list. (c) Q6 is new, from the probe.
+
+### Q1. Live select or restart — Proposed
+
+**Pick: restart (pick 1), and every resume sets the agent explicitly.** The probe shows the restart cannot rely on `agents.selected` at resume: the CLI keeps the agent the session last had. So:
+
+- **Create**: `agents.selected = <name>` for a note agent; nothing for "Chat" (probe: reliable).
+- **Resume** (the turn's open and the rewind's `resumeForRewind`): after `client.resumeSession(...)` the adapter calls `rpc.agent.select({ name })` for a note agent, or `rpc.agent.deselect()` for "Chat", **every time** (a session can carry a selection from an earlier run, another view or before a restart). `selected` is also passed, so a CLI that starts honouring it needs no change.
+- **If the call fails** the adapter disconnects that session and rejects; the manager's existing path "Session could not be resumed; starting a new one" creates a new session with `selected` (ADR 0026: the reply shows that earlier turns were not resumed). The adapter logs it at error under `chat-session` (where the error is translated).
+
+Live `select` without the restart was considered: it works and keeps the session, but the open session keeps the agent notes and tools it opened with, it needs the same experimental call, and it would make a switch differ from a model change. Rejected for now; recorded in ADR 0044.
+
+Mapping: `subagent.selected` / `subagent.deselected` are **not** mapped to transcript items or used as evidence (unreliable on resume); the adapter ignores them as today (no mapping exists).
+
+### Q2. The transcript line — Proposed
+
+**Pick: a new item kind `agent`** (ADR 0019), in a `system` message like a command block: `{ kind: 'agent', id, from: string, to: string, toLabel: string, at }` (`from`/`to` are agent names, `chat` for "Chat"; `toLabel` the display name at the time). Rendered as one muted line "Agent: Researcher" with the agent's glyph (`kinetic-agent-switch`). Saved with the conversation, never sent, not activity (`ownMessages` already excludes `system`), no Edit or Regenerate, no title. Added only when the conversation has own messages; a switch back and forth adds a line each time. A malformed saved item is dropped like a malformed command block.
+
+**Edit / rewind (ADR 0028)**: the line is removed with the messages after the edited one, as a command block is. The selection itself is the conversation field and is not rewound: after an edit the conversation keeps the agent selected now (the button shows it), and the resumed session is set to it by Q1. Regenerate keeps the current agent too.
+
+### Q3. Glyphs — Proposed
+
+**Pick: Lucide `message-square` for "Chat", `bot` for every note agent** through Obsidian's `setIcon`. One shared icon for note agents; a per-agent icon (an `icon` frontmatter field) is left for later because Copilot's agent format has no such field (ADR 0043: unknown fields are ignored with a warning). The menu shows the same icons per row (`Menu.addItem(item => item.setIcon(...).setTitle(...).setChecked(...))`).
+
+### Q4. Default agent missing — Proposed
+
+**Pick**: the "Default agent" dropdown lists "Chat" then the valid agents by display name (values: `chat` and the agent names); a stored value that is no valid agent is added as a selected option "`<name>` (missing)", as "Default chat model" shows a model not in the catalog. A new conversation then starts with "Chat" silently (the user chose nothing for it). The value is kept until the user picks another, so a note that becomes valid again is the default again.
+
+### Q5. Names — Proposed
+
+| What | Name |
+| --- | --- |
+| Conversation field | `ChatThread.agent?: string` (agent name; absent or `chat` = "Chat"; saved absent for "Chat") |
+| Setting | `defaultAgent` (string, default `chat`), in `chatSessionSection` |
+| Session option | `SessionOptions.selectedAgent?: string` (absent = "Chat") |
+| Reserved name | `CHAT_AGENT_NAME = 'chat'` in `src/core/custom-agents/selection.ts`, added to `RESERVED_AGENT_NAMES` |
+| Core module | `src/core/custom-agents/selection.ts`: `chatAgentEntry()`, `pickableAgents(snapshot)`, `resolveSelection(name, snapshot)` → `{ agent, fallback?: reason }`, `findAgentByInput(text, pickable)` (name or display name, any case), `modelForPick(agent, catalogIds)` |
+| Switch | core `switchAgent(thread, to, deps)` (`selection.ts`): the field, the model rule, the transcript line and the info log; the chat view controller `src/ui/chat/agent-picker.ts` calls it, then `sessionManager.closeSession(id)` and the save |
+| Command | `/agent`, `inputHint: '[name]'`, `input: 'optional'`, `whileBusy: 'unavailable'`; new optional `Command.argumentCompletions?(partial): readonly { value: string; label: string }[]` |
+| Item kind | `agent` (`AgentSwitchItem`) |
+| CSS | `kinetic-agent-picker` (the button), `kinetic-agent-switch` (the line) |
+| Log texts | "Agent selected", "Selected agent falls back to Chat", "Agent model not offered", "Selected agent could not be set" |
+
+### Q6. The selected agent's `model` — Proposed (new, from the probe)
+
+The CLI switches the session to the selected agent's `model` at every select, and the plugin re-selects at every resume (Q1). Kept as is, the model picker would lose to the note after every restart, against pick 5 ("the user can change it afterwards"). **Pick: pass the selected agent's definition without `model`** (only in that session's options; other agents keep theirs for delegation). The conversation's model is then the only authority: pick 5 copies an offered `model` into `thread.model` once, when the agent is picked (menu, `/agent`, or "Default agent" for a new conversation). Considered: keep `model` and call `rpc.model.switchTo(thread.model)` after each select (two calls, a model change event per open the user did not make).
+
+### Placement (ADR 0011)
+
+- `src/core/custom-agents/selection.ts`: the "Chat" entry, pickable agents, resolve with fallback, input matching, the model rule, the switch decision and its info log. Pure.
+- `src/core/custom-agents/validity.ts`: `chat` reserved.
+- `src/core/chat/types.ts`, `src/core/conversation-history/format.ts`, `src/core/chat/transcript/items.ts`: the field and the item kind.
+- `src/core/chat-session/session-manager.ts`: resolves the selection per open (fallback through a callback to the view: notice + save), `selectedAgent` in the options, the selected agent's `model` stripped (Q6), log fields.
+- `src/core/commands/`: argument completions on `Command`, `/agent` in `plugin-commands.ts` with an action `selectAgent(input)` / `openAgentMenu()`.
+- `src/adapters/sdk/copilot-runtime.ts`: `agents.selected`; select/deselect after resume; error translation and log.
+- `src/ui/chat/agent-picker.ts`: the button, `Menu`, `setIcon`; `src/ui/chat/chat-view.ts` wires it into the model row; a renderer for the `agent` item; `src/ui/chat/command-menu.ts` shows argument completions; `src/ui/settings/chat-section.ts` the dropdown.
+- `src/main.ts`: passes the registry's snapshot and change events to the views and settings.
+
+Platform: no OS difference (no new process, path or transport).
+
+### ADR
+
+[ADR 0044](../../../docs/adr/0044-a-conversation-has-one-selected-agent-switching-restarts-its-session.md), **Proposed**. It amends ADR 0043 Decision 5 (reserved `chat`); the line in ADR 0043 is added in task 6.2 once gate P accepts ADR 0044.
+
+### Libraries considered
+
+None. Obsidian's `Menu` and `setIcon` (already used in `src/ui/`); CodeMirror's autocompletion is already the one completion of the input.
+
+### Log points (ADR 0015)
+
+| Source | Level | What | Redaction | Where |
+| --- | --- | --- | --- | --- |
+| `custom-agents` | info | "Agent selected": conversation id, from, to (names, `chat` for "Chat"), via (`menu`, `command`) | names only | `selection.ts` `switchAgent()`, where the switch is decided |
+| `custom-agents` | warn | "Selected agent falls back to Chat": conversation id, agent name, reason (`missing` or the invalid reason's kind) | names only | `selection.ts` `resolveSelection()` caller in `session-manager.ts` (where the fallback is decided; logged once per fallback) |
+| `custom-agents` | warn | "Agent model not offered": agent name, model id | — | `selection.ts` `modelForPick()` caller |
+| `chat-session` | debug | "Session created": adds `selectedAgent` | name only | `session-manager.ts` `register()` |
+| `chat-session` | info | "Session resumed": adds `selectedAgent` | name only | `session-manager.ts:257`, `:519` |
+| `chat-session` | error | "Selected agent could not be set": session id, agent name, the error as details | redaction sees the error's keys | `copilot-runtime.ts` `resumeSession()`, where the RPC error is translated |
+| `chat-commands` | info | "Command run" for `/agent` (unchanged line; its input is not logged at info) | — | `command-runner.ts` (existing) |
+
+No line holds a prompt or a description. Each new or changed line gets a recording-Log test (tasks 2.2, 3.1, 3.2).
+
+## Open Questions
+
+Q1–Q6 above are Proposed for gate P. Q1 is the one with consequences: the plugin depends on the experimental `rpc.agent.select` / `deselect` at every resume of a conversation with a note agent (and `deselect` after one), because the CLI ignores `agents.selected` on resume.
+
+## Risks / Trade-offs
+
+- **Experimental RPC** (`rpc.agent.*`): a CLI that renames or drops it makes every resumed conversation with a note agent start a new session (Q1 fallback), so the agent loses earlier turns; caught by `tests-integration/agent-picker.test.cjs` (AGENTS.md re-check list).
+- **A note agent's `model` is ignored while it is selected** (Q6): a user who expects the note to pin the model sees the picker win. The model is set from the note when the agent is picked, and a notice says when it is not offered.
+- **`sql` beyond the agent's list** (probe): within the chat filter, no widening; recorded as a gap for A9.
+- **Close on switch denies open cards**: switching is disabled while a turn runs, so only cards left from an earlier turn can be open; same as a model change.
+- **Two views on one conversation**: the field is shared (one `ChatThread`); the other view's open session is closed on its next send only if it runs the same conversation through the same manager. Each view has its own session manager, so the other view's session keeps the old agent until it is closed or resumed. Same as a model change today; not changed here.
+
+## Migration Plan
+
+No settings migration (a new setting with a default, ADR 0013). No conversation format version: `agent` is an optional field; an older plugin keeps it as an unknown key (round-trip test exists). Rollback: an older plugin ignores the field and runs every conversation with "Chat".
+
+## Integration result
+
+PROPOSE probe: see "Evidence: the probe". APPLY switches the probe from patching the SDK config to `SessionOptions.selectedAgent` and the adapter's resume step, turns the recorded cases into assertions where the result is the plugin's own (create, resume switches, deselect for "Chat", tools), and keeps the CLI-only observations as diagnostics.
