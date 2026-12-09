@@ -21,7 +21,7 @@ import { chatSessionSection, type ChatSessionSettings } from './core/chat-sessio
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
 import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic-folder/settings';
 import { AgentRegistry } from './core/custom-agents/registry';
-import { agentsFolderOf, newAgentNotePath } from './core/custom-agents/paths';
+import { agentLabelOf, agentsFolderOf, newAgentNotePath } from './core/custom-agents/paths';
 import { NEW_AGENT_TEMPLATE } from './core/custom-agents/template';
 import { CHAT_BUILTIN_TOOL_NAMES } from './adapters/sdk/permissions';
 import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstructionsNotePath } from './core/kinetic-folder/folder';
@@ -185,6 +185,20 @@ export default class CopilotPlugin extends Plugin {
 
   /** Whether the agent's read tool may read the note at `path`: a too-large context item goes as a reference only then (vault-context). */
   canReadNote = (path: string): boolean => this.vaultTools?.canReadNote(path) ?? false;
+
+  /** The label of an agent-note link in the Agents section: the shortest unique label without a final `.agent` unless another note has that label (vault-agents 5.3, design.md Q4). */
+  agentLabel(path: string): string {
+    const names = this.noteNames;
+    return agentLabelOf(names.identity(path).label, (shortened) => {
+      const wanted = shortened.toLowerCase();
+      const file = wanted.slice(wanted.lastIndexOf('/') + 1);
+      return names.notes().some((other) => {
+        if (other === path) return false;
+        const base = other.replace(/\.md$/i, '').toLowerCase();
+        return base.slice(base.lastIndexOf('/') + 1) === file && names.identity(other).label.toLowerCase() === wanted;
+      });
+    });
+  }
 
   /** The index every surface takes a note's canonical link and label from (note-link-display, ADR 0032). Built on first use. */
   get noteNames(): NoteNameIndex {
@@ -1046,7 +1060,7 @@ export default class CopilotPlugin extends Plugin {
         kineticFolder: () => this.kineticFolder(),
         folderExists: () => this.vaultPort.stat(agentsFolderOf(this.kineticFolder()))?.type === 'folder',
         models: () => (this.availableModels.length > 0 ? this.availableModels.map((model) => model.id) : null),
-        label: (path) => this.noteNames.identity(path).label,
+        label: (path) => this.agentLabel(path),
         openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
         newAgentNote: () => this.newAgentNote(),
       },

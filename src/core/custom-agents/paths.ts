@@ -29,6 +29,18 @@ export function agentTitleOf(path: string): string {
 }
 
 /**
+ * The label an agent note's link shows (design.md Q4 "Agent label"): the note's shortest unique label
+ * with a final `.agent` (any case) dropped, unless `isTaken` says another note has the shortened label
+ * (compared without case); then the full label stays, so two notes never share one.
+ * `isTaken` is fed the shortened label and must not count the note itself.
+ */
+export function agentLabelOf(label: string, isTaken: (shortened: string) => boolean): string {
+  const shortened = label.replace(/\.agent$/i, '');
+  if (shortened === label || shortened === '' || shortened.endsWith('/')) return label;
+  return isTaken(shortened) ? label : shortened;
+}
+
+/**
  * The path of a new agent note: `<folder>/agents/New agent.md`, else `New agent 1.md`, `New agent 2.md`, …
  * the first one `exists` does not name. `exists` decides what counts as taken (any case).
  */

@@ -169,3 +169,22 @@ test('newAgentNotePath: New agent.md, then New agent 1.md, 2.md; taken in any ca
   assert.equal(newAgentNotePath('Config/Agent', (p) => taken.has(p)), 'Config/Agent/agents/New agent.md');
   assert.equal(newAgentNotePath('Kinetic', exists), 'Kinetic/agents/New agent 2.md');
 });
+
+test('agentLabelOf: drops a final .agent in any case unless another note has the shorter label', () => {
+  const { agentLabelOf } = loadSource('core/custom-agents/paths.ts');
+  const free = () => false;
+  assert.equal(agentLabelOf('Researcher.agent', free), 'Researcher');
+  assert.equal(agentLabelOf('Researcher.AGENT', free), 'Researcher');
+  assert.equal(agentLabelOf('a/Researcher.agent', free), 'a/Researcher');
+  assert.equal(agentLabelOf('Researcher', free), 'Researcher');
+  assert.equal(agentLabelOf('my.agent.notes', free), 'my.agent.notes');
+  assert.equal(agentLabelOf('.agent', free), '.agent');
+  // Researcher.md next to Researcher.agent.md: distinct labels.
+  assert.equal(agentLabelOf('Researcher.agent', (s) => s.toLowerCase() === 'researcher'), 'Researcher.agent');
+  // The clash is compared without case.
+  assert.equal(agentLabelOf('Researcher.agent', (s) => s === 'Researcher'), 'Researcher.agent');
+  // The helper hands isTaken the shortened label.
+  const seen = [];
+  agentLabelOf('x/Y.agent', (s) => { seen.push(s); return false; });
+  assert.deepEqual(seen, ['x/Y']);
+});

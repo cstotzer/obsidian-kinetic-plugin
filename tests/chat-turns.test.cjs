@@ -4837,3 +4837,21 @@ test('the chat view is of type kinetic-chat and its tab reads "Kinetic chat"', (
   assert.equal(view.getViewType(), 'kinetic-chat');
   assert.equal(view.getDisplayText(), 'Kinetic chat');
 });
+
+// vault-agents 5.3: the Agents section's link label drops a final `.agent` unless another note has that label.
+test('agentLabel (main.ts wiring): drops .agent; keeps it next to a note with the shorter label; the clash is without case', () => {
+  const { NoteNameIndex } = loadSource('core/notes/note-identity.ts');
+  const labelsFor = (notes, path) => {
+    const noteNames = new NoteNameIndex(() => notes, chatLog);
+    return Plugin.prototype.agentLabel.call({ noteNames }, path);
+  };
+  const agent = 'Kinetic/agents/Researcher.agent.md';
+  assert.equal(labelsFor([agent], agent), 'Researcher');
+  assert.equal(labelsFor(['Kinetic/agents/Researcher.md', agent], agent), 'Researcher.agent');
+  assert.equal(labelsFor(['Kinetic/agents/Researcher.md', agent], 'Kinetic/agents/Researcher.md'), 'Researcher');
+  assert.equal(labelsFor(['Projects/Researcher.md', agent], agent), 'Researcher.agent');
+  assert.equal(labelsFor(['Projects/RESEARCHER.md', agent], agent), 'Researcher.agent');
+  const nested = 'Kinetic/agents/a/Researcher.agent.md';
+  assert.equal(labelsFor([agent, nested], nested), 'a/Researcher');
+  assert.equal(labelsFor([agent, nested], agent), 'agents/Researcher');
+});
