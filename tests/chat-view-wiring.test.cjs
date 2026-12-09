@@ -462,17 +462,18 @@ test('wiring: /help shows a saved command block, never sent; the input is mounte
   assert.deepEqual(menu.state(), { busy: false, hasConversation: true });
 });
 
-// ── vault-instructions-note (task 4.1): the notice for a cut AGENTS note ──
+// ── instruction-notes: the notice for notes left out over the budget ──
 
-test('wiring: a cut instructions note shows one notice with the note as a link; an uncut one shows none', async () => {
+test('wiring: left-out instruction notes show one notice with each note as a link, size and budget; none left out shows none', async () => {
   const parts = [];
   globalThis.createFragment = () => ({ appendText: (text) => parts.push(text), appendChild: (el) => parts.push(el) });
   globalThis.createEl = require('./helpers/fake-dom.cjs').createEl;
-  for (const cut of [false, true]) {
+  for (const leftOut of [false, true]) {
     notices.length = 0;
     parts.length = 0;
-    const note = { path: 'AGENTS.md', text: 'x', length: cut ? 9000 : 1, cut };
-    const ui = await openView({ hostValues: { instructionsNote: async () => note, notePaths: ['AGENTS.md'] } });
+    const notes = [{ path: 'AGENTS.md', size: 1, status: 'used' }, ...(leftOut ? [{ path: 'Kinetic/instructions/A.md', size: 30000, status: 'left-out' }] : [])];
+    const instructions = { text: 'x', notes, used: 300 };
+    const ui = await openView({ hostValues: { instructionNotes: async () => instructions, notePaths: ['AGENTS.md', 'Kinetic/instructions/A.md'] } });
     ui.type('hello');
     ui.enter();
     await settle();
@@ -481,12 +482,12 @@ test('wiring: a cut instructions note shows one notice with the note as a link; 
     await ui.finish();
     await ui.finish();
     // The other notices are plain strings; the one with a note link is a fragment.
-    assert.equal(notices.filter((n) => typeof n !== 'string').length, cut ? 1 : 0, `cut: ${cut}`);
-    if (!cut) continue;
+    assert.equal(notices.filter((n) => typeof n !== 'string').length, leftOut ? 1 : 0, `left out: ${leftOut}`);
+    if (!leftOut) continue;
     const [before, link, after] = parts;
     assert.equal(parts.length, 3);
-    assert.equal(before, 'Only the first 8,000 characters of ');
-    assert.equal(link.getAttribute('data-note-path'), 'AGENTS.md');
-    assert.equal(after, ' reach Copilot as instructions; the rest is left out.');
+    assert.equal(before, "Left out of this conversation's instructions, over the budget of 24,000 characters: ");
+    assert.equal(link.getAttribute('data-note-path'), 'Kinetic/instructions/A.md');
+    assert.equal(after, ' (30,000 characters).');
   }
 });
