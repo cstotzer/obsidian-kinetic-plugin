@@ -301,33 +301,6 @@ test('a note agent that is not selected on resume is still kept by the CLI (diag
   }
 });
 
-test('live select and deselect on an open session (experimental rpc.agent)', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
-  const world = await startRuntime(t);
-  if (!world) return;
-  const agents = agentsFrom(NOTES);
-  const s = await openSession(world.runtime, agents, null);
-  try {
-    const before = s.raw.length;
-    let select;
-    try {
-      const result = await s.session.sdk.rpc.agent.select({ name: 'beta' });
-      select = { result: result.agent?.name ?? null, tools: result.agent?.tools ?? null };
-    } catch (error) {
-      select = { rejected: String(error?.message ?? error).slice(0, 200) };
-    }
-    const t1 = await turn(s, 'Say hello.');
-    const afterSelect = { ...select, current: await current(s.session), events: typesOf(s.raw.slice(before), 'subagent.'), canary: t1.reply.includes('BETAFINCH') };
-    await s.session.sdk.rpc.agent.deselect().catch(() => {});
-    const t2 = await turn(s, 'Say hello again.');
-    const afterDeselect = { current: await current(s.session), canary: t2.reply.includes('BETAFINCH') };
-    const evidence = { afterSelect, afterDeselect };
-    t.diagnostic(`live select/deselect: ${JSON.stringify(evidence)}`);
-    record('live:select', evidence);
-  } finally {
-    await s.session.disconnect().catch(() => {});
-  }
-});
-
 test('a selected agent with its own model: the turn\'s model is recorded', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startRuntime(t);
   if (!world) return;
@@ -438,6 +411,35 @@ test('a selected agent passed without its model (the plugin\'s rule for a model 
     record('model:not-offered-dropped', evidence);
     assert.equal(evidence.canary, true);
     assert.deepEqual(evidence.modelChanges.filter((change) => !change.endsWith(`->${chatModel}`)), [], 'the session left the chat\'s model');
+  } finally {
+    await s.session.disconnect().catch(() => {});
+  }
+});
+
+// Last on purpose (agent-picker VERIFY-1): on CLI 1.0.123 both turns after a live select stall until the turn timeout,
+// and the runtime they share stalled the cases after it. A diagnostic only: the plugin restarts the session instead (Q1).
+test('live select and deselect on an open session (experimental rpc.agent)', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const agents = agentsFrom(NOTES);
+  const s = await openSession(world.runtime, agents, null);
+  try {
+    const before = s.raw.length;
+    let select;
+    try {
+      const result = await s.session.sdk.rpc.agent.select({ name: 'beta' });
+      select = { result: result.agent?.name ?? null, tools: result.agent?.tools ?? null };
+    } catch (error) {
+      select = { rejected: String(error?.message ?? error).slice(0, 200) };
+    }
+    const t1 = await turn(s, 'Say hello.');
+    const afterSelect = { ...select, current: await current(s.session), events: typesOf(s.raw.slice(before), 'subagent.'), canary: t1.reply.includes('BETAFINCH') };
+    await s.session.sdk.rpc.agent.deselect().catch(() => {});
+    const t2 = await turn(s, 'Say hello again.');
+    const afterDeselect = { current: await current(s.session), canary: t2.reply.includes('BETAFINCH') };
+    const evidence = { afterSelect, afterDeselect };
+    t.diagnostic(`live select/deselect: ${JSON.stringify(evidence)}`);
+    record('live:select', evidence);
   } finally {
     await s.session.disconnect().catch(() => {});
   }
