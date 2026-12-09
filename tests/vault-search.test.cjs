@@ -196,3 +196,23 @@ test('baseline: with every folder allowed, notes in .trash and the config folder
   assert.equal(result.text, '[[Projects/a]] — "needle"');
   assert.deepEqual([...vault.reads.keys()], ['Projects/a.md']);
 });
+
+// ── instruction-notes 2.2: the Kinetic folder ────────────────────────────────
+
+test('kinetic: search leaves the folder out, never reads its notes, and logs no refusal', async () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': 'wiki schema', 'Kinetic/instructions/Schema.md': 'the wiki schema' } });
+  const { search, entries } = setup({ vault });
+  const result = await search.handler({ query: 'wiki schema' }, call);
+  assert.equal(result.text, '[[Projects/Plan]] — "wiki schema"');
+  assert.deepEqual([...vault.reads.keys()], ['Projects/Plan.md']);
+  assert.deepEqual(entries.filter((e) => /refused/.test(e.text)), []);
+});
+
+test('kinetic: searching in the folder is refused; with an opened part only that part is searched', async () => {
+  const vault = fakeVault({ notes: { 'Projects/Plan.md': 'needle', 'Kinetic/instructions/A.md': 'needle', 'Kinetic/agents/B.md': 'needle' } });
+  const closed = setup({ vault });
+  assert.equal((await closed.search.handler({ query: 'needle', folder: 'Kinetic' }, call)).reason, 'refused: kinetic folder');
+  const open = setup({ vault: fakeVault({ notes: { 'Projects/Plan.md': 'needle', 'Kinetic/instructions/A.md': 'needle', 'Kinetic/agents/B.md': 'needle' } }), folders: ['Kinetic/instructions'] });
+  const result = await open.search.handler({ query: 'needle' }, call);
+  assert.deepEqual(result.text.split('\n').map((l) => l.split(' — ')[0]), ['[[Kinetic/instructions/A]]', '[[Projects/Plan]]']);
+});

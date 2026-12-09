@@ -23,6 +23,7 @@ import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-too
 import { SEARCH_NOTES, searchNotesTool } from './search';
 import { checkPath } from './scope';
 import type { VaultToolsSettings } from './settings';
+import { KINETIC_FOLDER_DEFAULT } from '../kinetic-folder/settings';
 import { createNoteTool, editNoteTool, writeRules } from './write-tools';
 
 export interface VaultToolsOptions {
@@ -31,6 +32,8 @@ export interface VaultToolsOptions {
   log: Log;
   /** The live settings section (ADR 0012: never a copy). */
   settings(): VaultToolsSettings;
+  /** The Kinetic folder that applies now (instruction-notes); default `Kinetic`. */
+  kineticFolder?: () => string;
   now?: () => number;
   yieldNow?: () => Promise<void>;
   /** Whether a conversation still exists, for the declined notes (turn-review, Decision 7). Default: always. */
@@ -61,6 +64,7 @@ export class VaultTools {
       port: options.port,
       log: options.log,
       settings: options.settings,
+      kineticFolder: options.kineticFolder ?? (() => KINETIC_FOLDER_DEFAULT),
       now: options.now ?? (() => Date.now()),
       yieldNow: options.yieldNow ?? (() => new Promise((resolve) => setTimeout(resolve, 0))),
     });

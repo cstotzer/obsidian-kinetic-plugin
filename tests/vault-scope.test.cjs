@@ -8,7 +8,7 @@ const { normalizePath } = require('./helpers/fake-vault.cjs');
 
 const { checkPath, effectiveFolders, isOnTheWay } = loadSource('core/vault-tools/scope.ts');
 
-const base = { normalize: normalizePath, configDir: '.obsidian' };
+const base = { normalize: normalizePath, configDir: '.obsidian', kineticFolder: 'Kinetic' };
 const ctx = (entries = []) => ({ ...base, allowed: effectiveFolders(entries, base) });
 
 const CASES = [
@@ -96,7 +96,7 @@ test('effectiveFolders: entries normalized; absolute, .., config folder and .tra
     { entry: 'C:\\x', reason: 'outside the vault' },
   ]);
   assert.equal(result.hadEntries, true);
-  assert.deepEqual(effectiveFolders(['', '  '], base), { folders: [], ignored: [], hadEntries: false }, 'blank lines are no entries');
+  assert.deepEqual(effectiveFolders(['', '  '], base), { folders: [], kinetic: [], ignored: [], hadEntries: false, hadOthers: false }, 'blank lines are no entries');
 });
 
 test('rule 9: every entry invalid means nothing is in scope, not the whole vault', () => {
@@ -123,4 +123,103 @@ test('pass-through: with Projects/Work allowed, the root and Projects are pass-t
   assert.equal(isOnTheWay('Projects/Work', c.allowed), true);
   assert.equal(isOnTheWay('Projects/Other', c.allowed), false);
   assert.equal(isOnTheWay('Journal', c.allowed), false);
+});
+
+// ── instruction-notes 2.2: the Kinetic folder rule (ADR 0042) ────────────────
+
+const KINETIC_MESSAGE = '`Kinetic` holds the user\'s agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders"';
+
+test('kinetic folder: refused with empty "Allowed folders", read, folder and note alike, with the folder named and the hint', () => {
+  for (const [raw, kind] of [['Kinetic/instructions/House rules.md', 'note'], ['Kinetic/Note.md', 'note'], ['Kinetic', 'folder'], ['Kinetic/instructions', 'folder'], ['kinetic\\instructions\\x.md', 'note']]) {
+    const result = checkPath(raw, kind, ctx([]));
+    if (raw.startsWith('kinetic')) { assert.equal(result.ok, true, 'a different case is another folder, as for every rule'); continue; }
+    assert.equal(result.ok, false, raw);
+    assert.equal(result.rule, 'kinetic folder', raw);
+    assert.equal(result.message, KINETIC_MESSAGE);
+  }
+});
+
+test('kinetic folder: the root, root AGENTS and an ordinary folder stay ordinary', () => {
+  assert.deepEqual(checkPath('AGENTS.md', 'note', ctx([])), { ok: true, path: 'AGENTS.md', access: 'full' });
+  assert.deepEqual(checkPath('', 'folder', ctx([])), { ok: true, path: '', access: 'full' });
+  assert.deepEqual(checkPath('Kinetic2/x.md', 'note', ctx([])), { ok: true, path: 'Kinetic2/x.md', access: 'full' });
+  assert.deepEqual(checkPath('Projects/Plan.md', 'note', ctx([])), { ok: true, path: 'Projects/Plan.md', access: 'full' });
+});
+
+test('kinetic folder: other "Allowed folders" entries do not open it, nor does an ancestor', () => {
+  assert.equal(checkPath('Kinetic/instructions/x.md', 'note', ctx(['Projects'])).rule, 'kinetic folder');
+  const nested = { ...base, kineticFolder: 'Config/Agent' };
+  const c = { ...nested, allowed: effectiveFolders(['Config'], nested) };
+  assert.equal(checkPath('Config/Agent/instructions/x.md', 'note', c).rule, 'kinetic folder');
+  assert.equal(checkPath('Config/Other.md', 'note', c).ok, true);
+});
+
+test('kinetic folder: a different Kinetic folder moves the rule', () => {
+  const other = { ...base, kineticFolder: 'Config/Agent' };
+  const c = { ...other, allowed: effectiveFolders([], other) };
+  assert.equal(checkPath('Kinetic/Notes.md', 'note', c).ok, true);
+  assert.equal(checkPath('Config/Agent/instructions/Rules.md', 'note', c).rule, 'kinetic folder');
+  assert.match(checkPath('Config/Agent/x.md', 'note', c).message, /^`Config\/Agent` holds the user's agent configuration/);
+});
+
+test('kinetic entries: Kinetic/instructions alone opens that part and keeps the rest of the vault readable', () => {
+  const c = ctx(['Kinetic/instructions']);
+  assert.deepEqual(c.allowed.kinetic, ['Kinetic/instructions']);
+  assert.deepEqual(c.allowed.folders, []);
+  assert.equal(c.allowed.hadOthers, false);
+  assert.equal(checkPath('Kinetic/instructions/House rules.md', 'note', c).ok, true);
+  assert.equal(checkPath('Kinetic/instructions/a/b.md', 'note', c).ok, true);
+  assert.equal(checkPath('Projects/Plan.md', 'note', c).ok, true);
+  assert.deepEqual(checkPath('Kinetic', 'folder', c), { ok: true, path: 'Kinetic', access: 'pass-through' });
+  assert.deepEqual(checkPath('Kinetic/instructions', 'folder', c), { ok: true, path: 'Kinetic/instructions', access: 'full' });
+  const agents = checkPath('Kinetic/agents/Writer.md', 'note', c);
+  assert.equal(agents.rule, 'allowed');
+  assert.match(agents.message, /is outside the folders the user allows: `Kinetic\/instructions`/);
+  assert.equal(checkPath('Kinetic/agents', 'folder', c).rule, 'allowed');
+  assert.equal(checkPath('Kinetic/Top.md', 'note', c).rule, 'allowed', 'a note directly in Kinetic is not in the opened part');
+});
+
+test('kinetic entries: the Kinetic folder itself opens all of it', () => {
+  const c = ctx(['Kinetic']);
+  assert.equal(checkPath('Kinetic/agents/Writer.md', 'note', c).ok, true);
+  assert.equal(checkPath('Projects/Plan.md', 'note', c).ok, true);
+});
+
+test('kinetic entries: Projects plus Kinetic/instructions reads both and refuses the rest', () => {
+  const c = ctx(['Projects', 'Kinetic/instructions']);
+  assert.equal(checkPath('Kinetic/instructions/House rules.md', 'note', c).ok, true);
+  assert.equal(checkPath('Projects/Plan.md', 'note', c).ok, true);
+  const old = checkPath('Archive/Old.md', 'note', c);
+  assert.equal(old.rule, 'allowed');
+  assert.match(old.message, /`Projects`, `Kinetic\/instructions`/);
+  assert.deepEqual(checkPath('', 'folder', c), { ok: true, path: '', access: 'pass-through' });
+  assert.deepEqual(checkPath('Kinetic', 'folder', c), { ok: true, path: 'Kinetic', access: 'pass-through' });
+});
+
+test('kinetic entries: every other entry ignored next to a Kinetic entry leaves nothing outside the Kinetic folder', () => {
+  const c = ctx(['../outside', 'Kinetic/instructions']);
+  assert.equal(c.allowed.hadOthers, true);
+  assert.equal(checkPath('Kinetic/instructions/x.md', 'note', c).ok, true);
+  const plan = checkPath('Projects/Plan.md', 'note', c);
+  assert.equal(plan.rule, 'allowed');
+  assert.match(plan.message, /no folder outside `Kinetic` is available/);
+  assert.deepEqual(checkPath('', 'folder', c), { ok: true, path: '', access: 'pass-through' }, 'the way to the opened part');
+  assert.equal(checkPath('Projects', 'folder', c).rule, 'allowed');
+});
+
+test('kinetic entries: an entry outside the vault, the config folder or .trash is still ignored; one in the Kinetic folder is kept', () => {
+  const result = effectiveFolders(['Kinetic/instructions/', 'Kinetic/instructions', '.obsidian', 'Kinetic', 'Projects'], base);
+  assert.deepEqual(result.kinetic, ['Kinetic/instructions', 'Kinetic']);
+  assert.deepEqual(result.folders, ['Projects']);
+  assert.deepEqual(result.ignored, [{ entry: '.obsidian', reason: 'config folder' }]);
+});
+
+test('isOnTheWay counts the Kinetic entries', () => {
+  const c = ctx(['Kinetic/instructions']);
+  assert.equal(isOnTheWay('Kinetic', c.allowed), true);
+  assert.equal(isOnTheWay('Kinetic/agents', c.allowed), false);
+});
+
+test('the existing config-folder refusal is unchanged next to the Kinetic rule', () => {
+  assert.equal(checkPath('.obsidian/app.json', 'note', ctx(['Kinetic/instructions'])).rule, 'config');
 });

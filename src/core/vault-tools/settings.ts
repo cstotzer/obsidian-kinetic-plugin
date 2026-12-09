@@ -8,7 +8,10 @@ import type { TabSectionInfo } from '../settings/tab-sections';
 export interface VaultToolsSettings {
   /** "Agents can change notes": the write tools; the read tools are always on. Default off. */
   vaultWriteToolsEnabled: boolean;
-  /** "Allowed folders": vault folders as typed (trimmed, no empty entries); empty means the whole vault. */
+  /**
+   * "Allowed folders": vault folders as typed (trimmed, no empty entries); empty means the whole vault apart
+   * from the Kinetic folder, which only an entry in it opens (instruction-notes, ADR 0042).
+   */
   vaultToolsFolders: string[];
 }
 

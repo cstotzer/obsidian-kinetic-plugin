@@ -14,7 +14,9 @@ export const VAULT_WRITE_TOGGLE_DESCRIPTION =
   + 'Turn this on to let them also create and edit notes: changes apply at once, without asking. '
   + 'Review them under "Changed notes" above the chat input, where you can decline them. '
   + 'New conversations get the write tools; in open conversations, changes are refused while this is off.';
-export const ALLOWED_FOLDERS_DESCRIPTION = 'One folder per line. Empty: the whole vault. The config folder and .trash are never available.';
+export const ALLOWED_FOLDERS_DESCRIPTION =
+  'One folder per line. Empty: the whole vault apart from the Kinetic folder. The config folder and .trash are never available. '
+  + 'A folder inside the Kinetic folder opens that part, in addition to the rest.';
 export const NO_FOLDER_WARNING =
   'No folder is available to vault tools: every entry is ignored. Agents can\'t read any note until you fix or clear this list.';
 
@@ -22,6 +24,12 @@ export const NO_FOLDER_WARNING =
 export function ignoredText(folders: EffectiveFolders): string | null {
   if (folders.ignored.length === 0) return null;
   return `Ignored: ${folders.ignored.map(({ entry, reason }) => `${entry} (${reason})`).join(', ')}`;
+}
+
+/** "Opens part of the Kinetic folder: `Kinetic/instructions`. The rest of the vault is unchanged.", or null without such an entry. */
+export function kineticEntriesText(folders: EffectiveFolders): string | null {
+  if (folders.kinetic.length === 0) return null;
+  return `Opens part of the Kinetic folder: ${folders.kinetic.map((f) => `\`${f}\``).join(', ')}. The rest of the vault is unchanged.`;
 }
 
 const linesOf = (text: string) => folderEntries(text.split(/\r?\n/));
@@ -67,7 +75,9 @@ export const vaultToolsSettingsSection: SettingsTabSection = {
       const folders = context.checkFolders(linesOf(typed));
       const ignored = ignoredText(folders);
       if (ignored) notes.createDiv({ cls: 'setting-item-description', text: ignored });
-      if (folders.hadEntries && folders.folders.length === 0) notes.createDiv({ cls: 'mod-warning', text: NO_FOLDER_WARNING });
+      const opens = kineticEntriesText(folders);
+      if (opens) notes.createDiv({ cls: 'setting-item-description', text: opens });
+      if (folders.hadEntries && folders.folders.length === 0 && folders.kinetic.length === 0) notes.createDiv({ cls: 'mod-warning', text: NO_FOLDER_WARNING });
     };
     showNotes();
   },
