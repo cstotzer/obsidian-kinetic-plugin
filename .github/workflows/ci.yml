@@ -1,8 +1,7 @@
 name: CI
 
-# Checks every pull request and every push to main (and release/** while such a branch
-# exists). The release workflow calls it (workflow_call) before it builds, so a release
-# passes the same checks.
+# Checks every pull request and every push to main. The release workflow calls it
+# (workflow_call) before it builds, so a release passes the same checks.
 #
 # The Copilot CLI integration tests (npm run test:integration) are not run here: they
 # need the installed CLI and `copilot login`.
@@ -11,7 +10,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -21,7 +20,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  # Cancel superseded PR runs; let every branch run finish.
+  # Cancel superseded PR runs; let every run on main finish.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
