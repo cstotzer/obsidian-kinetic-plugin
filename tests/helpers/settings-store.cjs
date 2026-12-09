@@ -6,6 +6,7 @@ const { SettingsStore } = loadSource('core/settings/store.ts');
 const sections = {
   runtime: loadSource('core/runtime/settings.ts').runtimeSection,
   chatSession: loadSource('core/chat-session/settings.ts').chatSessionSection,
+  kineticFolder: loadSource('core/kinetic-folder/settings.ts').kineticFolderSection,
   vaultTools: loadSource('core/vault-tools/settings.ts').vaultToolsSection,
   actions: loadSource('core/actions/settings.ts').actionsSection,
   chat: loadSource('core/chat/settings.ts').chatSection,

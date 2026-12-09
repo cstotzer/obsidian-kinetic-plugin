@@ -62,7 +62,7 @@ const mocks = {
   ...diag.mocks,
   ...activeNoteMocks,
   obsidian: {
-    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: FakeFuzzySuggestModal, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {}, Keymap: { isModEvent: () => false },
+    Plugin: class {}, Modal: class {}, Setting: class {}, FuzzySuggestModal: FakeFuzzySuggestModal, SuggestModal: class {}, ItemView: class {}, Notice, FileSystemAdapter: class {}, normalizePath: require('./helpers/fake-vault.cjs').normalizePath, Keymap: { isModEvent: () => false },
     PluginSettingTab: class { constructor(app, plugin) { this.app = app; this.plugin = plugin; } },
   },
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
@@ -96,7 +96,7 @@ function createPlugin() {
   const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], hoverSources: [], ribbon: 0, order: [], vaultEvents: [], localStorage: {}, activeFile: null };
   plugin.manifest = require('../manifest.json');
   plugin.app = {
-    vault: { getName: () => 'Vault', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
+    vault: { getName: () => 'Vault', configDir: '.obsidian', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
     workspace: { getLeavesOfType: () => [], on: () => ({}), getActiveFile: () => registered.activeFile },
     loadLocalStorage: (key) => registered.localStorage[key] ?? null,
     saveLocalStorage: (key, value) => { if (value === null) delete registered.localStorage[key]; else registered.localStorage[key] = value; },
