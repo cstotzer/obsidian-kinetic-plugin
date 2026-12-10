@@ -9,7 +9,7 @@ const {
 } = loadSource('core/custom-agents/selection.ts');
 
 const def = (name, displayName, extra = {}) => ({ name, displayName, description: 'd', prompt: 'p SECRET PROMPT', tools: ['vault_read_note'], ...extra });
-const valid = (name, displayName, extra) => ({ status: 'valid', path: `Kinetic/agents/${displayName}.md`, title: displayName, definition: def(name, displayName, extra), dropped: [], warnings: [] });
+const valid = (name, displayName, extra) => ({ status: 'valid', path: `Kinetic/agents/${displayName}.md`, title: displayName, definition: def(name, displayName, extra), folders: { read: null, write: null }, dropped: [], warnings: [] });
 const invalid = (title, kind = 'no-tools') => ({ status: 'invalid', path: `Kinetic/agents/${title}.md`, title, reason: { kind } });
 const snapshot = (validNotes = [], invalidNotes = []) => ({ all: [...validNotes, ...invalidNotes], valid: validNotes, invalid: invalidNotes });
 
@@ -159,4 +159,17 @@ test('switchAgent logs "Agent selected" at info under custom-agents with names o
   assert.match(lines[0].text, /chat/);
   assert.match(lines[0].text, /researcher/);
   for (const line of entries) assert.ok(!line.text.includes('SECRET PROMPT'));
+});
+
+test('a note with a wrong Kinetic field is not pickable and falls back to "Chat" with that reason (agent-scopes 1.3)', () => {
+  const snap = snapshot([], [{ status: 'invalid', path: 'Kinetic/agents/Curator.md', title: 'Curator', reason: { kind: 'bad-folder-field', field: 'kinetic-write' } }]);
+  assert.deepEqual(pickableAgents(snap).map((a) => a.name), ['chat']);
+  assert.deepEqual(resolveSelection('curator', snap), { agent: chatAgentEntry(), fallback: 'bad-folder-field' });
+});
+
+test('a note agent carries its folders; "Chat" has none (agent-scopes 1.3)', () => {
+  const folders = { read: ['Wiki'], write: null };
+  const list = pickableAgents(snapshot([{ ...valid('curator', 'Curator'), folders }]));
+  assert.equal('folders' in list[0], false);
+  assert.deepEqual(list[1].folders, folders);
 });

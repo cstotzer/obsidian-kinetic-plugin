@@ -210,12 +210,13 @@ export class AgentRegistry {
   }
 }
 
-/** The reason's facts for the log: the winning path of a clash, the reserved or taken name, the dropped tools. */
+/** The reason's facts for the log: the winning path of a clash, the reserved or taken name, the dropped tools, the wrong field (never its value). */
 function reasonDetails(reason: InvalidReason): Record<string, unknown> {
   switch (reason.kind) {
     case 'name-taken': return { name: reason.name, winner: reason.winner };
     case 'reserved': return { name: reason.name };
     case 'all-tools-dropped': return { dropped: reason.dropped };
+    case 'bad-folder-field': return { field: reason.field };
     default: return {};
   }
 }

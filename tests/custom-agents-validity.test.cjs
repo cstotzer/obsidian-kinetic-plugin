@@ -151,3 +151,27 @@ test('the name of "Chat": a note named Chat is invalid with a reserved reason, a
   const named = resolve({ 'Kinetic/agents/Talk.md': note('name: CHAT\n' + GOOD) });
   assert.deepEqual(reasonsOf(named)['Kinetic/agents/Talk.md'], { kind: 'reserved', name: 'chat' });
 });
+
+// ── bad-folder-field (agent-scopes 1.3) ──────────────────────────────────────
+
+test('a Kinetic field of the wrong type: invalid with the field, checked before tools, never offered', () => {
+  const resolved = resolve({
+    'Kinetic/agents/A.md': note(`${GOOD}\nkinetic-write: 3`),
+    'Kinetic/agents/B.md': note(`${GOOD}\nkinetic-read: {Wiki: true}`),
+    'Kinetic/agents/C.md': note(`${GOOD}\nkinetic-read: [Wiki, 2]`),
+    'Kinetic/agents/D.md': note('description: d\nkinetic-write: true'),
+  });
+  assert.deepEqual(resolved.valid, []);
+  assert.deepEqual(reasonsOf(resolved), {
+    'Kinetic/agents/A.md': { kind: 'bad-folder-field', field: 'kinetic-write' },
+    'Kinetic/agents/B.md': { kind: 'bad-folder-field', field: 'kinetic-read' },
+    'Kinetic/agents/C.md': { kind: 'bad-folder-field', field: 'kinetic-read' },
+    'Kinetic/agents/D.md': { kind: 'bad-folder-field', field: 'kinetic-write' },
+  });
+});
+
+test('the folders are on the valid note and never on the definition Copilot gets', () => {
+  const [valid] = resolve({ 'Kinetic/agents/W.md': note(`${GOOD}\nkinetic-read: [Wiki/test]\nkinetic-write: Wiki/test/pages`) }).valid;
+  assert.deepEqual(valid.folders, { read: ['Wiki/test'], write: ['Wiki/test/pages'] });
+  assert.deepEqual(Object.keys(valid.definition).filter((key) => key.startsWith('kinetic') || key === 'folders'), []);
+});
