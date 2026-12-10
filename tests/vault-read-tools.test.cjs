@@ -508,3 +508,49 @@ test('kinetic: a link to a note in the folder is refused too', async () => {
   assert.equal(result.ok, false);
   assert.equal(result.reason, 'refused: kinetic folder');
 });
+
+// ── The selected agent's folders (agent-scopes 2.2) ──────────────────────────
+
+const { VaultTools } = loadSource('core/vault-tools/service.ts');
+const { recordingLogger } = require('./helpers/recording-log.cjs');
+
+const curator = { name: 'wiki-curator', read: ['Wiki/test'], write: null };
+function agentSetup(agent = curator, allowed = []) {
+  const vault = fakeVault({ notes: { 'Wiki/test/a.md': 'alpha', 'Wiki/other/b.md': 'alpha', 'Projects/Plan.md': 'alpha' } });
+  const { logger, entries } = recordingLogger();
+  const service = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: true, vaultToolsFolders: allowed, vaultWritableFolders: [] }), now: () => 0, yieldNow: async () => {} });
+  const tool = (name) => service.tools(agent).find((t) => t.name === name);
+  const run = (name, args) => tool(name).handler(args, { toolCallId: 'c' });
+  return { vault, entries, service, run };
+}
+
+test('agent read: a read outside is refused with the rule and the text; search and listings stay inside', async () => {
+  const t = agentSetup();
+  const refused = await t.run('vault_read_note', { path: 'Projects/Plan.md' });
+  assert.equal(refused.reason, 'refused: agent read');
+  assert.equal(refused.forModel, `${REFUSAL} [[Projects/Plan]] is outside the folders the agent \`wiki-curator\` reads: \`Wiki/test\`. The user can change them in the agent note's \`kinetic-read\`.`);
+  assert.equal((await t.run('vault_read_note', { path: 'Wiki/test/a.md' })).ok, true);
+  const search = await t.run('vault_search_notes', { query: 'alpha' });
+  assert.match(search.text, /\[\[Wiki\/test\/a\]\]/);
+  assert.doesNotMatch(search.text, /other|Projects/);
+  assert.equal((await t.run('vault_list_folder', { path: '' })).text, '/\nWiki/');
+  assert.equal((await t.run('vault_list_folder', { path: 'Wiki' })).text, 'Wiki/\nWiki/test/');
+  assert.ok(t.entries.some((e) => e.level === 'warn' && e.text === 'Path refused (agent read): vault_read_note Projects/Plan.md (agent wiki-curator)'), t.entries.map((e) => e.text).join('\n'));
+});
+
+test('agent read: a link resolving outside names the link, never the path', async () => {
+  const t = agentSetup();
+  const refused = await t.run('vault_read_note', { path: '[[Plan]]' });
+  assert.equal(refused.reason, 'refused: agent read');
+  assert.match(refused.forModel, /\[\[Plan\]\] is outside the folders the agent `wiki-curator` reads/);
+  assert.doesNotMatch(refused.forModel, /Projects/);
+});
+
+test('agent read: every entry ignored refuses a search and a listing as a whole', async () => {
+  const t = agentSetup({ name: 'wiki-curator', read: ['Wiki'], write: null }, ['Projects']);
+  for (const [name, args] of [['vault_read_note', { path: 'Projects/Plan.md' }], ['vault_search_notes', { query: 'alpha' }], ['vault_list_folder', { path: '' }]]) {
+    const result = await t.run(name, args);
+    assert.equal(result.reason, 'refused: agent read', name);
+    assert.match(result.forModel, /every folder in the agent `wiki-curator`'s `kinetic-read` is ignored, so it can read no note/);
+  }
+});

@@ -4,8 +4,11 @@
 
 import { noteLink } from '../notes/note-identity';
 
-/** Which rule refused a path; `allowed` covers rules 8 and 9; `writable` is the write tools' own rule (writable-folders, ADR 0045). */
-export type ScopeRule = 'type' | 'absolute' | 'parent' | 'config' | 'trash' | 'markdown' | 'kinetic folder' | 'allowed' | 'writable';
+/**
+ * Which rule refused a path; `allowed` covers rules 8 and 9; `writable` is the write tools' own rule (writable-folders,
+ * ADR 0045); `agent read` and `agent write` are the selected agent's folders (agent-scopes, ADR 0046).
+ */
+export type ScopeRule = 'type' | 'absolute' | 'parent' | 'config' | 'trash' | 'markdown' | 'kinetic folder' | 'allowed' | 'writable' | 'agent read' | 'agent write';
 
 /** Why an "Allowed folders" entry is ignored. */
 export type IgnoredReason = 'outside the vault' | 'config folder' | '.trash';
@@ -41,12 +44,33 @@ export interface WritableFolders {
   hadEntries: boolean;
 }
 
+/** The Kinetic folder fields of the selected agent's note, as typed; null: no field. */
+export interface AgentFolderEntries {
+  name: string;
+  read: readonly string[] | null;
+  write: readonly string[] | null;
+}
+
+/** Why a `kinetic-read` or `kinetic-write` entry is ignored. */
+export type AgentIgnoredReason = IgnoredReason | 'outside the allowed folders' | 'outside the writable folders' | "outside the agent's read folders";
+
+/** The selected agent's folders after checking against the live scopes (agent-scopes, ADR 0046). */
+export interface AgentFolders {
+  name: string;
+  /** null: no narrowing; `[]`: every entry is ignored, nothing is readable (writable). */
+  read: string[] | null;
+  write: string[] | null;
+  ignored: { field: 'kinetic-read' | 'kinetic-write'; entry: string; reason: AgentIgnoredReason }[];
+}
+
 export interface ScopeContext {
   normalize(path: string): string;
   configDir: string;
   /** The Kinetic folder that applies, normalized (hidden from the tools unless an entry opens it). */
   kineticFolder: string;
   allowed: EffectiveFolders;
+  /** The selected agent's folders, which narrow the scope; absent for "Chat". */
+  agent?: AgentFolders;
 }
 
 export type ScopeResult =
@@ -148,6 +172,7 @@ export function effectiveFolders(entries: readonly string[], ctx: Pick<ScopeCont
  * is ignored as "outside the allowed folders", never clipped. Kept entries are normalized and listed once.
  */
 export function effectiveWritableFolders(entries: readonly string[], scope: ScopeContext): WritableFolders {
+  const global: ScopeContext = { ...scope, agent: undefined };
   const folders: string[] = [];
   const ignored: WritableFolders['ignored'] = [];
   let hadEntries = false;
@@ -161,7 +186,7 @@ export function effectiveWritableFolders(entries: readonly string[], scope: Scop
     } else if (located.path === '') {
       ignored.push({ entry, reason: 'outside the vault' });
     } else {
-      const inRead = checkPath(located.path, 'folder', scope);
+      const inRead = checkPath(located.path, 'folder', global);
       if (inRead.ok && inRead.access === 'full') {
         if (!folders.includes(located.path)) folders.push(located.path);
       } else {
@@ -177,7 +202,27 @@ export function effectiveWritableFolders(entries: readonly string[], scope: Scop
  * passes; every entry ignored refuses everything; otherwise the note must lie in a writable folder. The message is
  * a clause (no capital, no full stop), like `checkPath`'s.
  */
-export function checkWritable(path: string, writable: WritableFolders): { ok: true } | { ok: false; rule: 'writable'; message: string } {
+export function checkWritable(
+  path: string,
+  writable: WritableFolders,
+  agent?: AgentFolders,
+): { ok: true } | { ok: false; rule: 'writable' | 'agent write'; message: string } {
+  const global = checkGlobalWritable(path, writable);
+  if (!global.ok || !agent || agent.write === null) return global;
+  const folders = agent.write;
+  if (folders.length === 0) {
+    return { ok: false, rule: 'agent write', message: `every folder in the agent \`${agent.name}\`'s \`kinetic-write\` is ignored, so it can change no note, nothing was written. ${ASK_WHERE}` };
+  }
+  if (folders.some((folder) => isWithin(path, folder))) return { ok: true };
+  return {
+    ok: false,
+    rule: 'agent write',
+    message: `${noteLink(path)} is outside the folders the agent \`${agent.name}\` changes, so nothing was written; you can still read it. Its write folders: ${quoted(folders)}. The user can change them in the agent note's \`kinetic-write\`. ${ASK_WHERE}`,
+  };
+}
+
+/** "Writable folders" alone. */
+function checkGlobalWritable(path: string, writable: WritableFolders): { ok: true } | { ok: false; rule: 'writable'; message: string } {
   const { folders } = writable;
   if (folders === null) return { ok: true };
   if (folders.length === 0) {
@@ -187,15 +232,37 @@ export function checkWritable(path: string, writable: WritableFolders): { ok: tr
   return {
     ok: false,
     rule: 'writable',
-    message: `${noteLink(path)} is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: ${folders.map((f) => `\`${f}\``).join(', ')}. ${ASK_WHERE}`,
+    message: `${noteLink(path)} is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: ${quoted(folders)}. ${ASK_WHERE}`,
   };
 }
 
 /**
  * Checks a note or folder path from a tool call. For a folder, `''` (or an
- * absent path, which the caller passes as `''`) is the vault root.
+ * absent path, which the caller passes as `''`) is the vault root. The selected
+ * agent's read folders are the last rule, after every global one passed.
  */
 export function checkPath(raw: unknown, kind: 'note' | 'folder', ctx: ScopeContext): ScopeResult {
+  const result = checkGlobalPath(raw, kind, ctx);
+  const { agent } = ctx;
+  if (!result.ok || !agent || agent.read === null) return result;
+  const { path, access } = result;
+  if (agent.read.some((folder) => isWithin(path, folder))) return { ok: true, path, access };
+  if (kind === 'folder' && agent.read.some((folder) => isAncestor(path, folder))) return { ok: true, path, access: 'pass-through' };
+  const subject = kind === 'note' ? noteLink(path) : `\`${path === '' ? '/' : path}\``;
+  return { ok: false, rule: 'agent read', message: agentReadRefusal(subject, agent) };
+}
+
+/** The refusal of the rule `agent read`, as a clause; `subject` is the note's link, the folder or the link as written. */
+export function agentReadRefusal(subject: string, agent: AgentFolders): string {
+  const folders = agent.read ?? [];
+  if (folders.length === 0) return `every folder in the agent \`${agent.name}\`'s \`kinetic-read\` is ignored, so it can read no note`;
+  return `${subject} is outside the folders the agent \`${agent.name}\` reads: ${quoted(folders)}. The user can change them in the agent note's \`kinetic-read\``;
+}
+
+const quoted = (folders: readonly string[]): string => folders.map((f) => `\`${f}\``).join(', ');
+
+/** Every rule but the selected agent's. */
+function checkGlobalPath(raw: unknown, kind: 'note' | 'folder', ctx: ScopeContext): ScopeResult {
   if (typeof raw !== 'string' || (kind === 'note' && raw.trim() === '')) {
     const example = kind === 'note' ? noteLink('Folder/Note.md') : '`Folder/Note.md`';
     return { ok: false, rule: 'type', message: `no vault path was given; give one such as ${example}` };
@@ -210,7 +277,7 @@ export function checkPath(raw: unknown, kind: 'note' | 'folder', ctx: ScopeConte
   const outside = (): ScopeResult => ({
     ok: false,
     rule: 'allowed',
-    message: `${kind === 'note' ? noteLink(path) : `\`${path === '' ? '/' : path}\``} is outside the folders the user allows: ${listedFolders(ctx.allowed).map((f) => `\`${f}\``).join(', ')}`,
+    message: `${kind === 'note' ? noteLink(path) : `\`${path === '' ? '/' : path}\``} is outside the folders the user allows: ${quoted(listedFolders(ctx.allowed))}`,
   });
   const onTheWayToKinetic = kind === 'folder' && kinetic.some((folder) => isAncestor(path, folder));
 
@@ -240,7 +307,51 @@ export function checkPath(raw: unknown, kind: 'note' | 'folder', ctx: ScopeConte
   return outside();
 }
 
-/** A subfolder shown in a pass-through listing: an allowed folder, or on the way to one. */
-export function isOnTheWay(folder: string, allowed: EffectiveFolders): boolean {
-  return listedFolders(allowed).some((f) => isWithin(folder, f) || isAncestor(folder, f));
+/** A subfolder shown in a pass-through listing: an allowed folder, or on the way to one; with a selected agent's read folders, one of theirs too. */
+export function isOnTheWay(folder: string, allowed: EffectiveFolders, agent?: AgentFolders): boolean {
+  const onTheWay = (f: string) => isWithin(folder, f) || isAncestor(folder, f);
+  return listedFolders(allowed).some(onTheWay) && (!agent || agent.read === null || agent.read.some(onTheWay));
+}
+
+/** The entries of one Kinetic field that survive their check; null when the field holds no entry. */
+function keptEntries(
+  entries: readonly string[] | null,
+  ctx: Pick<ScopeContext, 'normalize' | 'configDir'>,
+  refusalOf: (path: string) => AgentIgnoredReason | null,
+  ignore: (entry: string, reason: AgentIgnoredReason) => void,
+): string[] | null {
+  const used = (entries ?? []).map((raw) => raw.trim()).filter((entry) => entry !== '');
+  if (used.length === 0) return null;
+  const kept: string[] = [];
+  for (const entry of used) {
+    const located = checkLocation(entry, ctx.normalize, ctx.configDir);
+    let reason: AgentIgnoredReason | null;
+    if (!located.ok) reason = located.rule === 'config' ? 'config folder' : located.rule === 'trash' ? '.trash' : 'outside the vault';
+    else reason = located.path === '' ? 'outside the vault' : refusalOf(located.path);
+    if (reason !== null) ignore(entry, reason);
+    else if (located.ok && !kept.includes(located.path)) kept.push(located.path);
+  }
+  return kept;
+}
+
+/**
+ * The selected agent's folders against the live scopes (ADR 0046): they only narrow. A read entry must be a folder
+ * the read scope opens fully; a write entry must be fully writable and inside an agent read folder. A wider entry
+ * is ignored with its reason, never clipped; a field whose every entry is ignored is `[]`, which allows nothing.
+ */
+export function effectiveAgentFolders(agent: AgentFolderEntries, scope: ScopeContext, writable: WritableFolders): AgentFolders {
+  const global: ScopeContext = { ...scope, agent: undefined };
+  const opensFully = (path: string): boolean => {
+    const checked = checkPath(path, 'folder', global);
+    return checked.ok && checked.access === 'full';
+  };
+  const ignored: AgentFolders['ignored'] = [];
+  const read = keptEntries(agent.read, scope, (path) => (opensFully(path) ? null : 'outside the allowed folders'),
+    (entry, reason) => ignored.push({ field: 'kinetic-read', entry, reason }));
+  const write = keptEntries(agent.write, scope, (path) => {
+    const inWritable = writable.folders === null || writable.folders.some((folder) => isWithin(path, folder));
+    if (!inWritable || !opensFully(path)) return 'outside the writable folders';
+    return read === null || read.some((folder) => isWithin(path, folder)) ? null : "outside the agent's read folders";
+  }, (entry, reason) => ignored.push({ field: 'kinetic-write', entry, reason }));
+  return { name: agent.name, read, write, ignored };
 }

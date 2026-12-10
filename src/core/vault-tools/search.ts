@@ -93,8 +93,8 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
     if (!checked.ok) return checked.result;
     folder = checked.path === '' ? null : checked.path;
   }
-  // Rule 9 (every allowed-folder entry invalid) refuses the search as a whole, not note by note.
-  if (scope.allowed.hadOthers && scope.allowed.folders.length === 0) {
+  // Rule 9 (every allowed-folder entry invalid) and an agent whose every read folder is ignored refuse the search as a whole, not note by note.
+  if ((scope.allowed.hadOthers && scope.allowed.folders.length === 0) || scope.agent?.read?.length === 0) {
     const checked = checkScoped(ctx, scope, SEARCH_NOTES, '', 'folder');
     if (!checked.ok) return checked.result;
   }
