@@ -311,7 +311,7 @@ test('create by link: a link that names a note is refused with the warn line; in
   assert.equal(inside.reason, 'link names a note');
   assert.match(logText(), /Write refused \(link names a note\): vault_create_note \[\[Ideas\]\] → Projects\/Ideas\.md/);
   const outside = await P.checkCreate(ctx, { path: '[[Diary]]', content: 'x' });
-  refused(outside, /\[\[Diary\]\] already names a note outside the folders the user allows: `Projects`\.$/);
+  refused(outside, /\[\[Diary\]\] already names a note outside the folders the user allows: `Projects`\. Do not create or change another note instead; tell the user and ask where it should go\.$/); // writable-folders verify 5.4
   assert.ok(!outside.feedback.includes('Journal'), outside.feedback);
 });
 

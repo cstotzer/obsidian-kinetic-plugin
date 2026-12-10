@@ -725,6 +725,22 @@ test('allowed folders: the create-from-link hint ends with the narrower ask', as
     + `New notes without a folder go to the vault root; give a link with a folder inside them, e.g. [[Projects/Ideas]]. ${NAMED}.`);
 });
 
+test('a create from a link naming a note outside the read scope ends with the ask; one naming a note inside does not (writable-folders verify 5.4)', async () => {
+  const t = setup({ notes: { 'Wiki/A.md': PLAN, 'Archive/Plan.md': PLAN, 'Kinetic/instructions/House rules.md': 'rules' }, folders: ['Wiki'] });
+  const outside = await create(t, { path: '[[Plan]]', content: 'x' }, 'n1');
+  assert.equal(outside.reason, 'refused: link names a note');
+  assert.equal(outside.forModel, `${PREFIX}[[Plan]] already names a note outside the folders the user allows: \`Wiki\`. ${ASK}.`);
+  const inside = await create(t, { path: '[[A]]', content: 'x' }, 'n2');
+  assert.equal(inside.reason, 'refused: link names a note');
+  assert.equal(inside.forModel, `${PREFIX}[[A]] already names [[Wiki/A]]. Use vault_edit_note to change it, or give a link with another folder for a new note.`);
+  const k = setup({ notes: { 'VT/Plan.md': PLAN, 'Kinetic/instructions/House rules.md': 'rules' } });
+  const kinetic = await create(k, { path: '[[House rules]]', content: 'x' }, 'n3');
+  assert.equal(kinetic.reason, 'refused: link names a note');
+  assert.equal(kinetic.forModel, `${PREFIX}\`Kinetic\` holds the user's agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders". ${ASK}.`);
+  assert.deepEqual(t.vault.writes, []);
+  assert.deepEqual(k.vault.writes, []);
+});
+
 test('kinetic: a create or edit refused "kinetic folder" ends with the ask; the read refusal is unchanged', async () => {
   const t = setup({ notes: { 'VT/Plan.md': PLAN, 'Kinetic/instructions/House rules.md': 'rules' } });
   const message = `${PREFIX}\`Kinetic\` holds the user's agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders".`;

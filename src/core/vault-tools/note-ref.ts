@@ -164,8 +164,11 @@ export type NewNotePlacement = 'path' | 'link folder' | 'new-note location';
 export type NewNoteArg =
   /** `raw`: the path to check against the scope (`.md` added for a link); `logName`: the link's note part, for a log line. */
   | { ok: true; raw: unknown; placement: NewNotePlacement; logName?: string }
-  /** `message`: the clause for the model; `reason`: the log's short reason; `logName`: what the warn line names. */
-  | { ok: false; kind: 'invalid' | 'heading' | 'names a note'; reason: string; message: string; logName: string }
+  /**
+   * `message`: the clause for the model; `reason`: the log's short reason; `logName`: what the warn line names;
+   * `rule`: for a link that names a note the scope refuses, the rule that refuses it.
+   */
+  | { ok: false; kind: 'invalid' | 'heading' | 'names a note'; reason: string; message: string; logName: string; rule?: ScopeRule }
   /** `newNoteFolder()` threw: a failure of the plugin, not a refusal. */
   | { ok: false; kind: 'folder failed'; error: unknown };
 
@@ -204,7 +207,7 @@ export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown)
       message = folders.length === 0 ? checked.message : `${written} already names a note outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`;
     } else if (checked.rule === 'markdown' || checked.rule === 'kinetic folder') message = checked.message;
     else message = `${written} names a file the vault tools may not reach`;
-    return { ok: false, kind: 'names a note', reason: 'link names a note', message, logName: shown };
+    return { ok: false, kind: 'names a note', reason: 'link names a note', message, logName: shown, ...(checked.ok ? {} : { rule: checked.rule }) };
   }
   const text = parsed.linkpath;
   let candidate: string;

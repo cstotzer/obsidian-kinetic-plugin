@@ -232,7 +232,9 @@ export function checkCreate(ctx: VaultToolContext, rawArgs: unknown): CheckResul
       ctx.log.error('Finding the folder for new notes failed', placed.error);
       return { ok: false, feedback: 'Finding the folder for new notes failed inside the plugin. Tell the user; do not retry.', reason: 'failed inside the plugin' };
     }
-    return refuse(ctx, tool, placed.logName, placed.reason, placed.message);
+    // A link naming a note outside the read scope is a refusal for its folder too (design.md D4 of writable-folders).
+    const folderRefused = placed.kind === 'names a note' && (placed.rule === 'allowed' || placed.rule === 'kinetic folder');
+    return refuse(ctx, tool, placed.logName, placed.reason, folderRefused ? `${placed.message}. ${ASK_WHERE}` : placed.message);
   }
   let path: string;
   if (placed.placement === 'path') {
