@@ -2057,3 +2057,16 @@ test('note agents: a note agent\'s write tool is the session\'s, so it is refuse
   assert.equal(applied.ok, true);
   assert.deepEqual(vaultTools.reviews.list('conv').map((r) => r.path), ['Wiki/test/pages/Topic.md']);
 });
+
+test('agent: the selected agent\'s tool list does not widen the session\'s tools (agent-scopes 1.1)', async () => {
+  const writer = noteAgent('writer', ['vault_read_note', 'vault_edit_note']);
+  const tools = [readTool('vault_read_note')];
+  const { manager, runtime, sessions } = setup({
+    agents: () => [writer], tools: () => tools, agentBuiltinTools: BUILTINS,
+    agentSnapshot: () => ({ all: [validNote(writer)], valid: [validNote(writer)], invalid: [] }),
+  });
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'writer'), 'hi');
+  assert.equal(runtime.created[0].selectedAgent, 'writer');
+  assert.deepEqual(runtime.created[0].tools.map((t) => t.name), ['vault_read_note']);
+  assert.deepEqual(runtime.created[0].agents[0].tools, ['vault_read_note']);
+});

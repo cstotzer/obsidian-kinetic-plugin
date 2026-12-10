@@ -108,3 +108,11 @@ test('the Notes Explorer: the prompt ends with the chat\'s note-link guidance, a
   assert.ok(agent.prompt.length > CHAT_NOTE_LINKS_INSTRUCTION.length, 'the prompt has its own text before the guidance');
   assert.match(agent.description, /notes/i);
 });
+
+test('canReadNote: a note outside "Allowed folders" is not readable (agent-scopes 1.1)', () => {
+  const { logger } = recordingLogger();
+  const vault = fakeVault({ notes: { 'Wiki/test/a.md': 'x', 'Projects/b.md': 'y' } });
+  const service = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: true, vaultToolsFolders: ['Wiki'] }) });
+  assert.equal(service.canReadNote('Wiki/test/a.md'), true);
+  assert.equal(service.canReadNote('Projects/b.md'), false);
+});
