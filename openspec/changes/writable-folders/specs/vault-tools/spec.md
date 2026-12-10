@@ -54,24 +54,27 @@ The "Vault tools" section SHALL offer "Writable folders": folders, one per line 
 - **THEN** the edit is refused
 
 ### Requirement: A write outside the writable folders is refused and names them
-A create or edit on a note inside the allowed folders but outside the writable folders SHALL be refused before anything is written, as a plugin refusal whose block row reads "refused: writable". The message SHALL name the note by its link, say that it stays readable, and list the writable folders by their paths. For a create from a link without a folder, it SHALL also say where such notes go and suggest a link inside a writable folder.
+A create or edit on a note inside the allowed folders but outside the writable folders SHALL be refused before anything is written, as a plugin refusal whose block row reads "refused: writable". The message SHALL name the note by its link, say that it stays readable, list the writable folders, and tell the agent not to write elsewhere instead but to ask the user. For a create from a link without a folder, it SHALL also say where such notes go and suggest a link inside a writable folder.
 
 #### Scenario: An edit of a raw source
 - **GIVEN** "Allowed folders" holds `Wiki/test` and "Writable folders" holds `Wiki/test/pages` and `Wiki/test/meta`
 - **WHEN** the agent edits `Wiki/test/raw/Source.md`
 - **THEN** no card opens and nothing is written
 - **AND** the message starts with "Not a user decision: the plugin refused this call because", names `[[Wiki/test/raw/Source]]`, says the agent may still read it, and lists `Wiki/test/pages` and `Wiki/test/meta`
+- **AND** it tells the agent not to create or change another note instead, but to tell the user and ask where the change should go
 - **AND** it does not contain `.md`, and the block's row reads "refused: writable"
 
 #### Scenario: A create from a link without a folder
 - **GIVEN** "Allowed folders" is empty, "Writable folders" holds `Wiki/test/pages`, and "Default location for new notes" is the vault root
 - **WHEN** the agent creates `[[Ideas]]`
 - **THEN** nothing is written, and the agent is told that `[[Ideas]]` is outside the folders it may change, that new notes without a folder go to the vault root, and to give a link with a folder inside them, such as `[[Wiki/test/pages/Ideas]]`
+- **AND** it is told that if the user named a folder for the note, it must not put the note in another folder, but tell the user and ask where it should go
 
 #### Scenario: Nothing is writable
 - **GIVEN** "Allowed folders" holds `Wiki` and every entry in "Writable folders" is ignored
 - **WHEN** the agent creates `[[Wiki/test/pages/Topic]]`
 - **THEN** the call is refused with "refused: writable", and the agent is told that no folder is writable because every entry in "Writable folders" is ignored
+- **AND** it is told not to create or change another note instead, but to tell the user and ask where it should go
 
 #### Scenario: The read scope still decides first
 - **GIVEN** "Allowed folders" holds `Wiki` and "Writable folders" holds `Wiki/test/pages`
