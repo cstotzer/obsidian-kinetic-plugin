@@ -10,7 +10,7 @@ const { activeNoteMocks, activeNoteStub, noteSnapshot } = require('./helpers/act
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 const { chatInputMock, noteLinkCompletionMock } = require('./helpers/fake-chat-input.cjs');
 const { fakeChatHost } = require('./helpers/fake-chat-host.cjs');
-const { fakeSession } = require('./helpers/fake-session.cjs');
+const { fakeSession: newFakeSession } = require('./helpers/fake-session.cjs');
 const { FakeElement, setIcon, createDiv } = require('./helpers/fake-dom.cjs');
 
 // MessageView builds its element with Obsidian's global createDiv.
@@ -77,6 +77,31 @@ const { CopilotChatView } = loadSource('ui/chat/chat-view.ts', mocks);
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const settle = async () => { for (let i = 0; i < 10; i++) await flush(); };
+// A conversation's id is Date.now(), so a test waits this long before it makes a second one.
+const nextMillisecond = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+/** Every session a test made, through openView or its own runtime. */
+const sessions = [];
+function fakeSession() {
+  const session = newFakeSession();
+  sessions.push(session);
+  return session;
+}
+
+// An open turn holds its inactivity timer and with it the process, so a test that
+// fails or forgets to end its turn would stall `node --test` for 300 s. Ending a
+// turn sends the next queued message, so this repeats until nothing more is sent.
+test.afterEach(async () => {
+  const sentCount = () => sessions.reduce((n, s) => n + s.sent.length, 0);
+  await settle();
+  let sent;
+  do {
+    sent = sentCount();
+    for (const session of sessions) session.emit('session.idle');
+    await settle();
+  } while (sentCount() > sent);
+  sessions.length = 0;
+});
 
 /** A chat view opened as Obsidian does: onOpen builds the real DOM on a fake container. */
 async function openView({ note = null, vaultTools = null, threads = [], hostValues = {} } = {}) {
@@ -201,6 +226,7 @@ test('wiring: the toolbar\'s New conversation shows an empty conversation', asyn
   await settle();
   assert.equal(ui.view.settings.threads[0].messages.length, 2);
   const before = ui.view.settings.threads.length;
+  await nextMillisecond();
   ui.content.find('clickable-icon').click();
   await settle();
   assert.ok(notices.includes('New conversation started'));
@@ -422,6 +448,7 @@ test('wiring: /new while a turn runs cancels it as the button does and the new c
   await settle();
   const before = ui.view.settings.threads.length;
   assert.equal(ui.sendButton.ownText, 'Stop');
+  await nextMillisecond();
   ui.type('/new');
   ui.enter();
   await settle();
@@ -560,6 +587,7 @@ test('wiring: a conversation switch reads the preview again; an open session sho
   await settle();
   assert.equal(rowOf(ui).findAll('kinetic-instructions-changed').length, 1);
   assert.equal(reads, before);
+  await nextMillisecond();
   ui.view.conversations.createNew();
   await settle();
   assert.ok(reads > before);
@@ -740,7 +768,7 @@ test('agent picker: the button and the menu are disabled while a turn runs and b
 test('agent picker: another conversation shows its own agent; the registry\'s change event redraws the menu (agent-picker 4.1)', async () => {
   const ui = await pickerView({ withMessages: true });
   ui.pick('Researcher');
-  await new Promise((resolve) => setTimeout(resolve, 5)); // conversation ids are timestamps
+  await nextMillisecond();
   ui.view.conversations.createNew();
   const second = ui.view.conversations.current();
   assert.notEqual(second.id, ui.thread.id);
@@ -800,7 +828,7 @@ test('agent picker: the button shows the display name beside the icon, kept thro
   await settle();
   // another conversation shows its own
   ui.pick('Reviewer');
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await nextMillisecond();
   ui.view.conversations.createNew();
   assert.deepEqual(label(ui), ['Chat']);
 });
