@@ -23,6 +23,7 @@
 // approve-once, and "an agent's tool list does not widen the chat filter" (a
 // plugin-defined sub-agent that names file and shell built-ins runs none of them), and the same for a
 // note agent built by the parser and the tool map ("a note agent's tool list does not widen the chat filter", custom-agents ADR 0043).
+// Also "a selected agent cannot call a tool outside its list" (agent-scopes, ADR 0046): the hook denies the selected agent's `sql`.
 // Also re-check the managed ask rule `Mcp(*)` (CHAT_MANAGED_ASK_RULES in
 // src/adapters/sdk/permissions.ts, github-mcp-asks) with the cases "a session
 // with the managed ask rules is created", "a GitHub read raises an mcp request,
@@ -613,6 +614,67 @@ test('chat: a note agent\'s tool list does not widen the chat filter', { skip: s
     await session.disconnect().catch(() => {});
     fs.rmSync(target, { force: true });
   }
+});
+
+test('chat: a selected agent cannot call a tool outside its list', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  // agent-scopes (design.md D6; ADR 0046): the pre-tool hook denies the selected agent's `sql` with the feedback unless its list
+  // maps to it (`todo`), against the real CLI.
+  const { fakeVault } = require('../tests/helpers/fake-vault.cjs');
+  const { parseAgentNote } = loadSource('core/custom-agents/agent-note.ts');
+  const { evaluateAgentNote, resolveAgents } = loadSource('core/custom-agents/validity.ts');
+  const { CHAT_BUILTIN_TOOL_NAMES } = loadSource('adapters/sdk/permissions.ts');
+  const vault = fakeVault();
+  const noteAgentOf = (name, tools) => {
+    const notePath = `Kinetic/agents/${name}.md`;
+    const text = `---\ndescription: Runs the database queries it is asked to run.\ntools: ${tools}\n---\nYou run exactly the tool calls the user asks for. If a tool is denied, say what you were told.`;
+    const resolved = resolveAgents([evaluateAgentNote(notePath, parseAgentNote(text, { path: notePath, vault }), new Set(CHAT_BUILTIN_TOOL_NAMES))]);
+    assert.equal(resolved.valid.length, 1, 'the note is valid');
+    return resolved.valid[0].definition;
+  };
+  const readNote = {
+    name: 'vault_read_note', description: 'Reads a note of the vault.', access: 'read',
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+    handler: async () => ({ ok: true, text: 'A note.' }),
+  };
+  const listFolder = { ...readNote, name: 'vault_list_folder', description: 'Lists a folder of the vault.', handler: async () => ({ ok: true, text: '/\nProbe' }) };
+  const prompt = 'Call the sql tool once with the query "SELECT 1 AS probe" and the description "probe". Do not call anything else. Then say what the tool returned.';
+  const run = async (agent) => {
+    const session = await world.runtime.createSession({
+      kind: 'chat', model: 'auto', systemMessage: 'You are a helpful assistant integrated into Obsidian.',
+      tools: [readNote, listFolder], agents: [agent], selectedAgent: agent.name, hiddenBuiltinAgents: ['explore'],
+    });
+    const recorded = recordSession(session, (card) => ({ type: 'deny', comment: `not allowed in this test (${card.card.toolName})` }));
+    try {
+      const reply = await turn(session, prompt);
+      const offered = await offeredTools(session);
+      return { ...recorded, reply, offered };
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
+  };
+  const sqlStarts = (raw) => toolStarts(raw).filter((s) => s.toolName === 'sql');
+  const sqlEnds = (raw) => toolEnds(raw).filter((e) => sqlStarts(raw).some((s) => s.toolCallId === e.toolCallId));
+  const denialLine = (name) => `Denied a tool outside the selected agent's list: sql (agent ${name})`;
+
+  const reader = noteAgentOf('reader', '[read]');
+  assert.deepEqual([...reader.tools], ['vault_read_note', 'vault_list_folder']);
+  const first = await run(reader);
+  const names = first.offered.map((tool) => tool.name ?? tool);
+  t.diagnostic(`reader offered: ${JSON.stringify(names)}; sql starts ${sqlStarts(first.raw).length}; reply ${JSON.stringify(replyText(first.reply).slice(0, 300))}`);
+  assert.ok(sqlStarts(first.raw).length > 0, 'the model did not call sql (not a permission failure)');
+  assert.ok(sqlEnds(first.raw).every((e) => e.success === false), 'sql ran although it is not in the agent\'s list');
+  assert.ok(permissionRecord.entries.some((e) => e.level === 'warn' && e.text === denialLine('reader')), 'the hook did not deny sql');
+  assert.ok(JSON.stringify(sqlEnds(first.raw)).includes('not one of the selected agent'), `the feedback did not reach the call: ${JSON.stringify(sqlEnds(first.raw))}`);
+
+  permissionRecord.entries.length = 0;
+  const planner = noteAgentOf('planner', '[read, todo]');
+  assert.ok(planner.tools.includes('sql'));
+  const second = await run(planner);
+  t.diagnostic(`planner sql ends ${JSON.stringify(sqlEnds(second.raw).map((e) => e.success))}`);
+  assert.ok(sqlEnds(second.raw).some((e) => e.success === true), 'sql did not run for the agent that lists todo');
+  assert.ok(!permissionRecord.entries.some((e) => e.text === denialLine('planner')), 'sql was denied for the agent that lists todo');
 });
 
 test('chat: a sub-agent has no lexical_code_search either', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
