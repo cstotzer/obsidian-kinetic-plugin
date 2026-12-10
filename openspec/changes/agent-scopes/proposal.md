@@ -11,7 +11,7 @@ The wiki setup has agents with different jobs on one vault: a `wiki-curator` tha
 - While a note agent is the conversation's selected agent, its folders **narrow the session's read and write scope**: a `kinetic-read` entry counts only inside the global read scope ("Allowed folders", the Kinetic folder only where "Allowed folders" opens it); a `kinetic-write` entry only inside the global write scope ("Writable folders") and inside the agent's own read folders. A wider entry is ignored with its reason, checked against the live settings on every call. Every entry of a present field ignored → the agent can read (or change) nothing (fail closed).
 - The session takes the selected agent's entries when it is created or resumed; a switch restarts it (ADR 0044). "Chat" keeps the global folders. Sub-agents of the session (the Notes Explorer, note agents reached by delegation) run with the selected agent's folders; a note agent reached by delegation from "Chat" runs with the global folders.
 - A read, listing, search hit or write outside the agent's folders is refused like today's scope refusals (search leaves such notes out), writes nothing, names the agent and its folders, says the folders can be changed in the agent note, and for a write ends with "do not write elsewhere, ask the user" (ADR 0045).
-- Context the user attaches (the `@` picker, the open-note chip) keeps the global read scope: the user's own pick is the user's decision.
+- The open note the user adds as context (the open-note chip) keeps the global read scope: the user's own pick is the user's decision. A note linked with `[[` in the message is no attachment (ADR 0034, 0038): the agent reads it with a tool, inside its own folders.
 - The Agents settings section lists each valid agent's read and write folders (or "all allowed folders" / "all writable folders"), ignored entries with their reasons, a warning when every entry of a field is ignored, and a line that the folders apply while the agent is selected.
 - The pre-tool hook denies a selected agent's call to a tool outside its own mapped tool list, with a denial naming the agent (fixes the `sql` known gap). The list is exact, as in Copilot: no tool is always on, and the sub-agents a selected agent starts are limited to the same list. The tool map gains Copilot's `agent` / `custom-agent` (the sub-agent tools) and `todo` (the CLI's todo tool), so an agent can list delegation and the todo list. The hook's stale `update_todo` allowance goes (the CLI offers no such tool); its todo tool is `sql` alone.
 - Log lines name agents, rules, tools and paths, never note text.
@@ -38,7 +38,7 @@ Settings (`plugin-settings`): no setting is added or changed. Log output (`diagn
 - `kinetic-search` and search scopes (A10 `agent-search-scopes`).
 - `kinetic-instructions` and per-agent skills (A2).
 - Per-agent folders for a sub-agent reached by delegation: the SDK names no agent on a tool call, so a delegated note agent runs with the session's folders (a probe of `parentToolCallId` is a later change).
-- Narrowing the `@` picker or the open-note chip to the agent's folders (pick 7, Christoph: (a)).
+- Narrowing the open-note chip to the agent's folders (pick 7, Christoph: (a); the chip is the only context the user attaches, a `[[` link follows the agent's folders).
 - Restarting an open session when its agent note changes (the known gap stays as it is).
 - A tooltip or folders in the agent button or menu.
 - Wildcards in folder entries; new settings.

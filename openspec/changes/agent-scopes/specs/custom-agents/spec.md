@@ -44,7 +44,7 @@ An agent note MAY give `kinetic-read` and `kinetic-write`: a list of folders, or
 - **THEN** the read succeeds without a new session
 
 ### Requirement: A selected agent's folders narrow the session's scope
-While a note agent is a conversation's selected agent, its folders SHALL narrow the read and write scope of the conversation's session and of the sub-agents it starts. The session SHALL take the agent's entries when it is created or resumed. "Chat" SHALL keep the global folders; a note agent started by delegation from "Chat" SHALL run with the global folders. Notes the user attaches as context SHALL keep the global read scope.
+While a note agent is a conversation's selected agent, its folders SHALL narrow the read and write scope of the conversation's session and of the sub-agents it starts. The session SHALL take the agent's entries when it is created or resumed. "Chat" SHALL keep the global folders; a note agent started by delegation from "Chat" SHALL run with the global folders. The open-note chip SHALL keep the global read scope; a note linked in the message SHALL follow the agent's read folders.
 
 #### Scenario: The selected agent reads and writes inside its folders
 - **GIVEN** "Agents can change notes" is on, the global folders are empty, and `wiki-curator` with `kinetic-read: [Wiki/test]` and `kinetic-write: [Wiki/test/pages]` is selected
@@ -66,10 +66,15 @@ While a note agent is a conversation's selected agent, its folders SHALL narrow 
 - **WHEN** the delegated agent reads `Projects/Plan.md`
 - **THEN** the read succeeds, because the global folders apply
 
-#### Scenario: An attached note outside the agent's folders
-- **GIVEN** `wiki-curator` with `kinetic-read: [Wiki/test]` is selected
-- **WHEN** the user attaches `Projects/Plan.md` with the `@` picker and sends a message
+#### Scenario: The open note outside the agent's folders
+- **GIVEN** `wiki-curator` with `kinetic-read: [Wiki/test]` is selected and `Projects/Plan.md` is the open note
+- **WHEN** the user keeps the open-note chip and sends a message
 - **THEN** the note reaches the agent as context, as it would in "Chat"
+
+#### Scenario: A linked note outside the agent's folders
+- **GIVEN** `wiki-curator` with `kinetic-read: [Wiki/test]` is selected
+- **WHEN** the user sends a message with the link `[[Projects/Plan]]` and the agent reads the note
+- **THEN** the read is refused as outside the agent's read folders
 
 #### Scenario: An edited agent note reaches the next session
 - **GIVEN** a conversation with `wiki-curator` selected and its session open

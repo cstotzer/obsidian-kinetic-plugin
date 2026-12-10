@@ -16,7 +16,7 @@ No other Kinetic change is in flight (`gh pr list`: none open; `search-cutoff` i
 
 **Goals:** per-agent folders that only narrow, checked in the same core functions as today's scopes; one place each for the field rules (custom-agents), the folder rules (vault-tools) and the tool-list rule (permissions); the SDK adapter only maps.
 
-**Non-Goals:** telling sub-agents apart on a tool call; changing the `@` picker or chips; restarting sessions on note edits; any new setting or migration.
+**Non-Goals:** telling sub-agents apart on a tool call; changing the open-note chip or the `[[` link picker; restarting sessions on note edits; any new setting or migration.
 
 ## Accepted picks (from the runs file, 2026-12-10)
 
@@ -30,7 +30,7 @@ Picks 1–6 and 8–14 are as recommended by the BRIEF, not objected to; pick 7 
 | 4 | A field with a wrong value type → agent invalid with the reason, never passed to Copilot | Accepted (recommended, not objected to) |
 | 5 | The session takes the agent's entries at create or resume; global lists stay live; an edit reaches the next session | Accepted (recommended, not objected to) |
 | 6 | Sub-agents (Notes Explorer, delegated note agents) run with the selected agent's folders; a note agent delegated from "Chat" runs with the global folders | Accepted (2026-12-09, decision 11) |
-| 7 | Context the user attaches (`@` picker, open-note chip) stays on the global read scope | Accepted, Christoph: "a" (2026-12-10 17:46:05Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5PdBGqUVPEZAWtEAtSoEwos`, after asking for a plain description) |
+| 7 | Context the user attaches (the open-note chip) stays on the global read scope; a note linked with `[[` is no attachment (ADR 0034, 0038) and follows the selected agent's read folders | Accepted, Christoph: "a" (2026-12-10 17:46:05Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5PdBGqUVPEZAWtEAtSoEwos`, after asking for a plain description); wording accepted by Christoph on 2026-12-10: "a" (2026-12-10 19:32:31Z, `cmsg_01JFeYtwwdns7gBVg3jASaW51a9DRxnwde1PBPwnx2SHMz`), after VERIFY-1 found the plugin has no `@` picker |
 | 8 | Refusal like today's, writes nothing, names the agent and its folders, says they can be changed in the agent note, a write ends with ADR 0045's "ask the user" | Accepted (recommended, not objected to) |
 | 9 | The Agents section lists read and write folders and ignored entries; agent button and menu unchanged | Accepted (recommended, not objected to) |
 | 10 | The pre-tool hook denies a selected agent's call to a tool outside its mapped list | Accepted (recommended, not objected to) |
@@ -86,7 +86,7 @@ export function effectiveAgentFolders(agent: AgentFolderEntries, scope: ScopeCon
 
 Accepted by Christoph on 2026-12-10: "A" (18:03:39Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5Xuw5zpYgUJBBmdoWMqpXCH`), tools built per session.
 
-Decision: **tools built per session**. `VaultTools.tools(agent?: AgentFolderEntries)` returns a new frozen set built on `{ ...this.ctx, agent }` when `agent` has any field, else the shared set (so "Chat" and agents without fields keep today's objects). The queue, journal and review set stay shared. `scopeOf(ctx)` computes `effectiveAgentFolders` per call from the live settings when `ctx.agent` is set. `canReadNote` and `opensKineticFolder` keep the global scope (pick 7, and the instructions' intro line).
+Decision: **tools built per session**. `VaultTools.tools(agent?: AgentFolderEntries)` returns a new frozen set built on `{ ...this.ctx, agent }` when `agent` has any field, else the shared set (so "Chat" and agents without fields keep today's objects). The queue, journal and review set stay shared. `scopeOf(ctx)` computes `effectiveAgentFolders` per call from the live settings when `ctx.agent` is set. `canReadNote` and `opensKineticFolder` keep the global scope (pick 7: the open-note chip, and the instructions' intro line). A `[[` link in the message is no attachment (ADR 0034, 0038): the agent reads it with a vault tool, so the agent scope applies.
 
 The manager's `tools` option becomes `tools?: (agent?: AgentFolderEntries) => readonly PluginTool[]`; `sessionOptions` passes the resolved selected agent's entries (from `PickableAgent.folders`), `limitAgentTools` then hands those same objects to every sub-agent — that is how the Notes Explorer and delegated agents get the selected agent's folders (pick 6) with no session lookup. `chat-view.ts:117` passes the argument through.
 
@@ -160,7 +160,7 @@ None. Nothing new is needed; YAML comes from the vault port as today.
 | Copilot tool names map (aliases) | `src/core/vault-tools/agent-tool-map.ts:14` (`COPILOT_TOOL_ALIASES`) | `agent`, `custom-agent`, `todo` | `tests/agent-tool-map.test.cjs` |
 | The hook's todo tool (`HOOK_ALLOWED`) | `src/adapters/sdk/permissions.ts:82` (`['sql', 'update_todo']`) | `['sql']`; `update_todo` leaves `chatStaticToolNames` | `tests/sdk-permissions.test.cjs` |
 | Unknown tools denied (ADR 0041) | `src/adapters/sdk/permissions.ts:254`, `:261`; `src/core/permissions/known-tools.ts` | `AgentToolLimit` checked first | `tests/sdk-permissions.test.cjs`, `tests/known-tools.test.cjs`, new `tests/agent-tool-limit.test.cjs` |
-| Attached context keeps the global scope | `src/core/vault-tools/service.ts:92` (`canReadNote`) | unchanged | `tests/vault-tools-service.test.cjs` |
+| The open-note chip keeps the global scope (a `[[` link does not: it is read with a vault tool) | `src/core/vault-tools/service.ts:92` (`canReadNote`) | unchanged | `tests/vault-tools-service.test.cjs` |
 
 ## Risks / Trade-offs
 

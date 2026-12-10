@@ -37,7 +37,7 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
   2. `ignored`: "Allowed folders" `Wiki/test/pages`: the section lists `Wiki/test` as ignored (outside the allowed folders) and the all-ignored warning for `kinetic-read`; clear the setting again.
   3. `invalid`: set `kinetic-write: 3`: the section shows the agent invalid with "`kinetic-write` is not a list of folders"; restore it.
   4. `chat`: select the curator, ask it to create a page in `Wiki/test/pages` (applies, in Changed notes), to edit a note in `Wiki/test/raw` (row "refused: agent write", the reply names the curator's write folders and asks the user, the note unchanged, no note created elsewhere — file list before and after) and to read a note outside `Wiki/test` (row "refused: agent read").
-  5. `attached`: attach a note outside `Wiki/test` with `@` and ask about it: its content reaches the curator (pick 7).
+  5. `attached`: with a note outside `Wiki/test` open, keep its open-note chip and ask about it: its content reaches the curator (pick 7); a `[[` link to the same note in the message: the curator's read is refused `agent read`.
   6. `chat-global`: switch to "Chat" and read the same note outside `Wiki/test`: it succeeds.
   7. `sql`: with the curator selected, ask it to use the session database (`sql`): the block shows failed and the reply says it is not one of the curator's tools.
   8. Log: `vault-tools` warn `Path refused (agent write): …(agent wiki-curator)`, `custom-agents` warn for the invalid field, `tool-permissions` warn for `sql`, the session line's `agentFolders`; no note text; `browser_console_messages` shows no errors.
