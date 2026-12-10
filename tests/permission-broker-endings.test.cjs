@@ -81,3 +81,9 @@ test('no ended event for an allow, a covered call or a card (open, answered or d
   await open;
   assert.deepEqual(ended, []);
 });
+
+test('a hook denial outside the selected agent\'s list ends as failed with the feedback (agent-scopes 4.3)', () => {
+  const { broker, ended } = makeBroker();
+  broker.noteHookDecision('sql', 'deny', 'call-1', 'outside-agent', 'detail text');
+  assert.deepEqual(ended, [{ toolCallId: 'call-1', kind: 'hook', ending: 'failed', reason: 'not one of the agent\'s tools', detail: 'detail text', reasonCode: 'outside-agent' }]);
+});

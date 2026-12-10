@@ -16,7 +16,7 @@ test('every alias of pick 3 maps to its tools', () => {
   assert.deepEqual(map('edit').tools, ['vault_create_note', 'vault_edit_note']);
   assert.deepEqual(map('web').tools, ['web_fetch']);
   assert.deepEqual(map('fetch').tools, ['web_fetch']);
-  assert.deepEqual(Object.keys(COPILOT_TOOL_ALIASES).sort(), ['edit', 'fetch', 'read', 'search', 'view', 'web']);
+  assert.deepEqual(Object.keys(COPILOT_TOOL_ALIASES).sort(), ['agent', 'custom-agent', 'edit', 'fetch', 'read', 'search', 'todo', 'view', 'web']);
 });
 
 test('vault tool names and the filter\'s built-ins are kept as they are', () => {
@@ -26,9 +26,9 @@ test('vault tool names and the filter\'s built-ins are kept as they are', () => 
 });
 
 test('names that map to nothing are dropped and reported as typed, in order', () => {
-  const result = map('read', 'execute', 'shell', 'bash', 'github/*', 'server/tool', 'agent', 'todo', 'vault_unknown', 'Read', 'constructor', '__proto__');
+  const result = map('read', 'execute', 'shell', 'bash', 'github/*', 'server/tool', 'vault_unknown', 'Read', 'constructor', '__proto__');
   assert.deepEqual(result.tools, ['vault_read_note', 'vault_list_folder']);
-  assert.deepEqual(result.dropped, ['execute', 'shell', 'bash', 'github/*', 'server/tool', 'agent', 'todo', 'vault_unknown', 'Read', 'constructor', '__proto__']);
+  assert.deepEqual(result.dropped, ['execute', 'shell', 'bash', 'github/*', 'server/tool', 'vault_unknown', 'Read', 'constructor', '__proto__']);
 });
 
 test('the spec example: read, edit, web_fetch, execute, github/*', () => {
@@ -58,4 +58,18 @@ test('the ADR 0041 guard: every mapped name is one the chat knows without its to
   const known = chatStaticToolNames(VAULT_TOOL_NAMES);
   const everything = [...Object.keys(COPILOT_TOOL_ALIASES), ...VAULT_TOOL_NAMES, ...CHAT_BUILTIN_TOOL_NAMES];
   for (const tool of mapAgentTools(everything, builtins).tools) assert.ok(known.has(tool), tool);
+});
+
+test('agent, custom-agent and todo (agent-scopes 4.1): the sub-agent tools and the CLI\'s todo tool sql', () => {
+  const subagents = ['task', 'list_agents', 'read_agent', 'write_agent'];
+  const result = map('read', 'agent');
+  assert.deepEqual(result.tools, ['vault_read_note', 'vault_list_folder', ...subagents]);
+  assert.deepEqual(result.dropped, []);
+  assert.deepEqual(map('custom-agent'), { tools: subagents, dropped: [] });
+  assert.deepEqual(map('todo'), { tools: ['sql'], dropped: [] });
+});
+
+test('todo with a filter that does not offer sql is dropped; MCP names are still dropped', () => {
+  assert.deepEqual(mapAgentTools(['todo'], new Set(['web_fetch'])), { tools: [], dropped: ['todo'] });
+  assert.deepEqual(map('github/get_issue', 'github/*'), { tools: [], dropped: ['github/get_issue', 'github/*'] });
 });

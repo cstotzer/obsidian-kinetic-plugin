@@ -34,6 +34,7 @@ import type { AuthKind, AuthStatus } from '../../core/runtime/auth';
 import type { CopilotSession } from '../../core/ports/copilot-session';
 import { SdkSession } from './session';
 import { PermissionBroker } from '../../core/permissions/broker';
+import { AgentToolLimit } from '../../core/permissions/agent-tools';
 import { KnownTools } from '../../core/permissions/known-tools';
 import { ToolRuleRegistry, type ToolRuleLookup } from '../../core/permissions/rules';
 import {
@@ -188,6 +189,13 @@ export interface SdkCopilotRuntimeOptions {
   pluginToolLog?: Log;
 }
 
+/** What a chat session's pre-tool hook checks tools against (ADR 0041, ADR 0046). */
+interface ToolCheck {
+  metadata: SessionToolMetadata;
+  known: KnownTools;
+  limit?: AgentToolLimit;
+}
+
 /** The CLI's answer for a session id it does not have: "Session file not found for <id>" (CLI 1.0.117, tests-integration/session-delete.test.cjs). */
 const SESSION_NOT_FOUND = /session (file )?not found/i;
 
@@ -315,7 +323,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     const broker = this.newBroker(options);
     const endings = new EndingsSink(this.sessionLog);
     const tools = this.newToolCheck(options);
-    const config = this.sessionConfig(options, broker, endings, tools?.known);
+    const config = this.sessionConfig(options, broker, endings, tools);
     const session = await this.requireClient().createSession(config).catch((error: unknown) => this.rejectedRules(error));
     tools?.metadata.attach(session);
     return new SdkSession(session, this.sessionLog, this.now, broker, endings);
@@ -325,7 +333,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
     const broker = this.newBroker(options);
     const endings = new EndingsSink(this.sessionLog);
     const tools = this.newToolCheck(options);
-    const config = this.sessionConfig(options, broker, endings, tools?.known);
+    const config = this.sessionConfig(options, broker, endings, tools);
     const session = await this.requireClient().resumeSession(sessionId, config).catch((error: unknown) => this.rejectedRules(error));
     await this.setResumedAgent(session, options);
     tools?.metadata.attach(session);
@@ -512,7 +520,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
    * action session has no tools and no hook. `metadata` reads the session's
    * tool list once the SDK session is attached to it.
    */
-  private newToolCheck(options: SessionOptions): { metadata: SessionToolMetadata; known: KnownTools } | undefined {
+  private newToolCheck(options: SessionOptions): ToolCheck | undefined {
     if (options.kind !== 'chat') return undefined;
     const metadata = new SessionToolMetadata(this.permissionLog);
     const known = new KnownTools({
@@ -520,7 +528,13 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       read: () => metadata.read(),
       log: this.permissionLog,
     });
-    return { metadata, known };
+    return { metadata, known, ...this.agentLimit(options) };
+  }
+
+  /** The selected note agent's tool list as a limit (agent-scopes, ADR 0046); none for "Chat". */
+  private agentLimit(options: SessionOptions): { limit?: AgentToolLimit } {
+    const selected = options.agents?.find((agent) => agent.name === options.selectedAgent);
+    return selected ? { limit: new AgentToolLimit({ agent: selected.name, tools: selected.tools, log: this.permissionLog }) } : {};
   }
 
   /**
@@ -532,7 +546,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
    * and the managed `ask` rules (github-mcp-asks), sent again on every resume
    * because the CLI does not keep them.
    */
-  private sessionConfig(options: SessionOptions, broker: PermissionBroker, endings: EndingsSink, known?: KnownTools): CreateSessionOptions {
+  private sessionConfig(options: SessionOptions, broker: PermissionBroker, endings: EndingsSink, tools?: ToolCheck): CreateSessionOptions {
     const availableTools = availableToolsFor(options.kind);
     this.permissionLog.debug(`Tool filter (${options.kind} session): [${availableTools.join(', ')}]`);
     const excludedTools = excludedToolsFor(options.kind);
@@ -556,7 +570,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
         ? {
             hooks: {
               handlers: {
-                onPreToolUse: createPreToolUseHook(broker, this.permissionLog, known),
+                onPreToolUse: createPreToolUseHook(broker, this.permissionLog, tools?.known, tools?.limit),
                 ...(options.linkReminder || options.promptContext ? { onUserPromptSubmitted: createPromptContextHook({ reminder: options.linkReminder, perTurn: options.promptContext }, this.sessionLog) } : {}),
               },
             },

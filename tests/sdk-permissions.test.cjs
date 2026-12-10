@@ -216,15 +216,16 @@ function hookSetup({ noteThrows = false, debugThrows = false, offered = [MCP_TOO
 }
 const input = (toolName, extra = {}) => ({ toolName, toolArgs: {}, sessionId: 's', timestamp: new Date(0), workingDirectory: '/w', ...extra });
 
-test('the hook asks for task, allows sql and update_todo, and has no opinion on others', async () => {
+test('the hook asks for task, allows sql, and has no opinion on others', async () => {
   const { hook, notes } = hookSetup();
   assert.deepEqual(await hook(input('task'), { sessionId: 's' }), {
     permissionDecision: 'ask', permissionDecisionReason: "Starting a sub-agent needs the user's approval.",
   });
   assert.deepEqual(await hook(input('sql'), { sessionId: 's' }), { permissionDecision: 'allow' });
-  assert.deepEqual(await hook(input('update_todo'), { sessionId: 's' }), { permissionDecision: 'allow' });
   assert.equal(await hook(input('web_fetch'), { sessionId: 's' }), undefined);
-  assert.deepEqual(notes, [['sql', 'allow'], ['update_todo', 'allow']], 'allow is noted, ask and none are not');
+  assert.deepEqual(notes, [['sql', 'allow']], 'allow is noted, ask and none are not');
+  // The CLI offers no update_todo (agent-scopes D6), so it is a tool the plugin does not know.
+  assert.equal((await hook(input('update_todo'), { sessionId: 's' })).permissionDecision, 'deny');
 });
 
 test('the hook logs each decision at debug', async () => {
@@ -256,16 +257,16 @@ test('a hook whose note throws still answers', async () => {
   assert.equal(await hook(input('sql'), { sessionId: 's' }), undefined);
 });
 
-test('the static names: the filter\'s built-ins, the todo tools and the plugin tools', () => {
+test('the static names: the filter\'s built-ins, the todo tool and the plugin tools', () => {
   assert.deepEqual([...chatStaticToolNames(['vault_read_note'])].sort(), [
-    'list_agents', 'read_agent', 'sql', 'task', 'update_todo', 'vault_read_note', 'web_fetch', 'write_agent',
+    'list_agents', 'read_agent', 'sql', 'task', 'vault_read_note', 'web_fetch', 'write_agent',
   ]);
 });
 
 test('CHAT_BUILTIN_TOOL_NAMES is the filter\'s builtin: names without the prefix, and chatStaticToolNames is built on it', () => {
   assert.deepEqual([...permissions.CHAT_BUILTIN_TOOL_NAMES], ['web_fetch', 'task', 'read_agent', 'list_agents', 'write_agent', 'sql']);
   for (const name of permissions.CHAT_BUILTIN_TOOL_NAMES) assert.ok(chatStaticToolNames([]).has(name));
-  assert.deepEqual([...chatStaticToolNames([])].sort(), ['list_agents', 'read_agent', 'sql', 'task', 'update_todo', 'web_fetch', 'write_agent']);
+  assert.deepEqual([...chatStaticToolNames([])].sort(), ['list_agents', 'read_agent', 'sql', 'task', 'web_fetch', 'write_agent']);
 });
 
 test('a tool the plugin does not know is denied, told to the agent and noted with its call id', async () => {
@@ -334,4 +335,49 @@ test('the handler fails closed: a throwing mapping or broker rejects with the no
   const errors = entries.filter((e) => e.level === 'error');
   assert.equal(errors.length, 3);
   assert.ok(errors.every((e) => !e.text.includes('example.test')), 'no URL in the error line');
+});
+
+// ── The selected agent's tool list (agent-scopes 4.3; ADR 0046) ──
+
+const { AgentToolLimit } = loadSource('core/permissions/agent-tools.ts');
+
+function limitedHook(tools, { noteThrows = false, debugThrows = false } = {}) {
+  const { logger, entries } = recordingLogger('debug');
+  const log = logger.forSource('tool-permissions');
+  const limit = new AgentToolLimit({ agent: 'wiki-curator', tools, log: logger.forSource('tool-permissions') });
+  if (debugThrows) log.debug = () => { throw new Error('log broken'); };
+  const notes = [];
+  const broker = { noteHookDecision: (...args) => { while (args[args.length - 1] === undefined) args.pop(); notes.push(args); if (noteThrows) throw new Error('note broken'); } };
+  const known = new KnownTools({ statics: chatStaticToolNames(['vault_read_note']), read: async () => [], log });
+  return { hook: createPreToolUseHook(broker, log, known, limit), notes, entries };
+}
+const denied = (tool) => ({ permissionDecision: 'deny', permissionDecisionReason: `\`${tool}\` is not one of the selected agent \`wiki-curator\`'s tools in this plugin.` });
+
+test('a selected agent: tools outside its list are denied before anything else; listed ones go the permission path', async () => {
+  const { hook, notes } = limitedHook(['vault_read_note']);
+  for (const name of ['sql', 'update_todo', 'task']) assert.deepEqual(await hook(input(name, { toolCallId: name }), { sessionId: 's' }), denied(name), name);
+  assert.equal(await hook(input('vault_read_note'), { sessionId: 's' }), undefined);
+  assert.deepEqual(notes.map((n) => [n[0], n[1], n[2], n[3]]), [['sql', 'deny', 'sql', 'outside-agent'], ['update_todo', 'deny', 'update_todo', 'outside-agent'], ['task', 'deny', 'task', 'outside-agent']]);
+  assert.equal(notes[0][4], denied('sql').permissionDecisionReason);
+});
+
+test('a selected agent with the sub-agent tools: task asks as before, and a sub-agent\'s call is limited to the same list', async () => {
+  const { hook } = limitedHook(['vault_read_note', 'vault_list_folder', 'task', 'list_agents', 'read_agent', 'write_agent']);
+  assert.equal((await hook(input('task'), { sessionId: 's' })).permissionDecision, 'ask');
+  // A sub-agent's call reaches the same hook, with no way to tell it apart.
+  assert.deepEqual(await hook(input('sql'), { sessionId: 's' }), denied('sql'));
+});
+
+test('a throwing hook denies a name the limit does not allow', async () => {
+  const { hook } = limitedHook(['vault_read_note'], { debugThrows: true });
+  assert.deepEqual(await hook(input('web_fetch'), { sessionId: 's' }), denied('web_fetch'));
+  assert.equal(await hook(input('vault_read_note'), { sessionId: 's' }), undefined);
+  const noting = limitedHook(['vault_read_note'], { noteThrows: true });
+  assert.equal((await noting.hook(input('sql'), { sessionId: 's' })).permissionDecision, 'deny');
+});
+
+test('"Chat" has no limit: sql is allowed as before; update_todo is denied as unknown', async () => {
+  const { hook } = hookSetup();
+  assert.deepEqual(await hook(input('sql'), { sessionId: 's' }), { permissionDecision: 'allow' });
+  assert.equal((await hook(input('update_todo'), { sessionId: 's' })).permissionDecision, 'deny');
 });

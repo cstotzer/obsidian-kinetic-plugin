@@ -10,6 +10,9 @@ import { SEARCH_NOTES } from './search';
 /** The vault tools an agent may list by name. */
 export const VAULT_TOOL_NAMES: readonly string[] = Object.freeze([READ_NOTE, LIST_FOLDER, SEARCH_NOTES, CREATE_NOTE, EDIT_NOTE]);
 
+/** The CLI's sub-agent tools, as Copilot's `agent` alias stands for them. */
+const SUBAGENT_TOOLS: readonly string[] = Object.freeze(['task', 'list_agents', 'read_agent', 'write_agent']);
+
 /** Copilot's tool aliases and the tools they stand for here. Exact, lower-case names. */
 export const COPILOT_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> = Object.freeze({
   read: Object.freeze([READ_NOTE, LIST_FOLDER]),
@@ -18,6 +21,10 @@ export const COPILOT_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> =
   edit: Object.freeze([CREATE_NOTE, EDIT_NOTE]),
   web: Object.freeze(['web_fetch']),
   fetch: Object.freeze(['web_fetch']),
+  agent: SUBAGENT_TOOLS,
+  'custom-agent': SUBAGENT_TOOLS,
+  // The CLI's todo tool is the session database (agent-scopes, design.md D6).
+  todo: Object.freeze(['sql']),
 });
 
 export interface MappedAgentTools {

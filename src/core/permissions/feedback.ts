@@ -14,6 +14,11 @@ export const TOOL_NOT_AVAILABLE_FEEDBACK =
   'This tool is not available in this Obsidian plugin. Answer without it, ' +
   'and tell the user if the request needs it.';
 
+/** A call outside the selected agent's tool list (agent-scopes, ADR 0046). */
+export function agentToolDeniedFeedback(tool: string, agent: string): string {
+  return `\`${tool}\` is not one of the selected agent \`${agent}\`'s tools in this plugin.`;
+}
+
 const DENIED_BY_USER = 'The user denied this tool call. Continue without it.';
 
 /** The user's denial: their comment when they wrote one. */
