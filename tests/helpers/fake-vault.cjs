@@ -8,7 +8,7 @@
 // trashIfUnchanged (vault-undo) removes the note and records ['trash', path].
 
 /**
- * A small stand-in for Obsidian's parseYaml: `key: value` lines, quoted strings, `true`/`false`, `[a, b]`,
+ * A small stand-in for Obsidian's parseYaml: `key: value` lines, quoted strings, `true`/`false`, integers, `[a, b]`, `{a: b}`,
  * and a block list under `key:`. Anything else (an unclosed `[`, a line that is no key) throws, as a YAML error does.
  */
 function fakeParseYaml(raw) {
@@ -20,6 +20,9 @@ function fakeParseYaml(raw) {
     if (/^"(.*)"$/.test(v) || /^'(.*)'$/.test(v)) return v.slice(1, -1);
     if (v === 'true') return true;
     if (v === 'false') return false;
+    if (/^-?\d+$/.test(v)) return Number(v);
+    // A flow map, as `{a: b}`: enough to be an object, which is all the callers look at.
+    if (v.startsWith('{') && v.endsWith('}')) return Object.fromEntries(v.slice(1, -1).split(',').map((pair) => pair.split(':').map((x) => x.trim())));
     return v;
   };
   for (const line of raw.split(/\r?\n/)) {
