@@ -843,3 +843,28 @@ test('agent picker: /agent <name> selects like the menu, /agent alone opens the 
   assert.ok(notices.includes('There is no agent `nobody`.'));
   assert.equal(ui.input.text, '/agent nobody', 'the text stays');
 });
+
+test('wiring: the view asks the vault tools for the selected agent\'s folders (agent-scopes 3.1)', async () => {
+  const asked = [];
+  const curator = { ...noteAgent('curator', 'Curator'), folders: { read: ['Wiki'], write: null } };
+  const vaultTools = { ...reviewWorld().vaultTools, tools: (agent) => { asked.push(agent); return []; } };
+  let session = null;
+  const runtime = { state: { status: 'ready' }, beginActivity: () => () => {}, createSession: async () => { session = fakeSession(); return session; } };
+  const ui = await openView({
+    vaultTools,
+    hostValues: {
+      runtime,
+      customAgents: {
+        agents: () => [curator.definition], settled: async () => ({ invalid: 0 }), builtinTools: new Set(),
+        snapshot: () => ({ all: [curator], valid: [curator], invalid: [] }), onChange: () => () => {},
+      },
+    },
+  });
+  ui.view.conversations.current().agent = 'curator';
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  assert.deepEqual(asked, [{ name: 'curator', read: ['Wiki'], write: null }]);
+  session.emit('session.idle');
+  await settle();
+});

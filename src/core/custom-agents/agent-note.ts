@@ -15,6 +15,15 @@ export type AgentNoteWarning =
   | { kind: 'field-ignored'; field: string }
   | { kind: 'no-description' };
 
+/** The Kinetic folder fields. */
+export type KineticFolderField = 'kinetic-read' | 'kinetic-write';
+
+/** The folders a note names, as typed (trimmed, blank items dropped); null: no field, so no narrowing. */
+export interface AgentFolderLists {
+  read: string[] | null;
+  write: string[] | null;
+}
+
 export interface ReadableAgentNote {
   readable: true;
   /** The file name without `.md` and a final `.agent`. */
@@ -26,6 +35,9 @@ export interface ReadableAgentNote {
   tools: string[] | null;
   model: string | null;
   infer: boolean | null;
+  folders: AgentFolderLists;
+  /** The first Kinetic folder field, read before write, with a value that is not a folder or a list of folders. */
+  badFolderField: KineticFolderField | null;
   /** The note's text below its frontmatter, trimmed. */
   body: string;
   /** The body and the chat's link rule; empty when the body is. */
@@ -33,7 +45,10 @@ export interface ReadableAgentNote {
   warnings: AgentNoteWarning[];
 }
 
-/** The frontmatter neither parsed as YAML nor held a readable flat `name`, `description` or `tools` line. */
+/**
+ * The frontmatter neither parsed as YAML nor held a readable flat `name`, `description` or `tools` line, or it
+ * did not parse and names a `kinetic-` field the flat fallback cannot read (agent-scopes, design.md D2).
+ */
 export interface UnreadableAgentNote {
   readable: false;
   title: string;
@@ -41,7 +56,7 @@ export interface UnreadableAgentNote {
 
 export type ParsedAgentNote = ReadableAgentNote | UnreadableAgentNote;
 
-const KNOWN_FIELDS: ReadonlySet<string> = new Set(['name', 'description', 'tools', 'model', 'infer']);
+const KNOWN_FIELDS: ReadonlySet<string> = new Set(['name', 'description', 'tools', 'model', 'infer', 'kinetic-read', 'kinetic-write']);
 
 const unquote = (value: string): string => {
   const v = value.trim();
@@ -58,7 +73,8 @@ function splitTools(value: string): string[] {
 /**
  * The flat fallback (Parser in detail, step 2): top-level `key: value` lines of a block YAML rejected. Block
  * lists are not read; `tools` is read as `[a, b]` or `a, b`; `infer` as `true`/`false`. Null when none of
- * `name`, `description`, `tools` is found.
+ * `name`, `description`, `tools` is found, and when any `kinetic-` key is there: reading some of its lines and
+ * not others would widen the agent (design.md D2).
  */
 function flatLines(raw: string): Record<string, unknown> | null {
   const data: Record<string, unknown> = {};
@@ -68,6 +84,7 @@ function flatLines(raw: string): Record<string, unknown> | null {
     if (!pair) continue;
     const key = pair[1]!.trim();
     const value = pair[2] ?? '';
+    if (key.startsWith('kinetic-')) return null;
     if (value.trim() === '') continue;
     if (key === 'tools') data[key] = splitTools(value);
     else if (key === 'infer') data[key] = value.trim() === 'true' ? true : value.trim() === 'false' ? false : value.trim();
@@ -100,6 +117,18 @@ function toolsField(data: Record<string, unknown>, warnings: AgentNoteWarning[])
   return null;
 }
 
+/**
+ * A Kinetic folder field: null when absent, `[]` for an empty list or a blank string, else the trimmed non-blank
+ * folders (a string is one folder, no comma split). `'wrong'` for every other value.
+ */
+function folderField(data: Record<string, unknown>, field: KineticFolderField): string[] | null | 'wrong' {
+  const value = data[field];
+  if (value === undefined || value === null) return null;
+  const items = typeof value === 'string' ? [value] : value;
+  if (!Array.isArray(items) || !items.every((item) => typeof item === 'string')) return 'wrong';
+  return (items as string[]).map((item) => item.trim()).filter((item) => item !== '');
+}
+
 /** Parses an agent note's text. Never throws. */
 export function parseAgentNote(text: string, ctx: { path: string; vault: AgentNoteVault }): ParsedAgentNote {
   const title = agentTitleOf(ctx.path);
@@ -126,6 +155,9 @@ export function parseAgentNote(text: string, ctx: { path: string; vault: AgentNo
     else warnings.push({ kind: 'field-ignored', field: 'infer' });
   }
   if (description === null) warnings.push({ kind: 'no-description' });
+  const read = folderField(data, 'kinetic-read');
+  const write = folderField(data, 'kinetic-write');
+  const badFolderField = read === 'wrong' ? 'kinetic-read' : write === 'wrong' ? 'kinetic-write' : null;
 
   const body = ctx.vault.withoutFrontmatter(text).trim();
   return {
@@ -136,6 +168,8 @@ export function parseAgentNote(text: string, ctx: { path: string; vault: AgentNo
     tools,
     model,
     infer,
+    folders: { read: read === 'wrong' ? null : read, write: write === 'wrong' ? null : write },
+    badFolderField,
     body,
     prompt: body === '' ? '' : `${body}\n\n${CHAT_NOTE_LINKS_INSTRUCTION}`,
     warnings,

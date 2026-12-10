@@ -307,3 +307,99 @@ test('writable: the read scope is unchanged by the write scope (reads never comp
   assert.equal(checkPath('Wiki/test/raw/x.md', 'note', scope).ok, true);
   assert.deepEqual(Object.keys(scope).sort(), ['allowed', 'configDir', 'kineticFolder', 'normalize']);
 });
+
+// ── The selected agent's folders (agent-scopes 2.1, 2.2; ADR 0046) ───────────
+
+const { effectiveAgentFolders } = loadSource('core/vault-tools/scope.ts');
+const foldersOf = (agent, { allowed = [], writable = [] } = {}) => {
+  const scope = ctx(allowed);
+  return effectiveAgentFolders({ name: 'curator', read: null, write: null, ...agent }, scope, effectiveWritableFolders(writable, scope));
+};
+const reasons = (result) => result.ignored.map((i) => `${i.field} ${i.entry}: ${i.reason}`);
+
+test('agent folders: no field and an empty list do not narrow; entries are normalized and kept once', () => {
+  assert.deepEqual(foldersOf({}), { name: 'curator', read: null, write: null, ignored: [] });
+  assert.deepEqual(foldersOf({ read: [], write: ['  '] }), { name: 'curator', read: null, write: null, ignored: [] });
+  assert.deepEqual(foldersOf({ read: ['Wiki/test/', 'Wiki\\test'] }).read, ['Wiki/test']);
+});
+
+test('agent folders: a read entry wider than "Allowed folders" is ignored, not clipped', () => {
+  const result = foldersOf({ read: ['Wiki', 'Wiki/test/pages'] }, { allowed: ['Wiki/test'] });
+  assert.deepEqual(result.read, ['Wiki/test/pages']);
+  assert.deepEqual(reasons(result), ['kinetic-read Wiki: outside the allowed folders']);
+});
+
+test('agent folders: the Kinetic folder counts only where "Allowed folders" opens it', () => {
+  assert.deepEqual(reasons(foldersOf({ read: ['Kinetic/instructions'] }, { allowed: ['Projects'] })), ['kinetic-read Kinetic/instructions: outside the allowed folders']);
+  assert.deepEqual(foldersOf({ read: ['Kinetic/instructions'] }).read, []);
+  assert.deepEqual(foldersOf({ read: ['Kinetic/instructions'] }, { allowed: ['Projects', 'Kinetic/instructions'] }).read, ['Kinetic/instructions']);
+});
+
+test('agent folders: entries outside the vault, in the config folder or .trash are ignored with the allowed reasons', () => {
+  const result = foldersOf({ read: ['../x', '/abs', '.obsidian', '.trash/x', '.'] });
+  assert.deepEqual(result.read, []);
+  assert.deepEqual(result.ignored.map((i) => i.reason), ['outside the vault', 'outside the vault', 'config folder', '.trash', 'outside the vault']);
+});
+
+test('agent folders: a write entry must be writable and inside the agent\'s read folders', () => {
+  const outsideWritable = foldersOf({ write: ['Wiki/test/pages'] }, { writable: ['Wiki/test/meta'] });
+  assert.deepEqual(outsideWritable.write, []);
+  assert.deepEqual(reasons(outsideWritable), ['kinetic-write Wiki/test/pages: outside the writable folders']);
+  const outsideRead = foldersOf({ read: ['Wiki/test'], write: ['Archive', 'Wiki/test/pages'] });
+  assert.deepEqual(outsideRead.write, ['Wiki/test/pages']);
+  assert.deepEqual(reasons(outsideRead), ["kinetic-write Archive: outside the agent's read folders"]);
+  assert.deepEqual(foldersOf({ write: ['Archive'] }).write, ['Archive'], 'without kinetic-read only the global read scope');
+  assert.deepEqual(reasons(foldersOf({ write: ['Archive'] }, { allowed: ['Wiki'] })), ['kinetic-write Archive: outside the writable folders']);
+});
+
+const narrowed = (agent, options = {}) => {
+  const scope = ctx(options.allowed ?? []);
+  return { ...scope, agent: effectiveAgentFolders({ name: 'wiki-curator', read: null, write: null, ...agent }, scope, effectiveWritableFolders(options.writable ?? [], scope)) };
+};
+
+test('checkPath: "agent read" is the last rule, with the agent and its folders; folders on the way pass through', () => {
+  const scope = narrowed({ read: ['Wiki/test'] });
+  const refused = checkPath('Projects/Plan.md', 'note', scope);
+  assert.equal(refused.rule, 'agent read');
+  assert.equal(refused.message, '[[Projects/Plan]] is outside the folders the agent `wiki-curator` reads: `Wiki/test`. The user can change them in the agent note\'s `kinetic-read`');
+  assert.equal(checkPath('Wiki/test/a.md', 'note', scope).ok, true);
+  assert.equal(checkPath('', 'folder', scope).access, 'pass-through');
+  assert.equal(checkPath('Wiki', 'folder', scope).access, 'pass-through');
+  assert.equal(checkPath('Wiki/test', 'folder', scope).access, 'full');
+  assert.equal(checkPath('Projects', 'folder', scope).message, '`Projects` is outside the folders the agent `wiki-curator` reads: `Wiki/test`. The user can change them in the agent note\'s `kinetic-read`');
+  assert.equal(checkPath('Projects/Plan.md', 'note', narrowed({ read: ['Wiki/test'] }, { allowed: ['Wiki'] })).rule, 'allowed', 'the global rules come first');
+});
+
+test('checkPath: every read entry ignored refuses everything', () => {
+  const scope = narrowed({ read: ['Wiki'] }, { allowed: ['Projects'] });
+  const result = checkPath('Projects/Plan.md', 'note', scope);
+  assert.equal(result.rule, 'agent read');
+  assert.equal(result.message, 'every folder in the agent `wiki-curator`\'s `kinetic-read` is ignored, so it can read no note');
+});
+
+test('checkWritable: "writable" comes before "agent write"; the texts', () => {
+  const scope = narrowed({ read: ['Wiki/test'], write: ['Wiki/test/pages'] });
+  const writable = effectiveWritableFolders([], scope);
+  const refused = checkWritable('Wiki/test/raw/Source.md', writable, scope.agent);
+  assert.equal(refused.rule, 'agent write');
+  assert.equal(refused.message, '[[Wiki/test/raw/Source]] is outside the folders the agent `wiki-curator` changes, so nothing was written; you can still read it. Its write folders: `Wiki/test/pages`. The user can change them in the agent note\'s `kinetic-write`. Do not create or change another note instead; tell the user and ask where it should go');
+  assert.equal(checkWritable('Wiki/test/pages/A.md', writable, scope.agent).ok, true);
+  const globalFirst = effectiveWritableFolders(['Wiki/test/meta'], scope);
+  assert.equal(checkWritable('Wiki/test/raw/Source.md', globalFirst, scope.agent).rule, 'writable');
+  const none = checkWritable('Wiki/test/pages/A.md', writable, narrowed({ write: ['Kinetic/x'] }).agent);
+  assert.equal(none.rule, 'agent write');
+  assert.equal(none.message, 'every folder in the agent `wiki-curator`\'s `kinetic-write` is ignored, so it can change no note, nothing was written. Do not create or change another note instead; tell the user and ask where it should go');
+});
+
+test('effectiveWritableFolders ignores the agent: the global write scope is the same for every session', () => {
+  const scope = narrowed({ read: ['Wiki/test'] });
+  assert.deepEqual(effectiveWritableFolders(['Archive'], scope).folders, ['Archive']);
+});
+
+test('isOnTheWay with a selected agent\'s read folders', () => {
+  const scope = narrowed({ read: ['Wiki/test'] });
+  assert.equal(isOnTheWay('Wiki', scope.allowed), false, 'empty "Allowed folders" list nothing');
+  const allowed = effectiveFolders(['Wiki', 'Projects'], base);
+  assert.equal(isOnTheWay('Projects', allowed, scope.agent), false);
+  assert.equal(isOnTheWay('Wiki', allowed, scope.agent), true);
+});

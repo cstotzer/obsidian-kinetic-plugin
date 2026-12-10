@@ -2057,3 +2057,78 @@ test('note agents: a note agent\'s write tool is the session\'s, so it is refuse
   assert.equal(applied.ok, true);
   assert.deepEqual(vaultTools.reviews.list('conv').map((r) => r.path), ['Wiki/test/pages/Topic.md']);
 });
+
+test('agent: the selected agent\'s tool list does not widen the session\'s tools (agent-scopes 1.1)', async () => {
+  const writer = noteAgent('writer', ['vault_read_note', 'vault_edit_note']);
+  const tools = [readTool('vault_read_note')];
+  const { manager, runtime, sessions } = setup({
+    agents: () => [writer], tools: () => tools, agentBuiltinTools: BUILTINS,
+    agentSnapshot: () => ({ all: [validNote(writer)], valid: [validNote(writer)], invalid: [] }),
+  });
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'writer'), 'hi');
+  assert.equal(runtime.created[0].selectedAgent, 'writer');
+  assert.deepEqual(runtime.created[0].tools.map((t) => t.name), ['vault_read_note']);
+  assert.deepEqual(runtime.created[0].agents[0].tools, ['vault_read_note']);
+});
+
+// ── The selected agent's folders reach the session (agent-scopes 3.1) ────────
+
+const { VaultTools: FolderVaultTools } = loadSource('core/vault-tools/service.ts');
+const { NOTES_EXPLORER } = loadSource('core/vault-tools/notes-explorer.ts');
+const { fakeVault: folderVault } = require('./helpers/fake-vault.cjs');
+
+const folderNote = (name, tools, read) => ({ ...validNote(noteAgent(name, tools)), folders: { read, write: null } });
+
+/** A manager on the real vault tools, with `curator` (reads Wiki) and `helper` (no folders) as agent notes. */
+function folderSetup() {
+  const notes = [folderNote('curator', ['vault_read_note', 'task'], ['Wiki']), folderNote('helper', ['vault_read_note'], null)];
+  const vault = folderVault({ notes: { 'Wiki/a.md': 'wiki text', 'Projects/Plan.md': 'plan text' } });
+  const { logger } = recordingLogger();
+  const vaultTools = new FolderVaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: [] }) });
+  const asked = [];
+  const parts = setup({
+    agents: () => [NOTES_EXPLORER, ...notes.map((note) => note.definition)],
+    tools: (agent) => { asked.push(agent); return vaultTools.tools(agent); },
+    agentBuiltinTools: BUILTINS,
+    agentSnapshot: () => ({ all: notes, valid: notes, invalid: [] }),
+  });
+  return { ...parts, notes, asked };
+}
+const reading = (options, path) => options.tools.find((tool) => tool.name === 'vault_read_note').handler({ path }, { toolCallId: 'c' });
+
+test('agent folders: create and resume ask for the tools with the selected agent\'s entries, "Chat" with none; the session lines carry counts only', async () => {
+  const { manager, sessions, runtime, asked, entries } = folderSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
+  await sendAndIdle(manager, sessions, withAgent(recorded('b', ['s-old']), 'curator'), 'hi');
+  await sendAndIdle(manager, sessions, recorded('c', []), 'hi');
+  const entry = { name: 'curator', read: ['Wiki'], write: null };
+  assert.deepEqual(asked, [entry, entry, undefined]);
+  assert.equal((await reading(runtime.created[0], 'Projects/Plan.md')).reason, 'refused: agent read');
+  assert.equal((await reading(runtime.resumed[0][1], 'Projects/Plan.md')).reason, 'refused: agent read');
+  const lines = entries.filter((e) => /^Session (created|resumed)/.test(e.text));
+  const counted = lines.filter((e) => e.text.includes('"agentFolders":{"read":1,"write":"all"}'));
+  assert.equal(counted.length, 3, lines.map((e) => e.text).join('\n'));
+  assert.ok(lines.at(-1).text.includes('"selectedAgent":"chat"') && !lines.at(-1).text.includes('agentFolders'));
+  assert.ok(lines.every((e) => !e.text.includes('Wiki')), 'no folder text');
+});
+
+test('agent folders: the Notes Explorer of a selected agent gets the agent\'s own read tool; a delegated note agent in "Chat" reads globally', async () => {
+  const { manager, sessions, runtime } = folderSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
+  const [selected] = runtime.created;
+  const explorer = selected.agents.find((a) => a.name === 'notes-explorer');
+  assert.ok(explorer.tools.includes('vault_read_note'));
+  assert.equal(selected.tools.filter((t) => t.name === 'vault_read_note').length, 1);
+  assert.equal((await reading(selected, 'Projects/Plan.md')).reason, 'refused: agent read');
+  await sendAndIdle(manager, sessions, recorded('b', []), 'hi');
+  assert.equal((await reading(runtime.created[1], 'Projects/Plan.md')).ok, true);
+});
+
+test('agent folders: an edited note\'s entries reach the next session only', async () => {
+  const { manager, sessions, runtime, notes } = folderSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
+  notes[0].folders = { read: ['Projects'], write: null };
+  assert.equal((await reading(runtime.created[0], 'Projects/Plan.md')).reason, 'refused: agent read');
+  await sendAndIdle(manager, sessions, withAgent(recorded('b', []), 'curator'), 'hi');
+  assert.equal((await reading(runtime.created[1], 'Projects/Plan.md')).ok, true);
+});

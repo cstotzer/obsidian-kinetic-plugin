@@ -1705,6 +1705,11 @@
   color: var(--text-warning);
 }
 
+.kinetic-agent-folders {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
 .kinetic-agent-ignored {
   color: var(--text-muted);
   font-size: var(--font-ui-smaller);

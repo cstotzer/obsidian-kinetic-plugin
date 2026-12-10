@@ -7,6 +7,7 @@ import { ownMessages } from '../chat/types';
 import type { AgentSwitchItem } from '../chat/transcript/items';
 import type { Log } from '../diagnostics/logger';
 import type { AgentDefinition } from '../ports/copilot-runtime';
+import type { AgentFolderLists } from './agent-note';
 import type { AgentSnapshot } from './registry';
 import { kebabName, type InvalidReason } from './validity';
 
@@ -20,6 +21,8 @@ export interface PickableAgent {
   displayName: string;
   /** The definition of a note agent; absent for "Chat". */
   definition?: AgentDefinition;
+  /** A note agent's Kinetic folder fields; absent for "Chat". */
+  folders?: AgentFolderLists;
 }
 
 /** The part of the registry's snapshot the selection reads. */
@@ -31,7 +34,7 @@ export function chatAgentEntry(): PickableAgent {
 
 /** "Chat" first, then the valid agents in the registry's order; `infer: false` agents included, invalid notes never. */
 export function pickableAgents(snapshot: Pick<AgentSnapshot, 'valid'>): PickableAgent[] {
-  return [chatAgentEntry(), ...snapshot.valid.map(({ definition }) => ({ name: definition.name, displayName: definition.displayName, definition }))];
+  return [chatAgentEntry(), ...snapshot.valid.map(({ definition, folders }) => ({ name: definition.name, displayName: definition.displayName, definition, folders }))];
 }
 
 /** The agent the text names: by name or display name, any case; null when none matches. */

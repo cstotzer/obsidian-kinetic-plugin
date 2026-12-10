@@ -766,3 +766,86 @@ test('a write refused for a bad path (config folder, outside the vault) is uncha
     assert.ok(!result.forModel.includes(ASK), result.forModel);
   }
 });
+
+// ── The selected agent's folders (agent-scopes 2.2) ──────────────────────────
+
+const CURATOR = { name: 'wiki-curator', read: ['Wiki/test'], write: ['Wiki/test/pages'] };
+const wikiNotes = () => ({ 'Wiki/test/raw/Source.md': PLAN, 'Wiki/test/pages/Topic.md': PLAN, 'Projects/Plan.md': PLAN });
+const asAgent = (t, agent = CURATOR) => ({ ...t, tool: (name) => t.tools.tools(agent).find((x) => x.name === name) });
+const ASK_TEXT = 'Do not create or change another note instead; tell the user and ask where it should go';
+const WRITE_TEXT = (link) => `${PREFIX}${link} is outside the folders the agent \`wiki-curator\` changes, so nothing was written; you can still read it. Its write folders: \`Wiki/test/pages\`. The user can change them in the agent note's \`kinetic-write\`. ${ASK_TEXT}.`;
+
+test('agent write: an edit and a create outside the write folders are refused; nothing is written, journaled or reviewed', async () => {
+  const t = asAgent(setup({ notes: wikiNotes() }));
+  const before = t.vault.notes().sort();
+  const results = [
+    await edit(t, { ...editArgs, path: 'Wiki/test/raw/Source.md' }, 'e1'),
+    await create(t, { path: 'Wiki/test/raw/New.md', content: 'x' }, 'c1'),
+    await create(t, { path: '[[Wiki/test/raw/Linked]]', content: 'x' }, 'c2'),
+  ];
+  assert.deepEqual(results.map((r) => r.reason), Array(3).fill('refused: agent write'));
+  assert.equal(results[0].forModel, WRITE_TEXT('[[Wiki/test/raw/Source]]'));
+  assert.equal(results[1].forModel, WRITE_TEXT('[[Wiki/test/raw/New]]'));
+  assert.deepEqual(t.vault.notes().sort(), before);
+  assert.equal(t.vault.textOf('Wiki/test/raw/Source.md'), PLAN);
+  assert.equal(t.vault.writes.length, 0);
+  assert.equal(t.tools.journal.entryFor('e1'), undefined);
+  assert.deepEqual(t.tools.reviews.list('conv'), []);
+  assert.ok(t.entries.some((e) => e.level === 'warn' && e.text === 'Path refused (agent write): vault_edit_note Wiki/test/raw/Source.md (agent wiki-curator)'), t.logText());
+  assert.equal((await edit(t, { ...editArgs, path: 'Wiki/test/pages/Topic.md' }, 'e2')).ok, true);
+});
+
+test('agent write: a link without a folder gets the hint with the agent\'s first write folder', async () => {
+  const t = asAgent(setup({ notes: wikiNotes(), newFolder: 'Wiki/test' }));
+  const result = await create(t, { path: '[[Idea]]', content: 'x' });
+  assert.equal(result.reason, 'refused: agent write');
+  assert.equal(result.forModel, `${PREFIX}[[Idea]] is outside the folders the agent \`wiki-curator\` changes: \`Wiki/test/pages\`. New notes without a folder go to \`Wiki/test/\`; give a link with a folder inside them, e.g. [[Wiki/test/pages/Idea]]. If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go.`);
+});
+
+test('agent read: a link without a folder placed outside the read folders gets the hint with the agent\'s first write folder', async () => {
+  const t = asAgent(setup({ notes: wikiNotes() }));
+  const result = await create(t, { path: '[[Idea]]', content: 'x' });
+  assert.equal(result.reason, 'refused: agent read');
+  assert.equal(result.forModel, `${PREFIX}[[Idea]] is outside the folders the agent \`wiki-curator\` reads: \`Wiki/test\`. The user can change them in the agent note's \`kinetic-read\`. New notes without a folder go to the vault root; give a link with a folder inside them, e.g. [[Wiki/test/pages/Idea]]. If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go.`);
+  assert.equal(t.vault.writes.length, 0);
+  // Without write folders the hint names the first read folder.
+  const reader = asAgent(setup({ notes: wikiNotes() }), { name: 'wiki-curator', read: ['Wiki/test'], write: null });
+  assert.match((await create(reader, { path: '[[Idea]]', content: 'x' })).forModel, /e\.g\. \[\[Wiki\/test\/Idea\]\]/);
+  assert.ok(t.entries.some((e) => e.level === 'warn' && e.text === 'Path refused (agent read): vault_create_note [[Idea]] → Idea.md (agent wiki-curator)'), t.logText());
+});
+
+test('agent read: a write outside the read folders says to ask the user', async () => {
+  const t = asAgent(setup({ notes: wikiNotes() }));
+  for (const result of [
+    await edit(t, { ...editArgs, path: 'Projects/Plan.md' }),
+    await create(t, { path: 'Projects/New.md', content: 'x' }),
+    await create(t, { path: '[[Plan]]', content: 'x' }),
+  ]) {
+    assert.equal(result.reason.startsWith('refused'), true);
+    assert.ok(result.forModel.endsWith(`${ASK_TEXT}.`), result.forModel);
+  }
+  assert.equal(t.vault.writes.length, 0);
+});
+
+test('agent write: "writable" decides before the agent\'s folders', async () => {
+  const t = asAgent(setup({ notes: wikiNotes(), writable: ['Wiki/test/pages'] }));
+  assert.equal((await edit(t, { ...editArgs, path: 'Wiki/test/raw/Source.md' })).reason, 'refused: writable');
+});
+
+test('agent write: every entry ignored refuses every write', async () => {
+  const t = asAgent(setup({ notes: wikiNotes(), writable: ['Projects'] }), { name: 'wiki-curator', read: null, write: ['Wiki'] });
+  const result = await edit(t, { ...editArgs, path: 'Projects/Plan.md' });
+  assert.equal(result.reason, 'refused: agent write');
+  assert.match(result.forModel, /every folder in the agent `wiki-curator`'s `kinetic-write` is ignored, so it can change no note, nothing was written\./);
+});
+
+test('agent write: Decline still reverts an applied write after the agent\'s folders change', async () => {
+  const agent = { ...CURATOR, write: ['Wiki/test/pages'] };
+  const t = asAgent(setup({ notes: wikiNotes() }), agent);
+  t.tools.reviews.bind('d1', 'conv', 't1');
+  assert.equal((await edit(t, { ...editArgs, path: 'Wiki/test/pages/Topic.md' }, 'd1')).ok, true);
+  agent.write.length = 0;
+  agent.write.push('Wiki/test/raw');
+  await t.tools.reviews.decline('conv', 'Wiki/test/pages/Topic.md', 'button');
+  assert.equal(t.vault.textOf('Wiki/test/pages/Topic.md'), PLAN);
+});

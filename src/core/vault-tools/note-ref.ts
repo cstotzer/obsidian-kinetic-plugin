@@ -5,9 +5,9 @@
 
 import { noteLink } from '../notes/note-identity';
 import type { VaultPort } from '../ports/vault';
-import { checkScoped, failed, type VaultToolContext } from './context';
+import { agentSuffix, checkScoped, failed, type VaultToolContext } from './context';
 import { invalidArguments, linkNotFound, linkOtherRule, linkOutsideScope, scopeRefused, type ToolFailure } from './results';
-import { checkPath, listedFolders, type ScopeContext, type ScopeRule } from './scope';
+import { agentReadRefusal, checkPath, listedFolders, type ScopeContext, type ScopeRule } from './scope';
 
 /** At most this many other notes are named in a result or a refusal. */
 export const OTHERS_MAX = 5;
@@ -119,6 +119,8 @@ function checkResolved(scope: ScopeContext, resolution: Resolution & { resolved:
       : linkOutsideScope(parsed.written, folders, sameName.slice(0, OTHERS_MAX), Math.max(0, sameName.length - OTHERS_MAX));
     return { ok: false, rule: 'allowed', result };
   }
+  // The agent's folders refuse the link as written; the resolved path stays unnamed.
+  if (checked.rule === 'agent read') return { ok: false, rule: 'agent read', result: scopeRefused('agent read', agentReadRefusal(parsed.written, scope.agent!)) };
   if (checked.rule === 'markdown') return { ok: false, rule: 'markdown', result: scopeRefused('markdown', checked.message) };
   // The Kinetic folder's refusal names the folder and how the user opens it, never the note (ADR 0042).
   if (checked.rule === 'kinetic folder') return { ok: false, rule: 'kinetic folder', result: scopeRefused('kinetic folder', checked.message) };
@@ -147,7 +149,7 @@ export function resolveNoteArg(ctx: VaultToolContext, scope: ScopeContext, tool:
   }
   const checked = checkResolved(scope, resolution as Resolution & { resolved: NonNullable<Resolution['resolved']> });
   if (!checked.ok) {
-    const line = `Path refused (${checked.rule}): ${tool} ${name} → ${resolution.resolved.path}`;
+    const line = `Path refused (${checked.rule}): ${tool} ${name} → ${resolution.resolved.path}${agentSuffix(checked.rule, scope)}`;
     if (checked.rule === 'kinetic folder') ctx.log.debug(line);
     else ctx.log.warn(line);
     return { ok: false, result: checked.result, kind: 'refused' };
@@ -205,7 +207,8 @@ export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown)
     else if (checked.rule === 'allowed') {
       const folders = listedFolders(scope.allowed);
       message = folders.length === 0 ? checked.message : `${written} already names a note outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}`;
-    } else if (checked.rule === 'markdown' || checked.rule === 'kinetic folder') message = checked.message;
+    } else if (checked.rule === 'agent read') message = agentReadRefusal(written, scope.agent!);
+    else if (checked.rule === 'markdown' || checked.rule === 'kinetic folder') message = checked.message;
     else message = `${written} names a file the vault tools may not reach`;
     return { ok: false, kind: 'names a note', reason: 'link names a note', message, logName: shown, ...(checked.ok ? {} : { rule: checked.rule }) };
   }

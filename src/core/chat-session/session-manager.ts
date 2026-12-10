@@ -10,6 +10,7 @@
 
 import { endingFromCard, type ToolEnding } from '../chat/transcript/ending';
 import { ownMessages, type ChatThread } from '../chat/types';
+import type { AgentFolderEntries } from '../vault-tools/scope';
 import { agentModel, resolveSelection, type FallbackReason, type SelectionSnapshot } from '../custom-agents/selection';
 import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
@@ -125,8 +126,11 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   now?: () => number;
   /** A conversation's todo list changed: the new list, or null when it is unavailable for the session. */
   onTodos?: (threadId: string, items: TodoItem[] | null) => void;
-  /** The plugin tools for a new chat session (vault-tools, ADR 0022); called per new session. Default: none. */
-  tools?: () => readonly PluginTool[];
+  /**
+   * The plugin tools for a new chat session (vault-tools, ADR 0022); called per new or resumed session with the
+   * selected note agent's folders, none for "Chat" (agent-scopes). Default: none.
+   */
+  tools?: (agent?: AgentFolderEntries) => readonly PluginTool[];
   /** The sub-agents for a new chat session (ADR 0024); called per new session. Default: none. */
   agents?: () => readonly AgentDefinition[];
   /**
@@ -182,6 +186,8 @@ interface AgentAtOpen {
   changed: boolean;
   /** The selected agent's `model` is dropped from its definition (not offered, or the catalog is unknown). */
   stripModel: boolean;
+  /** The selected note agent's folders; absent for "Chat". */
+  folders?: AgentFolderEntries;
 }
 
 /** What an edit's rewind came to (message-edit, design.md Decision 5). */
@@ -195,7 +201,12 @@ export type RewindOutcome =
 interface AgentsAtOpen {
   invalid: number;
   removed: Record<string, string[]>;
+  /** The number of the selected note agent's folder entries, `all` where it names none; absent for "Chat". */
+  folders?: { read: number | 'all'; write: number | 'all' };
 }
+
+/** `all` for no entries (no narrowing), else their number: counts only, never a folder. */
+const folderCount = (entries: readonly string[] | null): number | 'all' => entries?.length || 'all';
 
 /** The name the session lines give "Chat". */
 const CHAT_AGENT = 'chat';
@@ -273,7 +284,10 @@ export class ChatSessionManager {
     const lastId = this.fresh.has(thread.id) || resetByEdit ? undefined : ids[ids.length - 1];
     const agent = this.resolveAgent(thread);
     const { options, agentToolsRemoved } = this.sessionOptions(thread, instructions, agent, lastId);
-    const agentState: AgentsAtOpen = { invalid: invalidAgents, removed: agentToolsRemoved };
+    const agentState: AgentsAtOpen = {
+      invalid: invalidAgents, removed: agentToolsRemoved,
+      ...(agent.folders ? { folders: { read: folderCount(agent.folders.read), write: folderCount(agent.folders.write) } } : {}),
+    };
     // The reply starts with the "earlier turns" divider when messages precede the turn's own user message and reply,
     // which the chat adds before it sends.
     let notResumed = resetByEdit && ownMessages(thread).length > 2;
@@ -281,7 +295,7 @@ export class ChatSessionManager {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);
         this.register(thread, session, options, true, instructions, agentState);
-        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT });
+        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT, ...(agentState.folders ? { agentFolders: agentState.folders } : {}) });
         // A note agent ran in this session: the next "Chat" resume of it deselects (ADR 0044).
         if (agent.name !== undefined && thread.agentSession !== lastId) {
           thread.agentSession = lastId;
@@ -344,6 +358,8 @@ export class ChatSessionManager {
     const definition = resolution.agent.definition;
     if (!definition) return result;
     result.name = definition.name;
+    const { folders } = resolution.agent;
+    if (folders) result.folders = { name: definition.name, ...folders };
     const rule = agentModel(definition, this.options.models?.() ?? null);
     if ('locked' in rule) {
       if (thread.model !== rule.locked) {
@@ -392,7 +408,7 @@ export class ChatSessionManager {
    * settings change applies to the next session, resumed or new.
    */
   private sessionOptions(thread: ChatThread, instructions: InstructionNotes | null, agent: AgentAtOpen, resumeId?: string): { options: SessionOptions; agentToolsRemoved: Record<string, string[]> } {
-    const tools = this.options.tools?.() ?? [];
+    const tools = this.options.tools?.(agent.folders) ?? [];
     const limited = this.limitAgentTools(this.options.agents?.() ?? [], tools);
     const agentToolsRemoved = limited.removed;
     // The selected agent runs without its `model` when that is not offered (agent-picker, Q6); the others keep theirs for delegation.
@@ -441,6 +457,7 @@ export class ChatSessionManager {
     this.log.debug('Session created', {
       conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length,
       tools: tools.length, agents: agents.map((agent) => agent.name), selectedAgent: options.selectedAgent ?? CHAT_AGENT, invalidAgents: agentState.invalid,
+      ...(agentState.folders ? { agentFolders: agentState.folders } : {}),
       // Names and tool names only, never an agent's prompt or description.
       ...(Object.keys(agentState.removed).length > 0 ? { agentToolsRemoved: agentState.removed } : {}),
       hiddenBuiltinAgents: [...(options.hiddenBuiltinAgents ?? [])],

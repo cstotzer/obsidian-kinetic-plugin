@@ -21,7 +21,7 @@ import { NoteWriteQueue } from './note-queue';
 import { NOTES_EXPLORER } from './notes-explorer';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
-import { checkPath } from './scope';
+import { checkPath, type AgentFolderEntries } from './scope';
 import type { VaultToolsSettings } from './settings';
 import { KINETIC_FOLDER_DEFAULT } from '../kinetic-folder/settings';
 import { createNoteTool, editNoteTool, writeRules } from './write-tools';
@@ -77,10 +77,7 @@ export class VaultTools {
       onDeclined: (conversationId, outcome) => this.declinedNotes.queue(conversationId, { path: outcome.path, how: outcome.how, kept: outcome.kept }),
     });
     this.journal = new UndoJournal({ log: options.log, now: ctx.now, onRecorded: (entry) => this.reviews.add(entry) });
-    this.all = Object.freeze([
-      readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx),
-      createNoteTool(ctx, this.queue, this.journal), editNoteTool(ctx, this.queue, this.journal),
-    ]);
+    this.all = this.build(ctx);
   }
 
   /** "Agents can change notes", read live. */
@@ -98,9 +95,22 @@ export class VaultTools {
     return scopeOf(this.ctx).allowed.kinetic.length > 0;
   }
 
-  /** The tools for a new chat session: the three read tools, and the two write tools while note changes are on. */
-  tools(): readonly PluginTool[] {
-    return this.writesEnabled ? this.all : this.all.filter((tool) => tool.access === 'read');
+  /**
+   * The tools for a new chat session: the three read tools, and the two write tools while note changes are on.
+   * A selected agent with Kinetic folders gets its own set, narrowed to them (agent-scopes, design.md D4); the
+   * write queue and the journal stay shared. "Chat" and agents without folders get the shared set.
+   */
+  tools(agent?: AgentFolderEntries): readonly PluginTool[] {
+    const narrowed = (agent?.read?.length ?? 0) + (agent?.write?.length ?? 0) > 0;
+    const all = narrowed ? this.build({ ...this.ctx, agent }) : this.all;
+    return this.writesEnabled ? all : all.filter((tool) => tool.access === 'read');
+  }
+
+  private build(ctx: VaultToolContext): readonly PluginTool[] {
+    return Object.freeze([
+      readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx),
+      createNoteTool(ctx, this.queue, this.journal), editNoteTool(ctx, this.queue, this.journal),
+    ]);
   }
 
   /** The sub-agents for a new chat session (ADR 0024): the Notes Explorer, whatever the setting. */

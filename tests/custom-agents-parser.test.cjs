@@ -188,3 +188,41 @@ test('agentLabelOf: drops a final .agent in any case unless another note has the
   agentLabelOf('x/Y.agent', (s) => { seen.push(s); return false; });
   assert.deepEqual(seen, ['x/Y']);
 });
+
+// ── kinetic-read / kinetic-write (agent-scopes 1.2) ──────────────────────────
+
+const front = (fields) => note(`description: d\ntools: [read]\n${fields}`);
+
+test('kinetic folders: a list, a string as one folder, blank items dropped', () => {
+  const parsed = parse(front('kinetic-read: [Wiki/test, Archive]\nkinetic-write:\n  - Wiki/test/pages\n  - ""\n  - "  "'));
+  assert.deepEqual(parsed.folders, { read: ['Wiki/test', 'Archive'], write: ['Wiki/test/pages'] });
+  assert.equal(parsed.badFolderField, null);
+  assert.deepEqual(parse(front('kinetic-read: "Projects, 2026"')).folders.read, ['Projects, 2026'], 'no comma split');
+});
+
+test('kinetic folders: absent and null are null (no narrowing); [] and a blank string are empty lists', () => {
+  assert.deepEqual(parse(front('color: red')).folders, { read: null, write: null });
+  assert.deepEqual(parse(front('kinetic-read:\nkinetic-write: []')).folders, { read: null, write: [] });
+  assert.deepEqual(parse(front('kinetic-read: "  "')).folders.read, []);
+});
+
+test('kinetic folders: a number, a boolean, a map and a list with a non-string item are wrong, read checked first', () => {
+  for (const field of ['kinetic-read', 'kinetic-write']) {
+    for (const value of ['3', 'true', '{Wiki: true}', '[Wiki, 2]']) {
+      const parsed = parse(front(`${field}: ${value}`));
+      assert.equal(parsed.badFolderField, field, `${field}: ${value}`);
+    }
+  }
+  assert.equal(parse(front('kinetic-write: 3\nkinetic-read: 3')).badFolderField, 'kinetic-read');
+});
+
+test('kinetic folders: neither field warns as ignored', () => {
+  assert.deepEqual(parse(front('kinetic-read: [Wiki]\nkinetic-write: 3')).warnings, []);
+});
+
+test('flat lines with a kinetic- key are unreadable, also with the value on block lines; without one the note is read', () => {
+  const broken = 'name: Writer\ntools: edit\nbroken: [unclosed';
+  assert.equal(parse(note(`${broken}\nkinetic-write: Wiki/test/pages`)).readable, false);
+  assert.equal(parse(note(`${broken}\nkinetic-write:\n  - Wiki/test/pages`)).readable, false);
+  assert.equal(parse(note(broken)).readable, true);
+});

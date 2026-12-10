@@ -1270,3 +1270,14 @@ test('prompt context: a root prompt gets the reminder and the block, a sub-agent
   assert.deepEqual(await hook({ prompt: 'q2', sessionId: 's' }, { sessionId: 's' }), { additionalContext: REMINDER });
   assert.ok(!JSON.stringify(entries).includes('PER-TURN SECRET'));
 });
+
+test('the selected agent\'s list limits the hook of its session; "Chat" has no limit (agent-scopes 4.3)', async () => {
+  const { runtime } = await permissionRuntime();
+  const agents = [{ name: 'curator', displayName: 'Curator', description: '', prompt: 'p', tools: ['vault_read_note'] }];
+  const run = async (options) => {
+    const session = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', agents, ...options });
+    return session.sdk.config.hooks.handlers.onPreToolUse({ toolName: 'sql', toolArgs: {} }, { sessionId: 's' });
+  };
+  assert.equal((await run({ selectedAgent: 'curator' })).permissionDecision, 'deny');
+  assert.equal((await run({})).permissionDecision, 'allow');
+});

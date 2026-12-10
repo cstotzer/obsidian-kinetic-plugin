@@ -8,7 +8,10 @@
 import { Setting } from 'obsidian';
 import {
   AGENTS_DESCRIPTION,
+  allIgnoredWarnings,
   customAgentsTabSection,
+  foldersText,
+  ignoredFoldersText,
   ignoredText,
   missingAgentsFolderText,
   NEW_AGENT_DESCRIPTION,
@@ -50,8 +53,17 @@ function drawNote(list: HTMLElement, agents: Agents, note: ResolvedAgentNote): v
   item.createSpan({ text: ` ${toolsText(note.definition.tools)}` });
   const model = modelText(note.definition.model, agents.models());
   if (model !== null) item.createSpan({ text: ` ${model}` });
+  drawFolders(item, agents.folders(note));
   const ignored = ignoredText(note);
   if (ignored !== null) item.createDiv({ cls: 'kinetic-agent-ignored', text: ignored });
+}
+
+/** The agent's folders as the live scopes leave them, the ignored entries and the all-ignored warnings (agent-scopes). */
+function drawFolders(item: HTMLElement, folders: ReturnType<Agents['folders']>): void {
+  item.createDiv({ cls: 'kinetic-agent-folders', text: foldersText(folders) });
+  const ignored = ignoredFoldersText(folders);
+  if (ignored !== null) item.createDiv({ cls: 'kinetic-agent-ignored', text: ignored });
+  for (const warning of allIgnoredWarnings(folders)) appendInlineCode(item.createDiv({ cls: 'mod-warning' }), warning);
 }
 
 export const agentsSettingsSection: SettingsTabSection = {

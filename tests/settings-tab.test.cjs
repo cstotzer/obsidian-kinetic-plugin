@@ -1310,3 +1310,46 @@ test('a new conversation starts with the default agent and its offered model; a 
   assert.equal('agent' in second, false);
   assert.equal(second.model, 'auto');
 });
+
+// ── agent-scopes 5.1: the folders in the Agents section ───────────────────────
+
+const scopedNote = (fields) => agentNote('', fields);
+const folderLines = (list, i = 0) => list.children[i].children.map((c) => [c.cls, ui.textOf(c)]).filter(([cls]) => cls === 'kinetic-agent-folders' || cls === 'mod-warning' || cls === 'kinetic-agent-ignored');
+
+test('Agents: an agent\'s folders, and "all allowed folders" / "all writable folders" without the fields; the description says when they apply', async () => {
+  const { list } = await agentsTab({
+    'Kinetic/agents/Curator.md': scopedNote('kinetic-read: [Wiki/test]\nkinetic-write: [Wiki/test/pages]\n'),
+    'Kinetic/agents/Plain.md': agentNote(''),
+  });
+  assert.deepEqual(folderLines(list, 0), [['kinetic-agent-folders', 'read: Wiki/test · write: Wiki/test/pages']]);
+  assert.deepEqual(folderLines(list, 1), [['kinetic-agent-folders', 'read: all allowed folders · write: all writable folders']]);
+  assert.match(ui.textOf(ui.setting('Agent notes').descEl), /kinetic-read and kinetic-write folders apply while it is the conversation's selected agent, and it then gets exactly the tools it lists/);
+});
+
+test('Agents: an ignored entry is listed with its reason, and every entry ignored warns', async () => {
+  const world = await kineticTab({
+    'Kinetic/agents/A.md': scopedNote('kinetic-read: [Wiki/test, Archive]\n'),
+    'Kinetic/agents/B.md': scopedNote('kinetic-write: [Wiki/test/pages]\n'),
+  }, { vaultToolsFolders: ['Wiki/test'], vaultWritableFolders: ['Wiki/test/meta'] });
+  await settle();
+  const list = world.block('kinetic-agent-list');
+  assert.deepEqual(folderLines(list, 0), [
+    ['kinetic-agent-folders', 'read: Wiki/test · write: all writable folders'],
+    ['kinetic-agent-ignored', 'ignored folders: Archive (outside the allowed folders)'],
+  ]);
+  assert.deepEqual(folderLines(list, 1), [
+    ['kinetic-agent-folders', 'read: all allowed folders · write: none'],
+    ['kinetic-agent-ignored', 'ignored folders: Wiki/test/pages (outside the writable folders)'],
+    ['mod-warning', 'every kinetic-write folder is ignored: it can change no note'],
+  ]);
+});
+
+test('Agents: the folders redraw after "Allowed folders" changes', async () => {
+  const world = await kineticTab({ 'Kinetic/agents/A.md': scopedNote('kinetic-read: [Wiki, Archive]\n') }, { vaultToolsFolders: ['Wiki'] });
+  await settle();
+  const list = world.block('kinetic-agent-list');
+  assert.ok(folderLines(list).some(([, text]) => text === 'ignored folders: Archive (outside the allowed folders)'));
+  await world.plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Wiki', 'Archive']; });
+  await settle();
+  assert.deepEqual(folderLines(list), [['kinetic-agent-folders', 'read: Wiki, Archive · write: all writable folders']]);
+});

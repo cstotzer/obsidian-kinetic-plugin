@@ -114,7 +114,8 @@ export class CopilotChatView extends ItemView {
     this.sessionManager = new ChatSessionManager(() => host.runtime(), host.log('chat-session'), {
       onTodos: (threadId, items) => this.showTodos(threadId, items),
       // Read per new session: a settings change applies to the next conversation (vault-tools).
-      tools: () => host.vaultTools()?.tools() ?? [],
+      // A selected note agent's folders narrow the session's tools (agent-scopes).
+      tools: (agent) => host.vaultTools()?.tools(agent) ?? [],
       // The Notes Explorer first, then the valid agent notes (custom-agents), read per new or resumed session after the notes are settled.
       agents: () => [...(host.vaultTools()?.agents() ?? []), ...(host.customAgents()?.agents() ?? [])],
       agentsSettled: () => host.customAgents()?.settled() ?? Promise.resolve({ invalid: 0 }),

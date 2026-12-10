@@ -30,7 +30,7 @@ import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
 import { NoteNameIndex } from './core/notes/note-identity';
 import { NotePicker } from './core/notes/note-picker';
-import { effectiveFolders, effectiveWritableFolders } from './core/vault-tools/scope';
+import { effectiveAgentFolders, effectiveFolders, effectiveWritableFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
 import { ObsidianVaultWatcher } from './adapters/obsidian/vault-watcher';
@@ -1062,7 +1062,16 @@ export default class CopilotPlugin extends Plugin {
           return this.agents.settled();
         },
         snapshot: () => this.agents.snapshot(),
-        onChange: (listener) => this.agents.onChange(listener),
+        folders: (note) => {
+          const base = { normalize: (path: string) => this.vaultPort.normalize(path), configDir: this.vaultPort.configDir, kineticFolder: this.kineticFolder() };
+          const settings = this.settingsStore.get('vaultTools');
+          const scope = { ...base, allowed: effectiveFolders(settings.vaultToolsFolders, base) };
+          return effectiveAgentFolders({ name: note.definition.name, ...note.folders }, scope, effectiveWritableFolders(settings.vaultWritableFolders ?? [], scope));
+        },
+        onChange: (listener) => {
+          const stops = [this.agents.onChange(listener), this.settingsStore.subscribe('vaultTools', () => listener())];
+          return () => stops.forEach((stop) => stop());
+        },
         kineticFolder: () => this.kineticFolder(),
         folderExists: () => this.vaultPort.stat(agentsFolderOf(this.kineticFolder()))?.type === 'folder',
         models: () => (this.availableModels.length > 0 ? this.availableModels.map((model) => model.id) : null),

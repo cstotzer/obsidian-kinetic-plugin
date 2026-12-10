@@ -4,7 +4,7 @@
 
 import type { AgentDefinition } from '../ports/copilot-runtime';
 import { mapAgentTools } from '../vault-tools/agent-tool-map';
-import type { AgentNoteWarning, ParsedAgentNote } from './agent-note';
+import type { AgentFolderLists, AgentNoteWarning, KineticFolderField, ParsedAgentNote } from './agent-note';
 
 /**
  * The Copilot CLI's own sub-agents (the probe of CLI 1.0.123 plus the hidden `explore`). A note cannot take
@@ -26,6 +26,7 @@ export function kebabName(text: string): string {
 /** Why a note is invalid. `name-taken` names the note that holds the name. */
 export type InvalidReason =
   | { kind: 'unreadable-frontmatter' }
+  | { kind: 'bad-folder-field'; field: KineticFolderField }
   | { kind: 'no-tools' }
   | { kind: 'all-tools-dropped'; dropped: string[] }
   | { kind: 'no-prompt' }
@@ -49,6 +50,8 @@ export type NoteEvaluation =
       path: string;
       title: string;
       definition: AgentDefinition;
+      /** The note's Kinetic folder fields: for the plugin, never part of the definition Copilot gets. */
+      folders: AgentFolderLists;
       /** Tool names the map dropped, as typed. */
       dropped: string[];
       warnings: AgentNoteWarning[];
@@ -59,6 +62,7 @@ export interface ValidAgentNote {
   path: string;
   title: string;
   definition: AgentDefinition;
+  folders: AgentFolderLists;
   dropped: string[];
   warnings: AgentNoteWarning[];
 }
@@ -77,12 +81,13 @@ export const unreadableNote = (path: string, title: string): NoteEvaluation => (
 
 /**
  * What one parsed note can be without looking at the others. The first fact that fails gives the reason, in the
- * spec's order: frontmatter, `tools`, tools left, prompt, name. `tools: []` is valid.
+ * spec's order: frontmatter, Kinetic fields, `tools`, tools left, prompt, name. `tools: []` is valid.
  */
 export function evaluateAgentNote(path: string, parsed: ParsedAgentNote, builtinTools: ReadonlySet<string>): NoteEvaluation {
   if (!parsed.readable) return { status: 'invalid', path, title: parsed.title, reason: { kind: 'unreadable-frontmatter' }, dropped: [], warnings: [] };
   const mapped = parsed.tools === null ? { tools: [] as string[], dropped: [] as string[] } : mapAgentTools(parsed.tools, builtinTools);
   const invalid = (reason: InvalidReason): NoteEvaluation => ({ status: 'invalid', path, title: parsed.title, reason, dropped: mapped.dropped, warnings: parsed.warnings });
+  if (parsed.badFolderField !== null) return invalid({ kind: 'bad-folder-field', field: parsed.badFolderField });
   if (parsed.tools === null) return invalid({ kind: 'no-tools' });
   if (parsed.tools.length > 0 && mapped.tools.length === 0) return invalid({ kind: 'all-tools-dropped', dropped: mapped.dropped });
   if (parsed.body === '') return invalid({ kind: 'no-prompt' });
@@ -102,6 +107,7 @@ export function evaluateAgentNote(path: string, parsed: ParsedAgentNote, builtin
       ...(parsed.model !== null ? { model: parsed.model } : {}),
       ...(parsed.infer !== null ? { infer: parsed.infer } : {}),
     },
+    folders: parsed.folders,
     dropped: mapped.dropped,
     warnings: parsed.warnings,
   };
@@ -143,7 +149,7 @@ export function resolveAgents(evaluations: readonly NoteEvaluation[]): { all: Re
       continue;
     }
     holders.set(name, note.path);
-    all.push({ status: 'valid', path: note.path, title: note.title, definition: note.definition, dropped: note.dropped, warnings: note.warnings });
+    all.push({ status: 'valid', path: note.path, title: note.title, definition: note.definition, folders: note.folders, dropped: note.dropped, warnings: note.warnings });
   }
   return {
     all,

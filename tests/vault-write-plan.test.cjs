@@ -439,3 +439,15 @@ test('checkCreate: the write scope is checked on the final path of a path and of
   assert.equal(P.checkCreate(t.ctx, { path: '[[Wiki/pages/New]]', content: 'x' }).ok, true);
   assert.equal(P.checkCreate(t.ctx, { path: 'Wiki/pages/New.md', content: 'x' }).ok, true);
 });
+
+// ── The selected agent's folders (agent-scopes 2.2) ──────────────────────────
+
+test('agent write: checkEdit and checkCreate refuse outside the write folders before anything is read', () => {
+  const { ctx, vault } = setup({ 'Wiki/test/raw/Source.md': 'x' });
+  ctx.agent = { name: 'wiki-curator', read: ['Wiki/test'], write: ['Wiki/test/pages'] };
+  const edit = P.checkEdit(ctx, { path: 'Wiki/test/raw/Source.md', old_text: 'x', new_text: 'y' });
+  assert.equal(edit.reason, 'refused: agent write');
+  const create = P.checkCreate(ctx, { path: 'Wiki/test/raw/New.md', content: 'y' });
+  assert.equal(create.reason, 'refused: agent write');
+  assert.equal(vault.readCount, 0);
+});

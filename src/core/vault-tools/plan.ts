@@ -6,9 +6,9 @@
 // …", so the model never takes it for the user's answer.
 // Logs sizes and paths only, never note text.
 
-import { argsObject, checkScoped, checkWritableScoped, scopeOf, type VaultToolContext } from './context';
+import { agentSuffix, argsObject, checkScoped, checkWritableScoped, scopeOf, type VaultToolContext } from './context';
 import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink } from './note-ref';
-import { ASK_WHERE, ASK_WHERE_NAMED, checkPath, listedFolders } from './scope';
+import { ASK_WHERE, ASK_WHERE_NAMED, agentReadRefusal, checkPath, listedFolders } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { isNotePath, noteLink } from '../notes/note-identity';
 import { refusal, refused, scopeRefused, type ToolFailure } from './results';
@@ -97,7 +97,7 @@ function fromToolFailure(result: PluginToolResult): { ok: false; feedback: strin
  * Added here, not in `checkPath`: the read tools' refusals keep their text, and so do refusals of a bad path.
  */
 function askBeforeElsewhere(result: ToolFailure): ToolFailure {
-  if (result.reason !== 'refused: allowed' && result.reason !== 'refused: kinetic folder') return result;
+  if (result.reason !== 'refused: allowed' && result.reason !== 'refused: kinetic folder' && result.reason !== 'refused: agent read') return result;
   return { ...result, forModel: `${result.forModel} ${ASK_WHERE}.` };
 }
 
@@ -196,7 +196,7 @@ function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scop
   const checked = checkPath(placed.raw, 'note', scope);
   if (checked.ok) return { path: checked.path };
   // The link and the path it became, as for a refused edit link (design.md Decision 8: the line names the path).
-  const line = `Path refused (${checked.rule}): ${tool} ${placed.logName ? `${placed.logName} → ${placed.raw}` : placed.raw}`;
+  const line = `Path refused (${checked.rule}): ${tool} ${placed.logName ? `${placed.logName} → ${placed.raw}` : placed.raw}${agentSuffix(checked.rule, scope)}`;
   if (checked.rule === 'kinetic folder') ctx.log.debug(line);
   else ctx.log.warn(line);
   const folders = listedFolders(scope.allowed);
@@ -207,6 +207,18 @@ function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scop
     const message = `${placed.logName} is outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}. `
       + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${folders[0]}/${name}]]. ${ASK_WHERE_NAMED}`;
     return fromToolFailure(scopeRefused('allowed', message));
+  }
+  // The selected agent's read folders refuse a link without a folder: the same hint, with the agent's first write
+  // folder (else its first read folder), so the agent can give a link where it may create (agent-scopes, D5).
+  const agent = scope.agent;
+  const agentFolder = agent?.write?.[0] ?? agent?.read?.[0];
+  if (checked.rule === 'agent read' && agent && agentFolder !== undefined && placed.placement === 'new-note location' && placed.logName) {
+    const slash = placed.raw.lastIndexOf('/');
+    const where = slash === -1 ? 'the vault root' : `\`${placed.raw.slice(0, slash)}/\``;
+    const name = placed.raw.slice(slash + 1).replace(/\.md$/i, '');
+    const message = `${agentReadRefusal(placed.logName, agent)}. `
+      + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${agentFolder}/${name}]]. ${ASK_WHERE_NAMED}`;
+    return fromToolFailure(scopeRefused('agent read', message));
   }
   return fromToolFailure(askBeforeElsewhere(scopeRefused(checked.rule, checked.message)));
 }
@@ -233,7 +245,7 @@ export function checkCreate(ctx: VaultToolContext, rawArgs: unknown): CheckResul
       return { ok: false, feedback: 'Finding the folder for new notes failed inside the plugin. Tell the user; do not retry.', reason: 'failed inside the plugin' };
     }
     // A link naming a note outside the read scope is a refusal for its folder too (design.md D4 of writable-folders).
-    const folderRefused = placed.kind === 'names a note' && (placed.rule === 'allowed' || placed.rule === 'kinetic folder');
+    const folderRefused = placed.kind === 'names a note' && (placed.rule === 'allowed' || placed.rule === 'kinetic folder' || placed.rule === 'agent read');
     return refuse(ctx, tool, placed.logName, placed.reason, folderRefused ? `${placed.message}. ${ASK_WHERE}` : placed.message);
   }
   let path: string;

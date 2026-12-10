@@ -1,6 +1,6 @@
 # 0045. Writes have their own folder scope inside the read scope
 
-- Status: Accepted (Christoph, 2026-12-09, gate P of `writable-folders`)
+- Status: Accepted (Christoph, 2026-12-09, gate P of `writable-folders`). Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md)
 - Date: 2026-12-09
 - Capabilities: vault-tools, plugin-settings; constrains every later plugin write tool (V13 `vault-append-note`, move, frontmatter) and per-agent scopes (A9 `agent-scopes`)
 - Amends: [ADR 0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) Decision 2. Builds on [ADR 0042](0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md). Change: `writable-folders`.

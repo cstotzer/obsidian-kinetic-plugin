@@ -278,3 +278,13 @@ test('fnv1a: the same text the same hash, a changed text another', () => {
   assert.notEqual(fnv1a('abc'), fnv1a('abd'));
   assert.equal(fnv1a(''), 0x811c9dc5);
 });
+
+test('a wrong Kinetic field: one warn line per version with path, reason and field, no value; not in agents() (agent-scopes 1.3)', async () => {
+  const ctx = setup({ notes: { 'Kinetic/agents/W.md': note(`${GOOD}\nkinetic-write: 3`) } });
+  await load(ctx);
+  ctx.watch.deliver([{ event: 'modify', path: 'Kinetic/agents/W.md' }]);
+  await ctx.registry.settled();
+  assert.deepEqual(ctx.registry.agents(), []);
+  assert.deepEqual(ctx.lines('warn'), ['Agent note is invalid {"path":"Kinetic/agents/W.md","reason":"bad-folder-field","field":"kinetic-write"}']);
+  assert.ok(ctx.entries.filter((e) => e.level === 'warn').every((e) => e.source === 'custom-agents'));
+});

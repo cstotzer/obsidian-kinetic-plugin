@@ -108,3 +108,64 @@ test('the Notes Explorer: the prompt ends with the chat\'s note-link guidance, a
   assert.ok(agent.prompt.length > CHAT_NOTE_LINKS_INSTRUCTION.length, 'the prompt has its own text before the guidance');
   assert.match(agent.description, /notes/i);
 });
+
+test('canReadNote: a note outside "Allowed folders" is not readable (agent-scopes 1.1)', () => {
+  const { logger } = recordingLogger();
+  const vault = fakeVault({ notes: { 'Wiki/test/a.md': 'x', 'Projects/b.md': 'y' } });
+  const service = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: true, vaultToolsFolders: ['Wiki'] }) });
+  assert.equal(service.canReadNote('Wiki/test/a.md'), true);
+  assert.equal(service.canReadNote('Projects/b.md'), false);
+});
+
+// ── Tools per selected agent (agent-scopes 2.3) ──────────────────────────────
+
+function agentService(settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [] }) {
+  const { logger, entries } = recordingLogger();
+  const vault = fakeVault({ notes: { 'Wiki/a.md': 'secret text', 'Projects/b.md': 'other text' } });
+  const service = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings });
+  return { service, settings, entries };
+}
+const readerOf = (service, agent) => service.tools(agent).find((t) => t.name === 'vault_read_note');
+const readNoteAs = (service, agent, path) => readerOf(service, agent).handler({ path }, { toolCallId: 'c' });
+
+test('tools(agent): two agents get their own refusals; "Chat" and agents without folders get the shared objects', async () => {
+  const { service } = agentService();
+  const wiki = { name: 'wiki', read: ['Wiki'], write: null };
+  const projects = { name: 'projects', read: ['Projects'], write: null };
+  assert.match((await readNoteAs(service, wiki, 'Projects/b.md')).forModel, /agent `wiki` reads: `Wiki`/);
+  assert.match((await readNoteAs(service, projects, 'Wiki/a.md')).forModel, /agent `projects` reads: `Projects`/);
+  const shared = service.tools();
+  for (const agent of [undefined, { name: 'plain', read: null, write: null }, { name: 'empty', read: [], write: [] }]) {
+    service.tools(agent).forEach((tool, i) => assert.equal(tool, shared[i], `${agent?.name}`));
+  }
+  assert.notEqual(readerOf(service, wiki), shared[0]);
+});
+
+test('tools(agent): a setting change applies to the next call on the same set; canReadNote ignores the agent', async () => {
+  const { service, settings } = agentService({ vaultWriteToolsEnabled: true, vaultToolsFolders: ['Wiki'] });
+  const reader = readerOf(service, { name: 'wiki', read: ['Wiki', 'Projects'], write: null });
+  const read = (path) => reader.handler({ path }, { toolCallId: 'c' });
+  assert.equal((await read('Projects/b.md')).reason, 'refused: allowed');
+  settings.vaultToolsFolders = ['Wiki', 'Projects'];
+  assert.equal((await read('Projects/b.md')).ok, true);
+  assert.equal(service.canReadNote('Projects/b.md'), true);
+});
+
+test('tools(agent): log lines are exact and hold no note text; ignored entries are logged once per changed result', async () => {
+  const { service, settings, entries } = agentService({ vaultWriteToolsEnabled: true, vaultToolsFolders: ['Wiki'] });
+  const reader = readerOf(service, { name: 'wiki', read: ['Wiki', 'Archive'], write: null });
+  const read = (path) => reader.handler({ path }, { toolCallId: 'c' });
+  await read('Wiki/a.md');
+  await read('Wiki/a.md');
+  const ignored = () => entries.filter((e) => e.text.startsWith('Agent folders ignored'));
+  assert.deepEqual(ignored().map((e) => [e.source, e.level, e.text]), [['vault-tools', 'debug', 'Agent folders ignored {"agent":"wiki","field":"kinetic-read","entry":"Archive","reason":"outside the allowed folders"}']]);
+  settings.vaultToolsFolders = ['Archive'];
+  await read('Wiki/a.md');
+  assert.equal(ignored().length, 2, 'now Wiki is ignored too: a changed result');
+  settings.vaultToolsFolders = ['Wiki', 'Projects'];
+  entries.length = 0;
+  await read('Projects/b.md');
+  const warn = entries.filter((e) => e.level === 'warn');
+  assert.deepEqual(warn.map((e) => [e.source, e.text]), [['vault-tools', 'Path refused (agent read): vault_read_note Projects/b.md (agent wiki)']]);
+  assert.doesNotMatch(entries.map((e) => e.text).join('\n'), /secret text|other text/);
+});
