@@ -291,14 +291,14 @@ test('writable: every entry ignored means nothing is writable, with its own mess
   const refused = checkWritable('Wiki/test/pages/Topic.md', w);
   assert.equal(refused.ok, false);
   assert.equal(refused.rule, 'writable');
-  assert.equal(refused.message, 'no folder is writable: every entry in "Writable folders" is ignored, so nothing was written');
+  assert.equal(refused.message, 'no folder is writable: every entry in "Writable folders" is ignored, so nothing was written. Do not create or change another note instead; tell the user and ask where it should go');
 });
 
 test('writable: the refusal names the note as a link, says it stays readable, lists the folders in inline code and holds no .md', () => {
   const w = writableOf(['Wiki/test/pages', 'Wiki/test/meta'], ['Wiki/test']);
   const refused = checkWritable('Wiki/test/raw/Source.md', w);
   assert.equal(refused.message,
-    '[[Wiki/test/raw/Source]] is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: `Wiki/test/pages`, `Wiki/test/meta`');
+    '[[Wiki/test/raw/Source]] is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: `Wiki/test/pages`, `Wiki/test/meta`. Do not create or change another note instead; tell the user and ask where it should go');
   assert.ok(!refused.message.includes('.md'), refused.message);
 });
 

@@ -8,7 +8,7 @@
 
 import { argsObject, checkScoped, checkWritableScoped, scopeOf, type VaultToolContext } from './context';
 import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink } from './note-ref';
-import { checkPath, listedFolders } from './scope';
+import { ASK_WHERE, ASK_WHERE_NAMED, checkPath, listedFolders } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { isNotePath, noteLink } from '../notes/note-identity';
 import { refusal, refused, scopeRefused, type ToolFailure } from './results';
@@ -92,6 +92,15 @@ function fromToolFailure(result: PluginToolResult): { ok: false; feedback: strin
   return result.ok ? { ok: false, feedback: refusal('the call could not be checked'), reason: 'invalid arguments' } : { ok: false, feedback: result.forModel, reason: result.reason };
 }
 
+/**
+ * A write the read scope refuses for its folder also says not to write elsewhere (design.md D4 of writable-folders).
+ * Added here, not in `checkPath`: the read tools' refusals keep their text, and so do refusals of a bad path.
+ */
+function askBeforeElsewhere(result: ToolFailure): ToolFailure {
+  if (result.reason !== 'refused: allowed' && result.reason !== 'refused: kinetic folder') return result;
+  return { ...result, forModel: `${result.forModel} ${ASK_WHERE}.` };
+}
+
 /** A refusal with its warn line; `reason` is the log's and the row's short reason. */
 export function refuseWrite(ctx: VaultToolContext, tool: WriteToolName, path: string, reason: string, text: string): ToolFailure {
   ctx.log.warn(`Write refused (${reason}): ${tool} ${path}`);
@@ -163,7 +172,7 @@ export function checkEdit(ctx: VaultToolContext, rawArgs: unknown): CheckResult<
         `no note found for ${checked.written}. Use vault_search_notes to find it, or vault_create_note for a new note`);
     }
     if (checked.kind === 'invalid') return invalid(ctx, tool, args.path, 'a link needs a note name, e.g. `[[Plan]]`');
-    return fromToolFailure(checked.result);
+    return fromToolFailure(askBeforeElsewhere(checked.result));
   }
   const path = checked.path;
   // The write scope decides after the read scope and before the note is looked at (ADR 0045).
@@ -196,10 +205,10 @@ function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scop
     const where = slash === -1 ? 'the vault root' : `\`${placed.raw.slice(0, slash)}/\``;
     const name = placed.raw.slice(slash + 1).replace(/\.md$/i, '');
     const message = `${placed.logName} is outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}. `
-      + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${folders[0]}/${name}]]`;
+      + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${folders[0]}/${name}]]. ${ASK_WHERE_NAMED}`;
     return fromToolFailure(scopeRefused('allowed', message));
   }
-  return fromToolFailure(scopeRefused(checked.rule, checked.message));
+  return fromToolFailure(askBeforeElsewhere(scopeRefused(checked.rule, checked.message)));
 }
 
 /**
@@ -228,7 +237,7 @@ export function checkCreate(ctx: VaultToolContext, rawArgs: unknown): CheckResul
   let path: string;
   if (placed.placement === 'path') {
     const checked = checkScoped(ctx, scope, tool, args.path, 'note');
-    if (!checked.ok) return fromToolFailure(checked.result);
+    if (!checked.ok) return fromToolFailure(askBeforeElsewhere(checked.result));
     path = checked.path;
     const writable = checkWritableScoped(ctx, scope, tool, path);
     if (!writable.ok) return fromToolFailure(writable.result);

@@ -58,6 +58,11 @@ export type ScopeResult =
   /** `message`: the reason for the model, as a clause (no capital, no full stop); `refusal()` makes it a sentence. */
   | { ok: false; rule: ScopeRule; message: string };
 
+/** Ends a write refused for its folder, so the agent does not put the note elsewhere (writable-folders, design.md D4). */
+export const ASK_WHERE = 'Do not create or change another note instead; tell the user and ask where it should go';
+/** The same after a create-from-link hint, which does ask for another link: only a folder the user did not name is ruled out. */
+export const ASK_WHERE_NAMED = 'If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go';
+
 const TRASH = '.trash';
 
 /** The Kinetic folder rule's refusal, as a clause (design.md Q3). */
@@ -176,13 +181,13 @@ export function checkWritable(path: string, writable: WritableFolders): { ok: tr
   const { folders } = writable;
   if (folders === null) return { ok: true };
   if (folders.length === 0) {
-    return { ok: false, rule: 'writable', message: 'no folder is writable: every entry in "Writable folders" is ignored, so nothing was written' };
+    return { ok: false, rule: 'writable', message: `no folder is writable: every entry in "Writable folders" is ignored, so nothing was written. ${ASK_WHERE}` };
   }
   if (folders.some((folder) => isWithin(path, folder))) return { ok: true };
   return {
     ok: false,
     rule: 'writable',
-    message: `${noteLink(path)} is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: ${folders.map((f) => `\`${f}\``).join(', ')}`,
+    message: `${noteLink(path)} is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: ${folders.map((f) => `\`${f}\``).join(', ')}. ${ASK_WHERE}`,
   };
 }
 

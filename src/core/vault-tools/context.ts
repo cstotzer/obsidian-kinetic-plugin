@@ -5,7 +5,7 @@
 import type { Log } from '../diagnostics/logger';
 import type { VaultPort } from '../ports/vault';
 import type { PluginToolResult } from '../ports/copilot-runtime';
-import { checkPath, checkWritable, effectiveFolders, effectiveWritableFolders, type ScopeContext, type ScopeResult, type WritableFolders } from './scope';
+import { ASK_WHERE_NAMED, checkPath, checkWritable, effectiveFolders, effectiveWritableFolders, type ScopeContext, type ScopeResult, type WritableFolders } from './scope';
 import type { NewNotePlacement } from './note-ref';
 import { NOTE_CHANGES_OFF, scopeRefused, type ToolFailure } from './results';
 import type { VaultToolsSettings } from './settings';
@@ -58,7 +58,7 @@ export function checkWritableScoped(
     const where = slash === -1 ? 'the vault root' : `\`${path.slice(0, slash)}/\``;
     const name = path.slice(slash + 1).replace(/\.md$/i, '');
     const message = `${options.link} is outside the folders the user lets agents change: ${folders.map((f) => `\`${f}\``).join(', ')}. `
-      + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${folders[0]}/${name}]]`;
+      + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${folders[0]}/${name}]]. ${ASK_WHERE_NAMED}`;
     return { ok: false, result: scopeRefused('writable', message) };
   }
   return { ok: false, result: scopeRefused('writable', checked.message) };
