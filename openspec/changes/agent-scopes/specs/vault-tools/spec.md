@@ -65,6 +65,6 @@ A sub-agent that a chat agent starts SHALL get the same vault tools, with the sa
 - **THEN** the call is refused with "refused: writable", the note is unchanged, and the Changed notes block does not list it
 
 #### Scenario: A sub-agent of a selected agent
-- **GIVEN** "Agents can change notes" is on, the global folders are empty, `wiki-curator` with `kinetic-read: [Wiki/test]` and `kinetic-write: [Wiki/test/pages]` is selected, and it started a note agent with the write tools by delegation
+- **GIVEN** "Agents can change notes" is on, the global folders are empty, `wiki-curator` with `tools: [read, edit, agent]`, `kinetic-read: [Wiki/test]` and `kinetic-write: [Wiki/test/pages]` is selected, and it started a note agent with the write tools by delegation
 - **WHEN** the delegated agent edits `Wiki/test/raw/Source.md`
 - **THEN** the call is refused with "refused: agent write" and names `wiki-curator`'s write folders

@@ -1,9 +1,9 @@
 # 0046. A selected agent's folders and tools narrow the session's scope
 
-- Status: Proposed (gate P of `agent-scopes`)
+- Status: Accepted by Christoph on 2026-12-10, gate P of `agent-scopes`: "yes" (18:14:45Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5T5tRS7ZooT6VA9EVt33XFU`) to "Accept ADR 0046 with that change?", the change being his Q4 answer "a'" (follow Copilot: the agent's mapped list is exact)
 - Date: 2026-12-10
 - Capabilities: custom-agents, vault-tools, tool-permissions; constrains A10 `agent-search-scopes`, A11 `agent-runs` and every later vault tool
-- Amends: [ADR 0043](0043-agent-notes-format-validity-and-tool-names.md) (fields of an agent note) and [ADR 0045](0045-writes-have-their-own-folder-scope-inside-the-read-scope.md) Decision 5 (per-agent narrowing). Builds on [ADR 0012](0012-settings-sections-and-change-events.md), [ADR 0041](0041-chat-denies-tools-the-plugin-does-not-know.md), [ADR 0042](0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md), [ADR 0044](0044-a-conversation-has-one-selected-agent-switching-restarts-its-session.md). Change: `agent-scopes`.
+- Amends: [ADR 0043](0043-agent-notes-format-validity-and-tool-names.md) (fields of an agent note; the tool map gains `agent` / `custom-agent` and `todo`) and [ADR 0045](0045-writes-have-their-own-folder-scope-inside-the-read-scope.md) Decision 5 (per-agent narrowing). Builds on [ADR 0012](0012-settings-sections-and-change-events.md), [ADR 0041](0041-chat-denies-tools-the-plugin-does-not-know.md), [ADR 0042](0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md), [ADR 0044](0044-a-conversation-has-one-selected-agent-switching-restarts-its-session.md). Change: `agent-scopes`.
 
 ## Context
 
@@ -15,7 +15,7 @@ Since `writable-folders` the read and write folders are global, and since `agent
 2. **Only narrowing.** A selected agent's folders are intersected with the global scopes ("Allowed folders", the Kinetic-folder rule, "Writable folders"); a `kinetic-write` entry must also lie in the agent's read folders. A wider entry is ignored with its reason, never clipped; a field whose every entry is ignored allows nothing (fail closed). Nothing an agent note says can open a folder the settings do not.
 3. **Bound to the session, checked per call.** The session takes the selected agent's entries when it is created or resumed (a switch restarts it, ADR 0044); the intersection with the live settings is computed on every call (ADR 0012), in the same core scope functions as the global checks. A new vault tool checks the session's scope, never the global settings directly.
 4. **The session's sub-agents share it.** The Notes Explorer and note agents reached by delegation run with the selected agent's folders and tools; "Chat" and agents delegated from it keep the global scope. Context the user attaches stays on the global read scope.
-5. **The agent's tool list is a limit too.** While a note agent is selected, the pre-tool hook denies a tool outside its mapped list (after the chat filter and ADR 0041), except the CLI's todo tool. The decision lives in core; the SDK adapter maps it.
+5. **The agent's tool list is a limit too.** While a note agent is selected, the pre-tool hook denies a tool outside its mapped list (after the chat filter and ADR 0041). The list is exact, as in Copilot's agent files: no tool is always on, and the sub-agents the selected agent starts are limited to the same list. The tool map gains Copilot's `agent` / `custom-agent` (the sub-agent tools) and `todo` (the CLI's todo tool). The decision lives in core; the SDK adapter maps it.
 
 ## Alternatives considered
 
@@ -27,5 +27,5 @@ Since `writable-folders` the read and write folders are global, and since `agent
 ## Consequences
 
 - A10 `agent-search-scopes` combines `kinetic-search` with the read folders under the same rules; A11 `agent-runs` uses the same session binding without a chat.
-- A selected agent that needs `sql`, `task` or another built-in lists it; it gets no MCP tool, since the tool map drops MCP names.
+- A selected agent that needs a built-in lists it: one that needs delegation lists `agent` (or `task`), one that should keep the chat's todo list lists `todo`; without `todo` the todo list stays empty in that conversation. It gets no MCP tool, since the tool map drops MCP names (a later change).
 - Every later vault tool must use the session's scope functions; one that reads the settings directly is a bug.

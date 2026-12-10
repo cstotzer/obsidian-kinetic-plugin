@@ -57,7 +57,7 @@ While a note agent is a conversation's selected agent, its folders SHALL narrow 
 - **THEN** the read succeeds
 
 #### Scenario: The Notes Explorer of a selected agent
-- **GIVEN** `wiki-curator` with `kinetic-read: [Wiki/test]` is selected and the user allowed a sub-agent start
+- **GIVEN** `wiki-curator` with `tools: [read, agent]` and `kinetic-read: [Wiki/test]` is selected and the user allowed a sub-agent start
 - **WHEN** the Notes Explorer reads `Projects/Plan.md`
 - **THEN** the read is refused as outside the agent's read folders
 
@@ -73,8 +73,8 @@ While a note agent is a conversation's selected agent, its folders SHALL narrow 
 
 #### Scenario: An edited agent note reaches the next session
 - **GIVEN** a conversation with `wiki-curator` selected and its session open
-- **WHEN** the user changes the note's `kinetic-write` and goes on in the same session
-- **THEN** the session keeps the entries it started with, and the next created or resumed session takes the new ones
+- **WHEN** the user changes the note's `kinetic-write` and a session is next created or resumed for the conversation
+- **THEN** that session takes the new entries
 
 #### Scenario: The session lines count the folders
 - **GIVEN** "Log level" is debug
@@ -180,8 +180,41 @@ An agent note SHALL be invalid, and never passed to Copilot, when its frontmatte
 - **WHEN** the agents are read
 - **THEN** the note is invalid, and its reason says the frontmatter could not be read
 
+### Requirement: Copilot tool names map to tools the chat can run
+An agent's `tools` SHALL be mapped: `read` and `view` to the vault read and list tools, `search` to the vault search tool, `edit` to the vault create and edit tools, `web` and `fetch` to `web_fetch`, `agent` and `custom-agent` to the sub-agent tools, `todo` to the CLI's todo tool. Vault tool names and names the chat filter offers SHALL be kept; every other name SHALL be dropped with a warning. An agent SHALL never get a tool its session does not offer.
+
+#### Scenario: Mapped, kept and dropped names
+- **GIVEN** a note with `tools: [read, edit, web_fetch, execute, github/*]`
+- **WHEN** the agents are read
+- **THEN** the agent's tools are `vault_read_note`, `vault_list_folder`, `vault_create_note`, `vault_edit_note` and `web_fetch`
+- **AND** one warning per dropped name names the note and `execute`, then `github/*`
+
+#### Scenario: `agent` maps to the sub-agent tools
+- **GIVEN** a note with `tools: [read, agent]`
+- **WHEN** the agents are read
+- **THEN** the agent's tools are `vault_read_note`, `vault_list_folder`, `task`, `list_agents`, `read_agent` and `write_agent`, and no warning names `agent`
+
+#### Scenario: `todo` maps to the CLI's todo tool
+- **GIVEN** a note with `tools: [todo]`
+- **WHEN** the agents are read
+- **THEN** the agent's tools are the CLI's todo tool `sql`, and no warning names `todo`
+
+#### Scenario: Note changes off
+- **GIVEN** "Agents can change notes" is off and a valid note with `tools: [read, edit]`
+- **WHEN** a chat session is created
+- **THEN** the agent gets only `vault_read_note` and `vault_list_folder`
+
+#### Scenario: A mapped tool is never denied as unknown
+- **WHEN** a note agent started through the `task` card calls one of its mapped tools
+- **THEN** the call is not denied as a tool the plugin does not know
+
+#### Scenario: The list never widens the chat filter
+- **GIVEN** a note with `tools: [view, bash, shell]`
+- **WHEN** the agent is started and asked to run a shell command
+- **THEN** no shell or file built-in starts
+
 ### Requirement: The Agents section lists the agent notes
-The "Agents" section SHALL list the agent notes of `<Kinetic folder>/agents/` as a new chat session would get them, read again each time the section is shown: each valid agent as a link with its name, tools, model, read and write folders and ignored folder entries with their reasons, each invalid note as a link with its reason. It SHALL say that an agent's folders apply while it is selected. A missing agents folder SHALL show as one line, not as an error. The section SHALL store no setting.
+The "Agents" section SHALL list the agent notes of `<Kinetic folder>/agents/` as a new chat session would get them, read again each time the section is shown: each valid agent as a link with its name, tools, model, folders and ignored folder entries with their reasons, each invalid note as a link with its reason. It SHALL say that a selected agent gets its folders and exactly its listed tools. A missing agents folder SHALL show as one line, not as an error. The section SHALL store no setting.
 
 #### Scenario: Valid and invalid notes
 - **GIVEN** a valid `Kinetic/agents/Researcher.agent.md` with `tools: [read, search]` and `model: gpt-5`, `Kinetic/agents/Draft.md` without `tools`, and `Kinetic/agents/Broken.md` whose frontmatter cannot be read
@@ -193,7 +226,7 @@ The "Agents" section SHALL list the agent notes of `<Kinetic folder>/agents/` as
 - **GIVEN** a valid agent with `kinetic-read: [Wiki/test]` and `kinetic-write: [Wiki/test/pages]`, and a valid agent without either field
 - **WHEN** the user opens the settings tab
 - **THEN** the first agent shows read `Wiki/test` and write `Wiki/test/pages`, the second shows "all allowed folders" and "all writable folders"
-- **AND** the section says that an agent's folders apply while it is the conversation's selected agent
+- **AND** the section says that an agent's folders apply while it is the conversation's selected agent, and that it then gets exactly the tools it lists
 
 #### Scenario: Ignored folder entries
 - **GIVEN** "Allowed folders" holds `Wiki/test` and a valid agent's `kinetic-read` holds `Wiki/test` and `Archive`

@@ -13,9 +13,9 @@ The wiki setup has agents with different jobs on one vault: a `wiki-curator` tha
 - A read, listing, search hit or write outside the agent's folders is refused like today's scope refusals (search leaves such notes out), writes nothing, names the agent and its folders, says the folders can be changed in the agent note, and for a write ends with "do not write elsewhere, ask the user" (ADR 0045).
 - Context the user attaches (the `@` picker, the open-note chip) keeps the global read scope: the user's own pick is the user's decision.
 - The Agents settings section lists each valid agent's read and write folders (or "all allowed folders" / "all writable folders"), ignored entries with their reasons, a warning when every entry of a field is ignored, and a line that the folders apply while the agent is selected.
-- The pre-tool hook denies a selected agent's call to a tool outside its own mapped tool list, with a denial naming the agent (fixes the `sql` known gap).
+- The pre-tool hook denies a selected agent's call to a tool outside its own mapped tool list, with a denial naming the agent (fixes the `sql` known gap). The list is exact, as in Copilot: no tool is always on, and the sub-agents a selected agent starts are limited to the same list. The tool map gains Copilot's `agent` / `custom-agent` (the sub-agent tools) and `todo` (the CLI's todo tool), so an agent can list delegation and the todo list.
 - Log lines name agents, rules, tools and paths, never note text.
-- ADR 0046 (Proposed): a selected agent's folders and tools narrow the session's scope, never widen it; Kinetic fields in agent notes take the `kinetic-` prefix. Amends ADR 0043 and ADR 0045.
+- ADR 0046 (Accepted by Christoph at gate P, 2026-12-10): a selected agent's folders and tools narrow the session's scope, never widen it; Kinetic fields in agent notes take the `kinetic-` prefix. Amends ADR 0043 and ADR 0045.
 
 No new setting, no migration, no new library.
 
@@ -27,7 +27,7 @@ None.
 
 ### Modified Capabilities
 
-- `custom-agents`: the Kinetic fields `kinetic-read` and `kinetic-write` in agent notes; a new invalid reason for a field with the wrong type; a selected agent's folders narrow the session's scope; the Agents section shows each agent's folders and ignored entries; logging of the new reason and the session's folder counts.
+- `custom-agents`: the Kinetic fields `kinetic-read` and `kinetic-write` in agent notes; a new invalid reason for a field with the wrong type; the tool-map aliases `agent`, `custom-agent` and `todo`; a selected agent's folders narrow the session's scope; the Agents section shows each agent's folders and ignored entries; logging of the new reason and the session's folder counts.
 - `vault-tools`: reads, listings, searches and writes check the selected agent's folders after the global ones and are refused naming the agent; sub-agents run with the selected agent's folders.
 - `tool-permissions`: a selected note agent cannot call a tool outside its own tool list.
 
@@ -53,7 +53,7 @@ Settings (`plugin-settings`): no setting is added or changed. Log output (`diagn
 ## Impact
 
 - `src/core/custom-agents/` (`agent-note.ts`, `validity.ts`, `registry.ts`, `settings.ts`): the fields, the reason, the entries on a valid agent, the texts.
-- `src/core/vault-tools/` (`scope.ts`, `context.ts`, `service.ts`, `read-tools.ts`, `search.ts`, `plan.ts`): the agent scope, its check and refusals, tools built per session.
+- `src/core/vault-tools/` (`scope.ts`, `context.ts`, `service.ts`, `read-tools.ts`, `search.ts`, `plan.ts`, `agent-tool-map.ts`): the agent scope, its check and refusals, tools built per session, the new tool-map aliases.
 - `src/core/chat-session/session-manager.ts`: the session's tools take the selected agent's entries; the session lines add folder counts.
 - `src/core/permissions/` (new `agent-tools.ts`) and `src/adapters/sdk/permissions.ts`, `copilot-runtime.ts`: the tool-list check and its mapping in the hook; `src/core/ports/copilot-runtime.ts` (`SessionOptions`).
 - `src/ui/settings/agents-section.ts`, `src/ui/settings/context.ts`, `src/main.ts`, `styles.css` (one `kinetic-` class).
