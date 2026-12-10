@@ -12,7 +12,7 @@ Later changes build on this: A9 `agent-scopes` narrows the read and write folder
 - It narrows where the write tools (`vault_create_note`, `vault_edit_note`) create and edit notes. The read tools keep "Allowed folders". **Empty means the same as "Allowed folders"**, so existing setups behave exactly as before.
 - **"Agents can change notes" stays the one on/off switch** for writes (ADR 0037). "Writable folders" only narrows while it is on.
 - An entry is checked like an "Allowed folders" entry (absolute, `..`, the config folder, `.trash`: ignored with the reason). An entry **outside the allowed folders** is ignored with the reason "outside the allowed folders". An entry in the Kinetic folder counts only where "Allowed folders" opens that part. The ignored entries are listed under the field, live while the user types in either field. If every entry is ignored, **no note is writable** (fail closed) and a warning shows under the field.
-- A create or edit outside the writable folders is **refused** ("Not a user decision", block row "refused: writable"), writes nothing, tells the agent which folders it may write, and tells it not to write the note in another folder instead but to tell the user and ask where it should go. A create from a link without a folder that lands outside them also suggests a link inside the first writable folder, unless the user named another folder. The refusal is logged at warn with the rule, the tool and the path, never note content.
+- A create or edit outside the writable folders is **refused** ("Not a user decision", block row "refused: writable"), writes nothing, tells the agent which folders it may write, and tells it not to write the note in another folder instead but to tell the user and ask where it should go. A create from a link without a folder that lands outside them also suggests a link inside the first writable folder, unless the user named another folder. A write refused because the note is outside "Allowed folders" or in the Kinetic folder gets the same instruction; read refusals are unchanged. The refusal is logged at warn with the rule, the tool and the path, never note content.
 - **Sub-agents** (note agents reached by delegation; the Notes Explorer only reads) use the session's write scope. A change applies from the next tool call.
 - **ADR 0045** (Proposed): writes have their own folder scope inside the read scope. It amends ADR 0037 Decision 2.
 
@@ -35,7 +35,7 @@ None.
 
 ### Modified Capabilities
 
-- `vault-tools`: ADDED "The user limits note changes to writable folders" and "A write outside the writable folders is refused and names them"; MODIFIED "Sub-agents use the vault tools like the agent that started them" (same write scope), "Vault writes are logged without note content" (the write-scope refusal), "Decline does not depend on the scope or the note-changes setting" (names "Writable folders").
+- `vault-tools`: ADDED "The user limits note changes to writable folders", "A write outside the writable folders is refused and names them" and "A write refused for its folder tells the agent to ask the user"; MODIFIED "Sub-agents use the vault tools like the agent that started them" (same write scope), "Vault writes are logged without note content" (the write-scope refusal), "Decline does not depend on the scope or the note-changes setting" (names "Writable folders").
 - `plugin-settings`: MODIFIED "The settings tab has one section per capability, in a fixed order" ("Writable folders" is under "Vault tools").
 
 ## Known gaps

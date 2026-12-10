@@ -81,6 +81,25 @@ A create or edit on a note inside the allowed folders but outside the writable f
 - **WHEN** the agent edits `Projects/Plan.md`
 - **THEN** the call is refused with "refused: allowed", as outside the folders the user allows
 
+### Requirement: A write refused for its folder tells the agent to ask the user
+When a create or edit is refused because the note is outside "Allowed folders" or in the Kinetic folder, the message SHALL also tell the agent not to write elsewhere instead but to ask the user. A read refused for the same reasons SHALL keep its message unchanged.
+
+#### Scenario: An edit outside the allowed folders
+- **GIVEN** "Allowed folders" holds `Wiki` and "Agents can change notes" is on
+- **WHEN** the agent edits `Archive/Plan.md`
+- **THEN** the call is refused with "refused: allowed" and nothing is written
+- **AND** the message tells the agent not to create or change another note instead, but to tell the user and ask where the change should go
+
+#### Scenario: A create in the Kinetic folder
+- **GIVEN** "Kinetic folder" is `Kinetic`, "Allowed folders" does not open it, and "Agents can change notes" is on
+- **WHEN** the agent creates `Kinetic/agents/Helper.md`
+- **THEN** the call is refused with "refused: kinetic folder", nothing is written, and the message tells the agent not to write elsewhere instead but to ask the user
+
+#### Scenario: A read outside the allowed folders is unchanged
+- **GIVEN** "Allowed folders" holds `Wiki`
+- **WHEN** the agent reads `Archive/Plan.md`
+- **THEN** the call is refused with "refused: allowed" and the message does not tell the agent to ask the user
+
 ## MODIFIED Requirements
 
 ### Requirement: Sub-agents use the vault tools like the agent that started them
