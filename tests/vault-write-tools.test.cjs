@@ -802,6 +802,18 @@ test('agent write: a link without a folder gets the hint with the agent\'s first
   assert.equal(result.forModel, `${PREFIX}[[Idea]] is outside the folders the agent \`wiki-curator\` changes: \`Wiki/test/pages\`. New notes without a folder go to \`Wiki/test/\`; give a link with a folder inside them, e.g. [[Wiki/test/pages/Idea]]. If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go.`);
 });
 
+test('agent read: a link without a folder placed outside the read folders gets the hint with the agent\'s first write folder', async () => {
+  const t = asAgent(setup({ notes: wikiNotes() }));
+  const result = await create(t, { path: '[[Idea]]', content: 'x' });
+  assert.equal(result.reason, 'refused: agent read');
+  assert.equal(result.forModel, `${PREFIX}[[Idea]] is outside the folders the agent \`wiki-curator\` reads: \`Wiki/test\`. The user can change them in the agent note's \`kinetic-read\`. New notes without a folder go to the vault root; give a link with a folder inside them, e.g. [[Wiki/test/pages/Idea]]. If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go.`);
+  assert.equal(t.vault.writes.length, 0);
+  // Without write folders the hint names the first read folder.
+  const reader = asAgent(setup({ notes: wikiNotes() }), { name: 'wiki-curator', read: ['Wiki/test'], write: null });
+  assert.match((await create(reader, { path: '[[Idea]]', content: 'x' })).forModel, /e\.g\. \[\[Wiki\/test\/Idea\]\]/);
+  assert.ok(t.entries.some((e) => e.level === 'warn' && e.text === 'Path refused (agent read): vault_create_note [[Idea]] → Idea.md (agent wiki-curator)'), t.logText());
+});
+
 test('agent read: a write outside the read folders says to ask the user', async () => {
   const t = asAgent(setup({ notes: wikiNotes() }));
   for (const result of [

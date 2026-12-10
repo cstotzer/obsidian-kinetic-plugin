@@ -8,7 +8,7 @@
 
 import { agentSuffix, argsObject, checkScoped, checkWritableScoped, scopeOf, type VaultToolContext } from './context';
 import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink } from './note-ref';
-import { ASK_WHERE, ASK_WHERE_NAMED, checkPath, listedFolders } from './scope';
+import { ASK_WHERE, ASK_WHERE_NAMED, agentReadRefusal, checkPath, listedFolders } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { isNotePath, noteLink } from '../notes/note-identity';
 import { refusal, refused, scopeRefused, type ToolFailure } from './results';
@@ -207,6 +207,18 @@ function createScopeRefusal(ctx: VaultToolContext, scope: ReturnType<typeof scop
     const message = `${placed.logName} is outside the folders the user allows: ${folders.map((f) => `\`${f}\``).join(', ')}. `
       + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${folders[0]}/${name}]]. ${ASK_WHERE_NAMED}`;
     return fromToolFailure(scopeRefused('allowed', message));
+  }
+  // The selected agent's read folders refuse a link without a folder: the same hint, with the agent's first write
+  // folder (else its first read folder), so the agent can give a link where it may create (agent-scopes, D5).
+  const agent = scope.agent;
+  const agentFolder = agent?.write?.[0] ?? agent?.read?.[0];
+  if (checked.rule === 'agent read' && agent && agentFolder !== undefined && placed.placement === 'new-note location' && placed.logName) {
+    const slash = placed.raw.lastIndexOf('/');
+    const where = slash === -1 ? 'the vault root' : `\`${placed.raw.slice(0, slash)}/\``;
+    const name = placed.raw.slice(slash + 1).replace(/\.md$/i, '');
+    const message = `${agentReadRefusal(placed.logName, agent)}. `
+      + `New notes without a folder go to ${where}; give a link with a folder inside them, e.g. [[${agentFolder}/${name}]]. ${ASK_WHERE_NAMED}`;
+    return fromToolFailure(scopeRefused('agent read', message));
   }
   return fromToolFailure(askBeforeElsewhere(scopeRefused(checked.rule, checked.message)));
 }
