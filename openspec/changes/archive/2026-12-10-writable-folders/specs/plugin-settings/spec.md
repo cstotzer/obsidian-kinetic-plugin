@@ -7,7 +7,7 @@ The settings tab SHALL group the settings into one section per capability. Each 
 - **WHEN** the user opens the plugin's settings tab
 - **THEN** it shows the headings "Copilot CLI", "Chat", "Conversations", "Kinetic folder", "Agents", "Vault tools", "Editor actions" and "Diagnostics" in this order
 - **AND** the runtime status, "Use custom CLI path", the path field, "Use login shell environment" (macOS and Linux), "Extra PATH entries", "Environment variables", Reconnect and "Model catalog" are under "Copilot CLI"
-- **AND** "Default chat model" is under "Chat"
+- **AND** "Default chat model" and "Default agent", in this order, are under "Chat"
 - **AND** "Delete conversations after" is under "Conversations"
 - **AND** the "Kinetic folder" setting, the instruction notes and "New instructions note" are under "Kinetic folder"
 - **AND** the agent notes and "New agent" are under "Agents"

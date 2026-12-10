@@ -73,13 +73,13 @@ export interface WritableFolders {
   hadEntries: boolean;
 }
 export function effectiveWritableFolders(entries: readonly string[], scope: ScopeContext): WritableFolders;
-export function checkWritable(path: string, scope: ScopeContext, writable: WritableFolders):
+export function checkWritable(path: string, writable: WritableFolders):
   | { ok: true } | { ok: false; rule: 'writable'; message: string };
 ```
 
 Each trimmed, non-empty entry goes through `checkLocation` (ignored as "outside the vault", "config folder" or ".trash", exactly as in `effectiveFolders`; the root is "outside the vault"), then through `checkPath(entry, 'folder', scope)`: only `ok` with `access: 'full'` keeps it. Anything else, including a pass-through ancestor of an allowed folder and a Kinetic-folder entry that "Allowed folders" does not open, is ignored as "outside the allowed folders". Kept entries are normalized and deduplicated. `checkWritable` runs on a path that already passed the read scope: `folders === null` passes, `[]` refuses with the "nothing writable" message, otherwise the path must be within one folder. `ScopeRule` gains `'writable'`, so `scopeRefused` builds the refusal.
 
-`checkPath` and `ScopeContext` are unchanged: reads never compute the write scope. `context.ts` adds `writableOf(ctx, scope)` (reads `vaultWritableFolders` live, ADR 0012) and `checkWritableScoped(ctx, scope, tool, path, logName?)`, which logs the refusal (log points below) and returns the `ToolFailure`.
+`checkPath` and `ScopeContext` are unchanged: reads never compute the write scope. `context.ts` adds `writableOf(ctx, scope)` (reads `vaultWritableFolders` live, ADR 0012) and `checkWritableScoped(ctx, scope, tool, path, { link?, placement? })`, which logs the refusal (log points below), builds the create-from-link hint and returns the `ToolFailure`.
 
 ### D3. Where the write tools check it
 
