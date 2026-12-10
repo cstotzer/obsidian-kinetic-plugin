@@ -57,7 +57,7 @@ A skill note's frontmatter SHALL give `name`, `description`, `argument-hint`, `u
 - **THEN** the skill is valid, can be run by the user, and a warning names the note and the field
 
 ### Requirement: An invalid skill note is never passed to Copilot
-A skill note SHALL be invalid, and never passed to Copilot, when it cannot be read, its frontmatter and its fallback lines give no description, its description is longer than 1,024 characters, its name is empty, does not start with a letter or is longer than 64 characters, its name is that of a plugin `/` command, or its name is taken by a skill note earlier in code-point path order. Each invalid note SHALL keep its reason.
+A skill note SHALL be invalid, and never passed to Copilot, when it cannot be read, its frontmatter and its fallback lines give no description, its description is longer than 1,024 characters, its name is empty, does not start with a letter or is longer than 64 characters, its name is the name or alias of a plugin `/` command, or its name is taken by a skill note earlier in code-point path order. Each invalid note SHALL keep its reason.
 
 #### Scenario: No description
 - **GIVEN** `Kinetic/skills/Draft.md` with a body and no `description`
@@ -85,12 +85,24 @@ A skill note SHALL be invalid, and never passed to Copilot, when it cannot be re
 - **THEN** the note is invalid, and its reason says the name `2026-review` must start with a letter
 
 ### Requirement: Chat sessions get the valid skills and read them when used
-Each new or resumed chat session SHALL get the conversation's valid skills as name, description, argument hint and the two flags, never a path. A skill's instructions SHALL be read from its note each time Copilot asks for them, so an edit applies to the next use. When skill notes change, every open chat session SHALL get the changed list within a second; a running turn SHALL NOT be stopped. A skill that is gone SHALL give no instructions.
+Each new or resumed chat session SHALL get the conversation's valid skills as name, description, argument hint and the two flags, never a path. A skill's instructions SHALL be read from its note each time Copilot asks for them, so an edit applies to the next use. A skill that is gone SHALL give no instructions.
 
 #### Scenario: An edit applies at the next run
 - **GIVEN** a conversation that ran `/wiki-ingest` once
 - **WHEN** the user edits the body of `Kinetic/skills/Wiki ingest.md` and runs `/wiki-ingest` again
 - **THEN** the second run follows the edited body, without a restart
+
+#### Scenario: A resumed session
+- **GIVEN** a saved conversation whose last session had the skill `wiki-ingest`
+- **WHEN** the user continues it after a restart
+- **THEN** the resumed session offers `wiki-ingest` again
+
+#### Scenario: Only chat sessions
+- **WHEN** an editor action runs
+- **THEN** its session has no skills from skill notes
+
+### Requirement: Open chat sessions get changed skills
+When skill notes change, every open chat session SHALL get the changed list within a second. A session whose turn runs SHALL get it when that turn ends, before its next message is sent; the running turn SHALL NOT be stopped.
 
 #### Scenario: A skill added while a conversation is open
 - **GIVEN** an open conversation whose session is created
@@ -102,14 +114,10 @@ Each new or resumed chat session SHALL get the conversation's valid skills as na
 - **WHEN** the user deletes its note
 - **THEN** the session no longer offers `lint-links`, and a request for its instructions gets none
 
-#### Scenario: A resumed session
-- **GIVEN** a saved conversation whose last session had the skill `wiki-ingest`
-- **WHEN** the user continues it after a restart
-- **THEN** the resumed session offers `wiki-ingest` again
-
-#### Scenario: Only chat sessions
-- **WHEN** an editor action runs
-- **THEN** its session has no skills from skill notes
+#### Scenario: A skill added while a reply runs
+- **GIVEN** a reply is streaming in an open conversation
+- **WHEN** the user creates a valid `Kinetic/skills/Lint links.md` and queues `/lint-links`
+- **THEN** the reply goes on, the session gets `lint-links` when the reply ends, and the queued `/lint-links` is sent after that and runs the skill
 
 ### Requirement: The Copilot CLI's built-in skills do not reach chat sessions
 A chat session SHALL NOT offer the skills that come with the Copilot CLI; it SHALL offer only skills read from skill notes.
@@ -153,13 +161,13 @@ An agent note MAY give `kinetic-skills`: a list of skill names, or one text as o
 - **THEN** the session no longer offers `wiki-ingest`
 
 ### Requirement: The Skills section lists the skill notes
-The "Skills" section SHALL list the skill notes of `<Kinetic folder>/skills/`, updated when they change: each valid skill as a link with its name, description, argument hint and flags; each invalid note as a link with its reason; ignored fields as warnings. It SHALL say that skills run with `/name` and that a selected agent's `kinetic-skills` limits them. A missing skills folder SHALL show as one line. The section SHALL store no setting.
+The "Skills" section SHALL list the skill notes of `<Kinetic folder>/skills/`, updated when they change: each valid skill as a link with its name, description, argument hint and flags; each invalid note as a link with its reason; ignored fields as warnings. It SHALL say that skills run with `/name` and that a selected agent's `kinetic-skills` limits them. A missing skills folder SHALL show as one line, not as an error. The section SHALL store no setting.
 
 #### Scenario: Valid and invalid notes
 - **GIVEN** a valid `Kinetic/skills/Wiki ingest.md` with `user-invocable: false`, `Kinetic/skills/lint-links/SKILL.md` with `hooks`, and `Kinetic/skills/Draft.md` without description
 - **WHEN** the user opens the settings tab
 - **THEN** the section lists `Wiki ingest` with the name `wiki-ingest`, its description and "not in the / menu"
-- **AND** `SKILL` of `lint-links` with the warning that `hooks` is ignored, and `Draft` with the reason that it has no description
+- **AND** `lint-links` with the warning that `hooks` is ignored, and `Draft` with the reason that it has no description
 
 #### Scenario: A link opens the note
 - **WHEN** the user clicks a skill note's link in the section
@@ -317,7 +325,7 @@ An agent note SHALL be invalid, and never passed to Copilot, when its frontmatte
 - **THEN** the note is invalid, and its reason says that `kinetic-skills` is not a list of skill names
 
 ### Requirement: The Agents section lists the agent notes
-The "Agents" section SHALL list the agent notes of `<Kinetic folder>/agents/` as a new chat session would get them, read again each time the section is shown: each valid agent as a link with its name, tools, model, skills, folders and ignored entries with their reasons, each invalid note as a link with its reason. It SHALL say that a selected agent gets its folders, its skills and exactly its listed tools. A missing agents folder SHALL show as one line. The section SHALL store no setting.
+The "Agents" section SHALL list the agent notes of `<Kinetic folder>/agents/` as a new chat session would get them, read again each time the section is shown: each valid agent as a link with its name, tools, model, skills, folders and ignored entries with their reasons, each invalid note as a link with its reason. It SHALL say that a selected agent gets its folders and exactly its listed tools. A missing agents folder SHALL show as one line, not as an error. The section SHALL store no setting.
 
 #### Scenario: Valid and invalid notes
 - **GIVEN** a valid `Kinetic/agents/Researcher.agent.md` with `tools: [read, search]` and `model: gpt-5`, `Kinetic/agents/Draft.md` without `tools`, and `Kinetic/agents/Broken.md` whose frontmatter cannot be read

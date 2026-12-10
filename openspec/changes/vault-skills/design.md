@@ -10,6 +10,7 @@ See proposal.md for why. What exists on `main` at `a4be979` (0.6.0):
 - **Sessions** get `SessionOptions` (`src/core/ports/copilot-runtime.ts:68`) from `ChatSessionManager.sessionOptions` (`session-manager.ts:410`); the SDK adapter maps them (`copilot-runtime.ts:589` instructions, `copilot-runtime.ts:606` agents) and runs in `mode: 'coding-agent'` (`copilot-runtime.ts:270`). Nothing passes `skills` today, so the CLI's built-in skills (`customize-cloud-agent`, `github-pr-media`, `pr-stack` on CLI 1.0.123) are listed in chat sessions (`tests-integration/user-config-probe.test.cjs` records them).
 - **The `/` menu** (ADR 0039): one `CommandRegistry` per chat view (`chat-view.ts:237`) with sources in `SOURCE_ORDER` `plugin`, `skills`, `cli` (`commands/registry.ts:8`); the tags exist (`SOURCE_TAGS`, `plugin-commands.ts:28`), but no skills source is registered. `send-flow.ts:99` hands a parsed `/name` to `CommandRunner`, which runs a command outside the message path; a `turn` result is "not supported yet" (`command-runner.ts:88`), and `commandAvailability` refuses every non-`run` command while busy (`commands/registry.ts:74`). Messages typed during a turn already queue (`send-flow.ts:138`, chat-queue).
 - **SDK 2.0.6** offers `skills.provider` (experimental; `listSkills` → `SkillProviderDescriptor` with `name`, `description`, `userInvocable`, `disableModelInvocation`, `argumentHint`, `directory`; `readSkill(name)` → SKILL.md text or null; each call within 30 s; errors never shown to the model; "pass it again when resuming"), `skills.includedBuiltinSkills` ("in `mode: \"empty\"`, omitting this excludes all runtime-bundled skills"; the plugin runs `coding-agent`), `skills.disabledSkills`, `skills.enabled`, `rpc.skills.reload()`, `rpc.commands.list()` and `rpc.commands.invoke({ name, input })` → `SlashCommandInvocationResult` (`agent-prompt` with `prompt`/`displayPrompt`, `text`, `completed`, …). The probe of 2026-12-02 (CLI 1.0.117, not signed in) showed `readSkill` is lazy, `skills.reload()` lists again, and a provider skill is listed by `rpc.commands.list()` as `kind: skill`. Not known: whether a plain `send` of `/name input` runs the skill.
+- **The prompt's order** (`src/core/vault-context/prompt.ts:56`, `buildPrompt`): with any context item the prompt is the framing line, the context blocks and then `User question: <text>`; without one it is the text alone. The active-note chip is on by default, so most messages carry an item; vault-context's main spec puts the items "ahead of the user's text". `context.ts:65` (`prepareContext().build`) is the only caller.
 
 ## Goals / Non-Goals
 
@@ -34,16 +35,16 @@ See proposal.md for why. What exists on `main` at `a4be979` (0.6.0):
 | 4 | Hide all of the CLI's built-in skills in chat sessions | **Accepted**, Christoph "ok", 2026-12-10 23:18:36Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5SGerT323WJKc6sBJz1wyRf` |
 | 5 | File forms `<Kinetic folder>/skills/<name>.md` and `<Kinetic folder>/skills/<name>/SKILL.md` (folder dropped in unchanged; Kinetic never writes into it) | **Accepted** 2026-12-09 (agent-config pick 1) |
 | 6 | Skill name from the note title (or the folder name for `SKILL.md`); `name` overrides | **Accepted** 2026-12-09 (agent-config pick 2) |
-| 7 | Parsing through the vault port, strict YAML then a `name`/`description` fallback; known fields `name`, `description`, `argument-hint`, `user-invocable`, `disable-model-invocation`; others warn and are ignored | Recommended by the BRIEF, not objected to (D3) |
+| 7 | Parsing through the vault port, strict YAML then a `name`/`description` fallback; known fields `name`, `description`, `argument-hint`, `user-invocable`, `disable-model-invocation`; others warn and are ignored | **Accepted** as proposed at gate P (D3), Christoph "yes", 2026-12-10 23:47:48Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5XAP5i2hQLsopCfQ3mh5Lyo` |
 | 8 | Validity: no description, a name clash (two skills, a skill and a plugin built-in command), a name the CLI cannot take → invalid with its reason; invalid skills never reach Copilot | Recommended by the BRIEF, not objected to (D4) |
 | 9 | `readSkill` reads the note live on every call and returns the body without frontmatter | **Accepted** 2026-12-09 (with the draft, section 5) |
-| 10 | Reload: a change in `<Kinetic folder>/skills/` or of "Kinetic folder" calls `skills.reload()` on open chat sessions, debounced, using the existing watcher | Recommended by the BRIEF, not objected to (D8) |
+| 10 | Reload: a change in `<Kinetic folder>/skills/` or of "Kinetic folder" calls `skills.reload()` on open chat sessions, debounced, using the existing watcher | **Accepted** as proposed at gate P (D8), Christoph "yes", 2026-12-10 23:47:48Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5XAP5i2hQLsopCfQ3mh5Lyo` |
 | 11 | The provider lists the selected note agent's `kinetic-skills` ∩ the valid skills; "Chat" and agents without the field list all; sub-agents see the session's list; the `/` menu shows the same list | **Accepted** 2026-12-09 (wiki decision 11, section 5.3) plus picks 2 and 3 |
-| 12 | `/` menu skills source (tag "Skill", `user-invocable: false` hidden, argument hint shown); `/name input` runs by the path the probe shows works; the user block shows `/name input`; while a reply runs it queues like a message | Recommended by the BRIEF, not objected to (D9, D10) |
+| 12 | `/` menu skills source (tag "Skill", `user-invocable: false` hidden, argument hint shown); `/name input` runs by the path the probe shows works; the user block shows `/name input`; while a reply runs it queues like a message | D9 recommended by the BRIEF, not objected to; the run path (D10, Q1) **Accepted** at gate P: option (a), the `/name input` line first and the context blocks after it, Christoph "a", 2026-12-10 23:44:27Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5KxwTcyMj56XKxm4y9Qpheg` |
 | 13 | A "Skills" settings section listing valid and invalid skills; the Agents section shows each agent's skills and unknown names; command "New skill" from an Obsidian-valid template | **Accepted** 2026-12-09 (agent-config pick 4) |
-| 14 | ADR 0047 (Proposed) | Recommended by the BRIEF, not objected to (D13) |
+| 14 | ADR 0047 | **Accepted** at gate P with Q1 (a) folded in (D13), Christoph "yes", 2026-12-10 23:49:14Z, `cmsg_01JFeYtwwdns7gBVg3jASaW58hgLpSMam3sKPbcqbiLJbb` |
 
-No pick in the runs file differs from the brief.
+No pick in the runs file differs from the brief. Gate P (UPDATE-1, 2026-12-11) accepted D2, D3, D8, D10, D12 and ADR 0047; the side answer of 2026-12-10 23:48:55Z keeps the user's `~/.copilot/` skills out of plugin sessions as today (ADR 0024, `user-config-probe`), no change.
 
 ## Decisions
 
@@ -55,14 +56,20 @@ No pick in the runs file differs from the brief.
 - The skills command source is `src/core/commands/skill-commands.ts`; the provider mapping is in `src/adapters/sdk/copilot-runtime.ts`, the reload call in `src/adapters/sdk/session.ts`; the settings renderer is `src/ui/settings/skills-section.ts`; menu and send changes are in `src/ui/chat/`; `main.ts` wires `plugin.skills`, the command, the section and the chat view's source.
 - Ports used: `VaultPort` (`notes`, `readNote`, `frontmatter`, `withoutFrontmatter`, create for "New skill"), `VaultWatchPort`, `CopilotSession` (new `reloadSkills()`), `SessionOptions` (new `skills`). No new port.
 
-### D2. Q2 — skill paths and names (**Proposed**)
+### D2. Q2 — skill paths and names (**Accepted**)
+
+Accepted by Christoph on 2026-12-10 as proposed: "yes" (23:47:48Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5XAP5i2hQLsopCfQ3mh5Lyo`) to "Ok to keep Q2–Q5 as proposed?"; both file forms count, this decision settles what does not count and the name rules.
+
 
 - **Which notes.** `isSkillPath(path, folder)`: a Markdown note directly in `<folder>/skills/` (any case of `.md`), or a note named exactly `SKILL.md` (any case) in a folder directly in it. Deeper notes and other notes of a skill folder are not skills: a downloaded folder carries `reference.md`, `examples/…` and scripts, and the agents' "any subfolder" rule would turn those into skills. A `SKILL.md` directly in `skills/` is a `<name>.md` note titled `SKILL`.
 - **Title.** `skillTitleOf(path)`: the file name without `.md`, or the folder's name for `<name>/SKILL.md`.
 - **Name.** `name` as typed, else the title, normalized with the agents' `kebabName` (`custom-agents/validity.ts:22`): NFKD, marks removed, lower case, every run of other characters one `-`, no edge dashes. "Wiki Ingest" becomes `wiki-ingest` without a hint to add `name:`, as for agents (ADR 0043 decision 6); a downloaded skill's `name` is already kebab-case and stays as it is. The Agent Skills spec's form (lowercase letters, digits, single hyphens, at most 64 characters) is what `kebabName` produces, plus two checks: the name must start with a letter, because the chat's command parser reads only such names as commands (`commands/parse.ts`, chat-commands "An unknown command is not sent"; `/2026-review` would be sent as text), and it must be at most 64 characters (the runtime validates descriptor limits, and one invalid descriptor could cost the whole list).
 - **Clashes.** Two skills: the first in code-point path order keeps the name, later ones are invalid naming it (as `resolveAgents`). A plugin `/` command's name or alias (`new`, `help`, `history`, `rename`, `agent`; read from the plugin command source, not a copied list) is reserved: such a skill would never be reachable from the menu, whose first source wins (`CommandRegistry.rebuild`). Agent names do not clash: `/agent wiki-ingest` takes the agent as an argument, so a skill and an agent may share a name. The CLI's own `/` commands (`model`, `compact`, …) are not offered in this plugin's menu yet (`slash-cli-commands`); the probe (task 1.1, item f) records whether a provider skill named like one is reachable, and if the CLI's command wins, its names join the reserved list in that task.
 
-### D3. Q3 — the parser (**Proposed**)
+### D3. Q3 — the parser (**Accepted**)
+
+Accepted by Christoph on 2026-12-10 as proposed ("yes", 23:47:48Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5XAP5i2hQLsopCfQ3mh5Lyo`).
+
 
 `parseSkillNote(text, { path, vault })` in `skills/skill-note.ts`, pure, never throws:
 
@@ -111,11 +118,15 @@ The SDK adapter maps it on **create and resume** (the provider is not persisted;
 
 **Hiding the built-ins (pick 4).** First choice `includedBuiltinSkills: []`. The SDK documents its effect only for `mode: "empty"`; the probe (task 1.1, item b) checks `coding-agent`. If it does not hide them, the fallback is `disabledSkills: CLI_BUILTIN_SKILL_NAMES` (a constant in `src/adapters/sdk/permissions.ts` next to `CHAT_HIDDEN_BUILTIN_AGENTS`, filled from the probe and re-checked after every CLI update, AGENTS.md); task 1.1 records which one applies and task 4.1 implements it. If neither hides them, APPLY stops (a stop for Christoph, brief item 1).
 
-### D8. Q4 — reload (**Proposed**)
+### D8. Q4 — reload (**Accepted**)
+
+Accepted by Christoph on 2026-12-10 as proposed ("yes", 23:47:48Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5XAP5i2hQLsopCfQ3mh5Lyo`), with gate P finding 5 (the deferred reload runs before the queue's next message) folded in.
+
 
 - `CopilotSession.reloadSkills(): Promise<void>` (port); the SDK adapter calls `session.rpc.skills.reload()`. Experimental: a CLI without it rejects, which is a failed reload.
 - The session manager subscribes to `SkillRegistry.onChange` (passed as `skillsChanged(listener)`) and debounces **500 ms**: a save in the editor fires several vault events, and one pass per burst is enough; 500 ms keeps "within a second" in the spec. After the debounce it calls `reloadSkills()` on every open chat session, logged at debug (`Skills reloaded in sessions`, sessions, cause).
-- A session whose turn runs gets its reload after that turn ends, not during it: what the CLI does with a catalog change mid-turn is not documented, and a user who edits a skill while it runs expects the next run to change, not this one.
+- A session whose turn runs gets its reload after that turn ends, not during it: what the CLI does with a catalog change mid-turn is not documented, and a user who edits a skill while it runs expects the next run to change, not this one. The spec says so (custom-agents "Open chat sessions get changed skills", split out of "Chat sessions get the valid skills and read them when used" to keep each requirement short).
+- **Before the next message.** The deferred reload must reach the CLI before the queue sends its next message: the menu already lists a skill added during the turn, so a `/new-skill` queued then would otherwise reach the CLI before the CLI knows it. The session manager marks such a session `reloadPending`; when the turn ends it starts the reload and keeps its promise, and the next turn on that session (the queue's next message, a typed one, a Regenerate) awaits that promise before it sends. A failed deferred reload is logged as below and the turn sends anyway.
 - A failed reload logs a warning (conversation, session, error) and leaves the session as it was; the next change tries again. An agent's skill that disappears is gone from the next `list()`; a run of it after that is an unknown command in the menu and `read` gives `null` to the CLI.
 - An agent note change does not reload: the filter is fixed per session (known gap unchanged).
 
@@ -125,11 +136,16 @@ The SDK adapter maps it on **create and resume** (the provider is not persisted;
 
 `commandAvailability` changes for `whileBusy: 'queue'`: available while busy (the message queue exists since chat-queue); the stale "queueing is not built yet" comment goes. No other source uses `queue` today.
 
-### D10. Q1 — running `/name input` (**Proposed**)
+### D10. Q1 — running `/name input` (**Accepted**)
 
-**Default: the line is sent as an ordinary message.** `Command.sendsAsMessage` (new, optional) marks a command whose run is a message. `send-flow.ts` asks the runner first; for such a command the runner only logs (`Command run`, name, source `skills`, result `message`, duration 0; the input at debug as today) and returns it, and the send flow continues with its normal path: the selection chip is taken, the input clears, the text is queued while busy, and the turn sends the text as typed. The prompt Copilot gets therefore starts with `/name input`, and the vault-context builder adds context items after it as for any message. The CLI resolves the slash command against the session's catalog and calls `readSkill`. **No port call** is added; the transcript's user block shows the text as typed (chat-session "The user's message keeps the text as typed"), and Edit and Regenerate work as for any message. Picked because the SDK says `readSkill` runs "when a user runs `/skill-name`" and the 2026-12-02 probe saw provider skills in the CLI's command list, and because every other path (queue, chips, edit rewind, link reminder, ADR 0034's `user.message` as typed) then needs nothing new.
+Accepted by Christoph on 2026-12-10: option (a), "a" (23:44:27Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5KxwTcyMj56XKxm4y9Qpheg`), after the review's explanation (`cmsg_01JFeYtwwdns7gBVg3jASaW5PwA2oSh67yKNuyWe9os99q`): the `/name input` line comes first and the context blocks after it; a plain send of that prompt is the default, `commands.invoke` only the fallback if the probe shows a plain send does not run the skill.
 
-**Fallback, if the probe (task 1.1, item a) shows a plain send does not run the skill:** the same send path, with `CopilotSession.send({ prompt, skill: { name, input } })`. Core sets `skill` when the message's first line is a listed skill; the SDK adapter then calls `session.rpc.commands.invoke({ name, input })` and, on `kind: 'agent-prompt'`, sends `result.prompt` followed by the context part of the prompt; any other kind, or a rejection, fails the turn with "Copilot could not run the skill /name." (logged at error in the adapter, where the result is translated, with the name and the result kind). The user block still shows the text as typed; the CLI's `user.message` then holds the expanded prompt, and the probe checks that Edit's rewind points still match (ADR 0028). If neither path runs the skill, APPLY stops and reports (an UPDATE).
+
+**Default: the line is sent as an ordinary message.** `Command.sendsAsMessage` (new, optional) marks a command whose run is a message. `send-flow.ts` asks the runner first; for such a command the runner only logs (`Command run`, name, source `skills`, result `message`, duration 0; the input at debug as today) and returns it, and the send flow continues with its normal path: the selection chip is taken, the input clears, the text is queued while busy, and the turn sends the text as typed. The CLI resolves the slash command against the session's catalog and calls `readSkill`. **No port call** is added; the transcript's user block shows the text as typed (chat-session "The user's message keeps the text as typed"), and Edit and Regenerate work as for any message. Picked because the SDK says `readSkill` runs "when a user runs `/skill-name`" and the 2026-12-02 probe saw provider skills in the CLI's command list, and because every other path (queue, chips, edit rewind, link reminder, ADR 0034's `user.message` as typed) then needs nothing new.
+
+**Fallback, if the probe (task 1.1, item a) shows a plain send does not run the skill:** the same send path, with `CopilotSession.send({ prompt, skill: { name, input } })`. Core sets `skill` when the message's first line is a listed skill; the SDK adapter then calls `session.rpc.commands.invoke({ name, input })` and, on `kind: 'agent-prompt'`, sends `result.prompt` followed by the context part of the command-first prompt; any other kind, or a rejection, fails the turn with "Copilot could not run the skill /name." (logged at error in the adapter, where the result is translated, with the name and the result kind). The user block still shows the text as typed; the CLI's `user.message` then holds the expanded prompt, and the probe checks that Edit's rewind points still match (ADR 0028). If neither path runs the skill, APPLY stops and reports (an UPDATE).
+
+**Command first (vault-context exception).** `buildPrompt` puts the context blocks before `User question: <text>` (Context), so a skill message with the active-note chip on would reach the CLI starting with the framing line, not `/name`. A skill message's prompt therefore starts with the user's text as typed, and the context follows it: `buildCommandPrompt(items, userText)` in `src/core/vault-context/prompt.ts` returns `<text>\n\n<FRAMING_LINE>\n\n<blocks>` (no `User question:` label; the text alone when there is no item). `PreparedContext.build(userText, session, { commandFirst })` (`context.ts`) picks it. The send flow sets `commandFirst` when the turn's prompt is built, from the text itself: its first line, ignoring leading blank lines, is `/name` of a skill the conversation's `/` menu lists. Deciding it from the text at that moment means a queued message, a Regenerate and an edited message get the same order. The context items, their delivery, the labels and the sent-notes record are unchanged; only their place in the prompt moves. The vault-context spec gets the exception: ADDED "A message that runs a skill starts with its command", and the three requirements that put context ahead of the user's text (MODIFIED "The active note goes with a chat message", "The selection chip goes with the next message", "Note content is marked as content the user shared") name it. The probe (task 1.1, item a) sends both shapes, `buildPrompt`'s and the command-first one, and records which the CLI runs; if only `buildPrompt`'s runs the skill, the exception is dropped by an UPDATE.
 
 Failure reporting either way: a turn that fails shows the error as any failed turn (chat-session "A failed chat turn shows the error and stays final").
 
@@ -139,7 +155,10 @@ Failure reporting either way: a turn that fails shows the error as any failed tu
 - **Agents section**: per valid agent one `kinetic-agent-skills` line, and a `mod-warning` line for unknown names (computed with `skillsFor` against the current skill snapshot; redrawn on skill registry changes too).
 - **"New skill"** (command and button, same function as "New agent", `main.ts`): `newSkillNotePath(folder, exists)` → `<folder>/skills/New skill.md`, else `New skill 1.md`, …; creates the folders, writes `NEW_SKILL_TEMPLATE`, opens the note, logs info with the path; a failure logs error (folder, error) and shows a notice.
 
-### D12. Q5 — texts, names, CSS, log lines (**Proposed**)
+### D12. Q5 — texts, names, CSS, log lines (**Accepted**)
+
+Accepted by Christoph on 2026-12-10 as proposed ("yes", 23:47:48Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5XAP5i2hQLsopCfQ3mh5Lyo`).
+
 
 - **Reasons** (`skillReasonText`): `the note could not be read`; ``no `description` ``; `the description is longer than 1,024 characters`; `no usable name`; `the name is longer than 64 characters`; ``the name `2026-review` must start with a letter``; ``the name `help` is reserved for a plugin command``; ``the name `wiki-ingest` is taken by `` + link to the winner.
 - **Agent reason** (renamed): ``the `kinetic-read` field is not a list of folders`` / ``…`kinetic-write`…`` (unchanged wording) and ``the `kinetic-skills` field is not a list of skill names``.
@@ -158,9 +177,9 @@ Failure reporting either way: a turn that fails shows the error as any failed tu
 - **CSS** (ADR 0040): `kinetic-skill-row`, `kinetic-skill-meta`, `kinetic-skill-flags`, `kinetic-agent-skills`.
 - **Log lines**: see Log points.
 
-### D13. ADR 0047 (Proposed)
+### D13. ADR 0047 (Accepted)
 
-[ADR 0047](../../../docs/adr/0047-skill-notes-reach-sessions-through-the-provider-filtered-by-the-selected-agent.md): skills reach the CLI only through `skills.provider`, as data read through the vault port (never `skills.directories` or a descriptor `directory` into the vault); a session's skills are the selected agent's `kinetic-skills` ∩ the valid skills; the CLI's built-in skills are hidden in chat sessions; skill notes share ADR 0043's format rules (location, parser with fallback, validity with reasons, ignored fields); `kinetic-skills` is a Kinetic field that narrows (ADR 0046). Constrains `skill-tool`, A5 and A6. Stays Proposed until gate P; APPLY adds "Amended by 0047" to ADR 0043 and 0046 once it is accepted.
+[ADR 0047](../../../docs/adr/0047-skill-notes-reach-sessions-through-the-provider-filtered-by-the-selected-agent.md): skills reach the CLI only through `skills.provider`, as data read through the vault port (never `skills.directories` or a descriptor `directory` into the vault); a session's skills are the selected agent's `kinetic-skills` ∩ the valid skills; the CLI's built-in skills are hidden in chat sessions; skill notes share ADR 0043's format rules (location, parser with fallback, validity with reasons, ignored fields); `kinetic-skills` is a Kinetic field that narrows (ADR 0046); a skill run is sent as a message whose first line is `/name input`, the context blocks after it (the vault-context exception, D10), `commands.invoke` only as the probed fallback. Constrains `skill-tool`, A5 and A6. Accepted by Christoph on 2026-12-10 with Q1 (a) folded in: "yes" (23:49:14Z, `cmsg_01JFeYtwwdns7gBVg3jASaW58hgLpSMam3sKPbcqbiLJbb`) to "Accept it?" (`cmsg_01JFeYtwwdns7gBVg3jASaW5WR24LKyRFUSP5vpN5Y3gaG`). Task 6.2 adds its README row and "Amended by 0047" on ADR 0043 and 0046.
 
 ## Libraries considered
 
@@ -204,11 +223,13 @@ Source: `custom-agents`, not a new `skills` source: log sources are capability n
 | The Kinetic folder is hidden from the vault tools | `vault-tools/scope.ts:286` | unchanged | `tests/vault-scope.test.cjs` (add a case for `Kinetic/skills/…`) |
 | The CLI's `~/.copilot/` agents and skills stay out | — (CLI behaviour) | + built-ins hidden | `tests-integration/user-config-probe.test.cjs` (exists; extended in task 1.1) |
 | The user's message keeps the text as typed | `send-flow.ts:224` | unchanged for skills | `tests/send-flow.test.cjs` (add a skill case) |
+| Context items come ahead of the user's text | `prompt.ts:56` (`buildPrompt`), `context.ts:65` | + `buildCommandPrompt`, `build(…, { commandFirst })` for a skill message | `tests/vault-context-items.test.cjs` (exists; covers `buildPrompt` today) |
 
 ## Risks / Trade-offs
 
 - [`skills.provider`, `skills.reload` and `commands.invoke` are experimental] → one opt-in integration test (`tests-integration/vault-skills.test.cjs`) covers them and joins the AGENTS.md re-check list; a failed reload or provider call is logged and leaves the session usable.
 - [A plain send of `/name input` might not run the skill] → probe first; the fallback (D10) keeps core and UI the same; neither path → stop.
+- [Context after the command line changes the prompt's shape for skill messages only] → the framing line still marks the blocks as note content; the probe checks that the CLI runs the skill with the blocks after it.
 - [`includedBuiltinSkills: []` may not apply in `coding-agent` mode] → probe; `disabledSkills` fallback with a re-checked constant.
 - [One invalid descriptor might fail the whole catalog] → the plugin validates the spec's limits before listing (D4); the probe lists a skill at the limits.
 - [A skill is prompt injection by design (downloaded text)] → nothing in it widens tools or folders (`allowed-tools` and `hooks` ignored, every call through the broker); scripts never run; trust on/off is A6.
@@ -222,4 +243,4 @@ No setting, no migration, `SETTINGS_VERSION` unchanged. Release-worthy: gate V c
 
 ## Open Questions
 
-None that change the plan. The probe (task 1.1) settles D7's built-in hiding option and D10's run path; a result outside both stops APPLY.
+None. D2, D3, D8, D10 and D12 and ADR 0047 were accepted at gate P (2026-12-10, see each decision). The probe (task 1.1) settles D7's built-in hiding option, and whether D10's plain send runs the skill or the `commands.invoke` fallback is needed; a result outside both stops APPLY.

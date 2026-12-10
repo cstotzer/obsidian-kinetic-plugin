@@ -1,8 +1,8 @@
 # 0047. Skill notes reach sessions through the provider, filtered by the selected agent
 
-- Status: Proposed
+- Status: Accepted (Christoph "yes" at gate P, 2026-12-10 23:49:14Z, `cmsg_01JFeYtwwdns7gBVg3jASaW58hgLpSMam3sKPbcqbiLJbb`, with the run path Q1 (a) folded in)
 - Date: 2026-12-11
-- Capabilities: custom-agents, chat-commands, chat-session, plugin-settings; later `skill-tool`, A5 (header card), A6 (import)
+- Capabilities: custom-agents, chat-commands, chat-session, plugin-settings, vault-context; later `skill-tool`, A5 (header card), A6 (import)
 - Extends: [ADR 0024](0024-agents-skills-and-instructions-reach-the-cli-as-data.md) (config reaches the CLI as data). Amends [ADR 0043](0043-agent-notes-format-validity-and-tool-names.md) (skill notes follow the same format rules) and [ADR 0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md) (`kinetic-skills`). Change: `vault-skills`.
 
 ## Context
@@ -15,7 +15,8 @@ Users want reusable instructions (the wiki's `wiki-ingest`, a link lint) without
 2. **Skill notes** live in `<Kinetic folder>/skills/` as `<name>.md` or `<name>/SKILL.md` (a folder dropped in unchanged; Kinetic never writes into it). They follow ADR 0043's rules: name from the title or folder with a `name` override, kebab-cased; strict YAML with a fallback (for skills: the top-level `name` and `description` lines, folded lines included); known fields only, others ignored with a warning and never widening anything; an invalid note (no description, a name that cannot be a `/` command, a reserved or taken name, limits the runtime checks) is never passed and keeps its reason.
 3. **A session's skills are the selected agent's.** An agent note's Kinetic field `kinetic-skills` (ADR 0046's prefix rule) lists the skills its conversation gets; no field and "Chat" get all valid skills, `[]` none. It narrows, never widens: a name that matches no valid skill is a warning; a value of the wrong type makes the agent invalid. Sub-agents run in the session and see its list. Copilot's own `skills` field (preload) stays ignored. The `/` menu shows the same list.
 4. **The CLI's built-in skills are hidden** in chat sessions. A later change may turn single ones on by name.
-5. **Skill notes are live**: a change in the skills folder reloads the catalog of open chat sessions; the agent's filter is fixed per session (a switch restarts it, ADR 0044).
+5. **Skill notes are live**: a change in the skills folder reloads the catalog of open chat sessions; a session whose turn runs reloads when the turn ends, before its next message; the agent's filter is fixed per session (a switch restarts it, ADR 0044).
+6. **A skill run is a message.** `/name input` of a listed skill is sent as an ordinary message whose first line is `/name input`; the context blocks follow it (an exception to vault-context's order, where context comes ahead of the user's text), so the CLI resolves the command against the provider's catalog. `rpc.commands.invoke` is used only as the fallback, if the probe shows a plain send does not run the skill.
 
 ## Alternatives considered
 
@@ -30,4 +31,5 @@ Users want reusable instructions (the wiki's `wiki-ingest`, a link lint) without
 - `skill-tool` adds the model's `skill` built-in on top of the same catalog; it cannot widen what a session's list holds.
 - A5's header card and A6's import read and write skill notes under these rules; A6 decides bundled files and trust without passing a directory.
 - Every CLI or SDK update re-runs the skills integration test (provider, reload, built-ins hidden, the run path of `/name`).
-- A skill named like a plugin `/` command is invalid; if the CLI's own commands become a menu source, their names join the reserved list.
+- A skill run goes through the queue, chips, Edit and Regenerate like any message; only its prompt's order differs. A later capability that adds context to a prompt keeps the command line first for skill messages.
+- A skill named like a plugin `/` command (name or alias) is invalid; if the CLI's own commands become a menu source, their names join the reserved list.

@@ -10,14 +10,14 @@ This is the first change of phase W2's skills track. `skill-tool` (the model loa
 
 - **Skill notes** in `<Kinetic folder>/skills/`: a `<name>.md` note, or a `<name>/SKILL.md` folder dropped in unchanged (Kinetic never writes into such a folder). The name comes from the note's title or the folder's name; `name` in the frontmatter overrides it; the name is kebab-cased as agent names are.
 - Read through the vault port, strict YAML first, then a fallback that reads only the top-level `name:` and `description:` lines (folded lines included), so a downloaded skill whose YAML Obsidian rejects still loads. Known fields: `name`, `description`, `argument-hint`, `user-invocable`, `disable-model-invocation`; every other field (`allowed-tools`, `hooks`, `metadata`, …) is ignored with a warning and never widens anything.
-- A skill note with no description, a description over 1,024 characters, a name that is empty or over 64 characters, a name reserved by a plugin `/` command, or a name taken by a skill earlier in path order is **invalid with its reason** and never reaches Copilot.
+- A skill note with no description, a description over 1,024 characters, a name that is empty or over 64 characters, a name or alias reserved by a plugin `/` command, or a name taken by a skill earlier in path order is **invalid with its reason** and never reaches Copilot.
 - Valid skills reach chat sessions through the SDK's `skills.provider` (experimental), on create and on resume: `listSkills` gives name, description, argument hint and the two flags; `readSkill` reads the note live and returns its body without frontmatter, so an edit applies to the next run. A change in the skills folder (or of "Kinetic folder") calls `skills.reload()` on every open chat session, debounced. The skill's `directory` is never set, so the CLI gets no path into the vault.
 - **The CLI's built-in skills are hidden** in chat sessions (fixes a known gap).
 - **Per-agent skills:** an agent note's new Kinetic field `kinetic-skills` (a list of names, or one text as one name) limits the session's skills to those names while that agent is selected. No field, and "Chat", give all valid skills; `[]` gives none; a name that matches no valid skill is a warning, the agent stays valid; a value of the wrong type makes the agent invalid. Sub-agents of the session see the session's list. Copilot's own `skills` field (preload) is still ignored with a warning.
-- **The `/` menu** gets a skills source with the tag "Skill": the conversation's skills, without those with `user-invocable: false`, with their argument hint. Sending `/name input` sends the line as a message: the user block shows `/name input`, context chips go along, and while a reply runs it waits in the queue like a message. A signed-in probe (first task) settles how the CLI runs it.
+- **The `/` menu** gets a skills source with the tag "Skill": the conversation's skills, without those with `user-invocable: false`, with their argument hint. Sending `/name input` sends the line as a message: the user block shows `/name input`, context chips go along, and while a reply runs it waits in the queue like a message. Such a message's prompt starts with the `/name input` line and the context blocks follow it (an exception to vault-context's "context ahead of the user's text"), so the CLI reads the skill's command first. A signed-in probe (first task) checks that a plain send runs it; `commands.invoke` is the fallback only if it does not.
 - **Settings:** a new "Skills" section after "Agents" lists valid skills (link, name, description, flags) and invalid ones with reasons and warnings; the Agents section shows each agent's skills ("all skills", the names, or "none") and unknown names as a warning. The command and section button **"New skill"** creates `<Kinetic folder>/skills/New skill.md` from a template Obsidian shows as valid properties, and opens it.
 - Log lines name skills, agents and paths, never skill text or command input (source `custom-agents`).
-- **ADR 0047** (Proposed): skills reach the CLI only through the provider, read as data through the vault port; a session's skills are the selected agent's; the CLI's built-in skills are hidden. Amends ADR 0043 (skill notes share the agent notes' format rules) and ADR 0046 (`kinetic-skills` is a Kinetic field that narrows, never widens).
+- **ADR 0047** (Accepted at gate P): skills reach the CLI only through the provider, read as data through the vault port; a session's skills are the selected agent's; the CLI's built-in skills are hidden; a skill run is a message whose first line is `/name input`, the context blocks after it. Amends ADR 0043 (skill notes share the agent notes' format rules) and ADR 0046 (`kinetic-skills` is a Kinetic field that narrows, never widens).
 
 No new setting, no migration, no new library.
 
@@ -32,6 +32,7 @@ None.
 - `custom-agents`: skill notes (location, format, validity, sessions, built-ins hidden, the Skills section, "New skill", logging); the agent note's `kinetic-skills` field and the invalid reason for a Kinetic field of the wrong type; the Agents section shows each agent's skills.
 - `chat-commands`: skills appear in the `/` menu; `/name input` of a skill is sent as a message, also while a reply runs.
 - `plugin-settings`: the settings tab's fixed section order gains "Skills" after "Agents".
+- `vault-context`: a message that runs a skill starts with the user's text, and its context items follow it.
 
 Settings (`plugin-settings`): no setting is added or changed; one section is added. Log output (`diagnostics-logging`): new `custom-agents` lines for skill notes, the session's skills, `readSkill`, reloads and provider errors; the `chat-session` session lines add the skills (design.md, Log points). No new log source.
 
@@ -59,8 +60,9 @@ Settings (`plugin-settings`): no setting is added or changed; one section is add
 - `src/core/custom-agents/` (`agent-note.ts`, `validity.ts`, `settings.ts`): `kinetic-skills`, its invalid reason, the Agents section texts.
 - `src/core/ports/copilot-runtime.ts` (`SessionOptions.skills`), `src/core/ports/copilot-session.ts` (`reloadSkills`), `src/core/chat-session/session-manager.ts` (the session's skills, reload on change, session lines).
 - `src/adapters/sdk/copilot-runtime.ts` and `session.ts`: the provider mapping, hidden built-ins, `skills.reload()`.
+- `src/core/vault-context/` (`prompt.ts`, `context.ts`): the command-first prompt of a skill message.
 - `src/core/commands/` (new `skill-commands.ts`, `registry.ts` queueing), `src/ui/chat/` (`chat-view.ts`, `command-runner.ts`, `send-flow.ts`).
 - `src/ui/settings/` (new `skills-section.ts`, `agents-section.ts`, `context.ts`), `src/main.ts` (`plugin.skills`, "New skill", the section), `styles.css` (`kinetic-` classes).
 - Tests in `tests/`; new opt-in `tests-integration/vault-skills.test.cjs`.
-- Docs: ADR 0047 (new, Proposed), `docs/architecture.md`, `AGENTS.md`.
+- Docs: ADR 0047 (new, Accepted at gate P), `docs/architecture.md`, `AGENTS.md`.
 - Release-worthy (changes `main.js`): feature → 0.7.0 at ARCHIVE.
