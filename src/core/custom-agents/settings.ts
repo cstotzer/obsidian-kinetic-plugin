@@ -2,6 +2,7 @@
 // texts it shows. The section stores no setting. Core holds the words, so the UI only draws them.
 
 import type { TabSectionInfo } from '../settings/tab-sections';
+import type { AgentFolders } from '../vault-tools/scope';
 import { agentsFolderOf } from './paths';
 import type { InvalidReason, ValidAgentNote } from './validity';
 
@@ -9,7 +10,8 @@ import type { InvalidReason, ValidAgentNote } from './validity';
 export const customAgentsTabSection: TabSectionInfo = { id: 'custom-agents', heading: 'Agents', order: 245 };
 
 export const AGENTS_DESCRIPTION =
-  'Sub-agents defined as notes in `<folder>/agents/`. A new or continued conversation gets the valid ones; starting one always asks.';
+  'Sub-agents defined as notes in `<folder>/agents/`. A new or continued conversation gets the valid ones; starting one always asks. '
+  + 'An agent\'s `kinetic-read` and `kinetic-write` folders apply while it is the conversation\'s selected agent, and it then gets exactly the tools it lists.';
 
 export const NO_AGENT_NOTES_TEXT = 'No agent notes yet.';
 
@@ -29,6 +31,26 @@ export function ignoredText(note: Pick<ValidAgentNote, 'dropped' | 'warnings'>):
   const fields = note.warnings.flatMap((warning) => (warning.kind === 'field-ignored' ? [warning.field] : []));
   const ignored = [...note.dropped, ...fields];
   return ignored.length > 0 ? `ignored: ${ignored.join(', ')}` : null;
+}
+
+const folderText = (folders: readonly string[] | null, all: string): string => (folders === null ? all : folders.length > 0 ? folders.join(', ') : 'none');
+
+/** "read: Wiki/test · write: Wiki/test/pages", with "all allowed folders" or "all writable folders" where the note names none. */
+export const foldersText = (folders: Pick<AgentFolders, 'read' | 'write'>): string =>
+  `read: ${folderText(folders.read, 'all allowed folders')} · write: ${folderText(folders.write, 'all writable folders')}`;
+
+/** "ignored folders: Archive (outside the allowed folders)"; null when none. */
+export function ignoredFoldersText(folders: Pick<AgentFolders, 'ignored'>): string | null {
+  if (folders.ignored.length === 0) return null;
+  return `ignored folders: ${folders.ignored.map(({ entry, reason }) => `${entry} (${reason})`).join(', ')}`;
+}
+
+/** The warnings for a field whose every entry is ignored. */
+export function allIgnoredWarnings(folders: Pick<AgentFolders, 'read' | 'write'>): string[] {
+  const warnings: string[] = [];
+  if (folders.read?.length === 0) warnings.push('every `kinetic-read` folder is ignored: it can read no note');
+  if (folders.write?.length === 0) warnings.push('every `kinetic-write` folder is ignored: it can change no note');
+  return warnings;
 }
 
 /** An invalid note's reason as text; a clash ends with "taken by " and names the winning note in `link`. */

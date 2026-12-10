@@ -9,10 +9,11 @@ import type { ConversationRetentionSettings } from '../../core/conversation-hist
 import type { ActionSettings } from '../../core/actions/settings';
 import type { DiagnosticsSettings } from '../../core/diagnostics/settings';
 import type { VaultToolsSettings } from '../../core/vault-tools/settings';
-import type { EffectiveFolders, WritableFolders } from '../../core/vault-tools/scope';
+import type { AgentFolders, EffectiveFolders, WritableFolders } from '../../core/vault-tools/scope';
 import type { KineticFolderSettings } from '../../core/kinetic-folder/settings';
 import type { EffectiveKineticFolder } from '../../core/kinetic-folder/folder';
 import type { AgentSnapshot } from '../../core/custom-agents/registry';
+import type { ValidAgentNote } from '../../core/custom-agents/validity';
 import type { InstructionNotes } from '../../core/chat-session/instruction-notes';
 import type { Log } from '../../core/diagnostics/logger';
 import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../core/runtime/state';
@@ -92,7 +93,9 @@ export interface SettingsTabContext {
     refresh(): Promise<void>;
     /** The agents as the last pass left them. */
     snapshot(): AgentSnapshot;
-    /** Calls `listener` after every pass; returns the way to stop. */
+    /** The agent's folders checked against the live "Allowed folders" and "Writable folders" (agent-scopes). */
+    folders(note: ValidAgentNote): AgentFolders;
+    /** Calls `listener` after every pass and every change of the vault tools' settings (the folders follow them); returns the way to stop. */
     onChange(listener: () => void): () => void;
     /** The Kinetic folder that applies (the agents folder is inside it), no log line. */
     kineticFolder(): string;
