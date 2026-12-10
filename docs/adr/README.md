@@ -51,3 +51,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0042](0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md) | The Kinetic folder holds agent config and is hidden from the vault tools | Accepted |
 | [0043](0043-agent-notes-format-validity-and-tool-names.md) | Agent notes: format, validity and tool names | Accepted |
 | [0044](0044-a-conversation-has-one-selected-agent-switching-restarts-its-session.md) | A conversation has one selected agent; switching restarts its session | Accepted |
+| [0045](0045-writes-have-their-own-folder-scope-inside-the-read-scope.md) | Writes have their own folder scope inside the read scope | Accepted |

@@ -153,24 +153,37 @@ test('diagnostics: the tab section comes after the others, at 900', () => {
 
 const { vaultToolsSection, vaultToolsTabSection, folderEntries } = loadSource('core/vault-tools/settings.ts');
 
-test('vault-tools: defaults are note changes off and no allowed folders', () => {
-  assert.deepEqual(vaultToolsSection.read({}), { vaultWriteToolsEnabled: false, vaultToolsFolders: [] });
+test('vault-tools: defaults are note changes off, no allowed folders and no writable folders', () => {
+  assert.deepEqual(vaultToolsSection.read({}), { vaultWriteToolsEnabled: false, vaultToolsFolders: [], vaultWritableFolders: [] });
 });
 
 test('vault-tools: each field falls back on its own; invalid list entries are dropped, the rest kept as typed (trimmed)', () => {
   assert.deepEqual(vaultToolsSection.read({ vaultWriteToolsEnabled: 'yes', vaultToolsFolders: ['Projects', 3, ' Work ', '', '../outside'] }), {
-    vaultWriteToolsEnabled: false, vaultToolsFolders: ['Projects', 'Work', '../outside'],
+    vaultWriteToolsEnabled: false, vaultToolsFolders: ['Projects', 'Work', '../outside'], vaultWritableFolders: [],
   });
   for (const value of [1, null, 'true']) assert.equal(vaultToolsSection.read({ vaultWriteToolsEnabled: value }).vaultWriteToolsEnabled, false, JSON.stringify(value));
-  assert.deepEqual(vaultToolsSection.read({ vaultWriteToolsEnabled: true, vaultToolsFolders: 'Projects' }), { vaultWriteToolsEnabled: true, vaultToolsFolders: [] });
+  assert.deepEqual(vaultToolsSection.read({ vaultWriteToolsEnabled: true, vaultToolsFolders: 'Projects' }), { vaultWriteToolsEnabled: true, vaultToolsFolders: [], vaultWritableFolders: [] });
   assert.deepEqual(folderEntries([' a ', '', '  ', 'b/c']), ['a', 'b/c']);
 });
 
-test('vault-tools: writes only its own two keys, so unknown keys stay with the store', () => {
-  assert.deepEqual(vaultToolsSection.keys, ['vaultWriteToolsEnabled', 'vaultToolsFolders']);
-  const value = vaultToolsSection.read({ vaultWriteToolsEnabled: true, vaultToolsEnabled: false, vaultToolsFolders: ['A'], futureKey: 1 });
-  assert.deepEqual(vaultToolsSection.write(value), { vaultWriteToolsEnabled: true, vaultToolsFolders: ['A'] });
+test('vault-tools: writes only its own three keys, so unknown keys stay with the store', () => {
+  assert.deepEqual(vaultToolsSection.keys, ['vaultWriteToolsEnabled', 'vaultToolsFolders', 'vaultWritableFolders']);
+  const value = vaultToolsSection.read({ vaultWriteToolsEnabled: true, vaultToolsEnabled: false, vaultToolsFolders: ['A'], vaultWritableFolders: ['A/pages'], futureKey: 1 });
+  assert.deepEqual(vaultToolsSection.write(value), { vaultWriteToolsEnabled: true, vaultToolsFolders: ['A'], vaultWritableFolders: ['A/pages'] });
   assert.equal(SETTINGS_VERSION, 5);
+});
+
+test('vault-tools: "Writable folders" falls back to [] on its own, drops non-string entries and empty lines, and keeps invalid folders as typed (writable-folders 2.1)', () => {
+  assert.deepEqual(vaultToolsSection.read({ vaultToolsFolders: ['Wiki'], vaultWritableFolders: 'Wiki/pages' }),
+    { vaultWriteToolsEnabled: false, vaultToolsFolders: ['Wiki'], vaultWritableFolders: [] }, 'a non-list falls back; "Allowed folders" keeps its value');
+  assert.deepEqual(vaultToolsSection.read({ vaultWritableFolders: ['Wiki/pages', 3, null, ' Wiki/meta ', '', '  ', '../outside'] }).vaultWritableFolders,
+    ['Wiki/pages', 'Wiki/meta', '../outside']);
+  assert.deepEqual(vaultToolsSection.read({ vaultToolsFolders: 7, vaultWritableFolders: ['A'] }).vaultWritableFolders, ['A'], 'each list falls back on its own');
+});
+
+test('vault-tools: saved data without "Writable folders" loads with the default and no migration (writable-folders 2.1)', () => {
+  assert.equal(SETTINGS_VERSION, 5, 'no SETTINGS_VERSION raise (ADR 0013)');
+  assert.deepEqual(vaultToolsSection.read({ vaultWriteToolsEnabled: true, vaultToolsFolders: ['A'] }), { vaultWriteToolsEnabled: true, vaultToolsFolders: ['A'], vaultWritableFolders: [] });
 });
 
 test('vault-tools: the tab section sits between Chat (200) and Editor actions (300)', () => {

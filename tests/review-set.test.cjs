@@ -294,6 +294,23 @@ test('decline does not depend on "Allowed folders" or "Agents can change notes" 
   assert.ok(tools.declinedNotes.take('conv').includes('[[VT/Plan]]'), 'the agent is told');
 });
 
+test('decline does not depend on "Writable folders" (writable-folders 2.5)', async () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const vault = fakeVault({ notes: { 'Wiki/test/pages/Topic.md': DRAFT } });
+  const { logger } = recordingLogger();
+  const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [], vaultWritableFolders: ['Wiki/test/pages'] };
+  const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
+  tools.reviews.bind('c1', 'conv', 't1');
+  const args = { path: 'Wiki/test/pages/Topic.md', old_text: 'Status: draft', new_text: 'Status: final' };
+  const applied = await tools.tools().find((t) => t.name === 'vault_edit_note').handler(args, { toolCallId: 'c1' });
+  assert.equal(applied.ok, true);
+  assert.equal(tools.reviews.list('conv').length, 1);
+  settings.vaultWritableFolders = ['Wiki/test/meta'];
+  const outcome = await tools.reviews.decline('conv', 'Wiki/test/pages/Topic.md', 'button');
+  assert.equal(outcome.type, 'declined');
+  assert.equal(vault.textOf('Wiki/test/pages/Topic.md'), DRAFT);
+});
+
 test('no note text in any log line', async () => {
   const { reviews, write, vault, lines } = setup({ notes: { 'VT/Plan.md': 'secret alpha', 'VT/New.md': 'gamma words' } });
   write('VT/Plan.md', { before: 'hidden beta', after: 'secret alpha' });

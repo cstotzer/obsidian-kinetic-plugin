@@ -16,10 +16,10 @@ const { NoteWriteQueue } = loadSource('core/vault-tools/note-queue.ts');
 const PREFIX = 'Not a user decision: the plugin refused this call because ';
 const PLAN = '# Plan\nStatus: draft\n';
 
-function setup({ notes = { 'VT/Plan.md': PLAN }, enabled = true, folders = [], newFolder = '' } = {}) {
+function setup({ notes = { 'VT/Plan.md': PLAN }, enabled = true, folders = [], writable = [], newFolder = '' } = {}) {
   const vault = fakeVault({ notes, newNoteFolder: newFolder });
   const { logger, entries } = recordingLogger();
-  const settings = { vaultWriteToolsEnabled: enabled, vaultToolsFolders: folders };
+  const settings = { vaultWriteToolsEnabled: enabled, vaultToolsFolders: folders, vaultWritableFolders: writable };
   const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
   const rules = new ToolRuleRegistry();
   tools.registerRules(rules);
@@ -518,4 +518,251 @@ test('kinetic: an opened part can be edited, the rest of the folder cannot', asy
   assert.equal((await edit(t, { path: 'Kinetic/instructions/House rules.md', old_text: 'rules', new_text: 'other' })).ok, true);
   const refused = await edit(t, { path: 'Kinetic/agents/W.md', old_text: 'w', new_text: 'x' });
   assert.equal(refused.reason, 'refused: allowed');
+});
+
+// ── writable-folders 1.1: the read scope narrows writes today (baseline) ─────
+
+test('allowed folders: an edit inside an allowed folder applies, one in another folder is refused "allowed", nothing written there', async () => {
+  const t = setup({ notes: { 'Projects/Plan.md': PLAN, 'Archive/Old.md': PLAN }, folders: ['Projects'] });
+  const inside = await edit(t, { path: 'Projects/Plan.md', old_text: 'Status: draft', new_text: 'Status: final' });
+  assert.equal(inside.ok, true);
+  assert.equal(t.vault.textOf('Projects/Plan.md'), '# Plan\nStatus: final\n');
+  const outside = await edit(t, { path: 'Archive/Old.md', old_text: 'Status: draft', new_text: 'Status: final' }, 'c2');
+  assert.equal(outside.ok, false);
+  assert.equal(outside.reason, 'refused: allowed');
+  assert.equal(t.vault.textOf('Archive/Old.md'), PLAN);
+});
+
+test('allowed folders: with every entry ignored, an edit and a create are refused "allowed" and nothing is written', async () => {
+  const t = setup({ folders: ['../outside', '.obsidian'] });
+  const edited = await edit(t);
+  assert.equal(edited.reason, 'refused: allowed');
+  assert.match(edited.forModel, /every entry in "Allowed folders" is invalid/);
+  const created = await create(t, { path: 'VT/New.md', content: 'x' });
+  assert.equal(created.reason, 'refused: allowed');
+  assert.deepEqual(t.vault.writes, []);
+  assert.equal(t.vault.stat('VT/New.md'), null);
+  assert.equal(t.tools.journal.size, 0);
+});
+
+// ── writable-folders 2.4: the write scope in both write tools (ADR 0045) ─────
+
+const WIKI = {
+  'Wiki/test/pages/Topic.md': PLAN,
+  'Wiki/test/raw/Source.md': 'Status: draft\nsecret source text\n',
+  'Wiki/test/meta/Index.md': PLAN,
+};
+const wiki = (extra = {}) => setup({ notes: WIKI, folders: ['Wiki/test'], writable: ['Wiki/test/pages', 'Wiki/test/meta'], ...extra });
+const editSource = { path: 'Wiki/test/raw/Source.md', old_text: 'Status: draft', new_text: 'Status: final' };
+
+test('writable: an edit in a writable folder applies and is journaled; one in raw is refused "writable", nothing written, journaled or reviewed', async () => {
+  const t = wiki();
+  t.tools.reviews.bind('c1', 'conv', 't1');
+  const ok = await edit(t, { path: 'Wiki/test/pages/Topic.md', old_text: 'Status: draft', new_text: 'Status: final' });
+  assert.equal(ok.ok, true);
+  const refused = await edit(t, editSource, 'c2');
+  assert.equal(refused.ok, false);
+  assert.equal(refused.refused, true);
+  assert.equal(refused.reason, 'refused: writable');
+  assert.ok(refused.forModel.startsWith(PREFIX), refused.forModel);
+  assert.match(refused.forModel, /\[\[Wiki\/test\/raw\/Source\]\] is outside the folders the user lets agents change/);
+  assert.match(refused.forModel, /Writable folders: `Wiki\/test\/pages`, `Wiki\/test\/meta`/);
+  assert.ok(!refused.forModel.includes('.md'), refused.forModel);
+  assert.equal(t.vault.textOf('Wiki/test/raw/Source.md'), WIKI['Wiki/test/raw/Source.md']);
+  assert.equal(t.tools.journal.size, 1);
+  assert.deepEqual(t.tools.reviews.list('conv').map((r) => r.path), ['Wiki/test/pages/Topic.md']);
+  assert.match(t.logText(), /warn Path refused \(writable\): vault_edit_note Wiki\/test\/raw\/Source\.md/);
+});
+
+test('writable: an edit by link that resolves to a raw source is refused as "writable", not as not found; the line names the link and the path', async () => {
+  const t = wiki();
+  const refused = await edit(t, { path: '[[Source]]', old_text: 'Status: draft', new_text: 'x' });
+  assert.equal(refused.reason, 'refused: writable');
+  assert.match(refused.forModel, /\[\[Wiki\/test\/raw\/Source\]\]/);
+  assert.deepEqual(t.vault.writes, []);
+  assert.match(t.logText(), /warn Path refused \(writable\): vault_edit_note \[\[Source\]\] → Wiki\/test\/raw\/Source\.md/);
+});
+
+test('writable: a create in a writable folder applies and is journaled; by path or link outside it is refused, nothing written', async () => {
+  const t = wiki();
+  const ok = await create(t, { path: '[[Wiki/test/pages/New topic]]', content: 'x' });
+  assert.equal(ok.ok, true);
+  assert.equal(t.vault.textOf('Wiki/test/pages/New topic.md'), 'x');
+  assert.equal(t.tools.journal.size, 1);
+  for (const [id, path] of [['p', 'Wiki/test/raw/New.md'], ['l', '[[Wiki/test/raw/New]]']]) {
+    const refused = await create(t, { path, content: 'x' }, id);
+    assert.equal(refused.reason, 'refused: writable', path);
+    assert.equal(t.vault.stat('Wiki/test/raw/New.md'), null, path);
+  }
+  assert.equal(t.tools.journal.size, 1);
+});
+
+test('writable: a create from a link without a folder, placed at the root, is refused with the hint naming a link in the first writable folder', async () => {
+  const t = wiki({ folders: [] });
+  const refused = await create(t, { path: '[[Ideas]]', content: 'x' });
+  assert.equal(refused.reason, 'refused: writable');
+  assert.equal(refused.forModel, `${PREFIX}[[Ideas]] is outside the folders the user lets agents change: \`Wiki/test/pages\`, \`Wiki/test/meta\`. New notes without a folder go to the vault root; give a link with a folder inside them, e.g. [[Wiki/test/pages/Ideas]]. If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go.`);
+  assert.equal(t.vault.stat('Ideas.md'), null);
+  assert.match(t.logText(), /warn Path refused \(writable\): vault_create_note \[\[Ideas\]\] → Ideas\.md/);
+});
+
+test('writable: a create from a link without a folder that the new-note folder puts inside a writable folder applies', async () => {
+  const t = wiki({ newFolder: 'Wiki/test/pages' });
+  const ok = await create(t, { path: '[[Ideas]]', content: 'x' });
+  assert.equal(ok.ok, true);
+  assert.equal(t.vault.textOf('Wiki/test/pages/Ideas.md'), 'x');
+});
+
+test('writable: an existing note outside the writable folders is refused as "writable" before "note exists"', async () => {
+  const t = wiki();
+  const refused = await create(t, { path: 'Wiki/test/raw/Source.md', content: 'x' });
+  assert.equal(refused.reason, 'refused: writable');
+});
+
+test('writable: "Agents can change notes" off still gives "note changes off" first; a path outside "Allowed folders" still gives "allowed"', async () => {
+  const off = wiki();
+  const [offEdit, offCreate] = [off.tool('vault_edit_note'), off.tool('vault_create_note')];
+  off.settings.vaultWriteToolsEnabled = false; // an open session keeps its tools
+  assert.equal((await offEdit.handler(editSource, { toolCallId: 'o1' })).reason, 'refused: note changes off');
+  assert.equal((await offCreate.handler({ path: 'Wiki/test/raw/N.md', content: 'x' }, { toolCallId: 'o2' })).reason, 'refused: note changes off');
+  const t = wiki({ notes: { ...WIKI, 'Projects/Plan.md': PLAN } });
+  assert.equal((await edit(t, { path: 'Projects/Plan.md', old_text: 'Status: draft', new_text: 'x' })).reason, 'refused: allowed');
+  assert.equal((await create(t, { path: 'Projects/New.md', content: 'x' })).reason, 'refused: allowed');
+});
+
+test('writable: an empty list behaves as before: the read scope alone decides', async () => {
+  const t = setup({ notes: WIKI, folders: ['Wiki/test'], writable: [] });
+  assert.equal((await edit(t, editSource)).ok, true);
+  assert.equal((await create(t, { path: 'Wiki/test/raw/New.md', content: 'x' })).ok, true);
+  assert.ok(!t.logText().includes('writable'));
+});
+
+test('writable: every entry ignored refuses a create and an edit with the "nothing writable" message, and reads are not touched', async () => {
+  const t = wiki({ writable: ['Archive'] });
+  for (const result of [await edit(t, editSource), await create(t, { path: 'Wiki/test/pages/N.md', content: 'x' }, 'c2')]) {
+    assert.equal(result.reason, 'refused: writable');
+    assert.equal(result.forModel, `${PREFIX}no folder is writable: every entry in "Writable folders" is ignored, so nothing was written. Do not create or change another note instead; tell the user and ask where it should go.`);
+  }
+  assert.deepEqual(t.vault.writes, []);
+  const read = await t.tool('vault_read_note').handler({ path: 'Wiki/test/raw/Source.md' }, { toolCallId: 'r' });
+  assert.equal(read.ok, true, 'the same note is still readable');
+});
+
+test('writable: a setting change applies from the next call on the same tool object', async () => {
+  const t = setup({ notes: WIKI, folders: ['Wiki/test'], writable: [] });
+  const editTool = t.tool('vault_edit_note');
+  assert.equal((await editTool.handler(editSource, { toolCallId: 'a' })).ok, true);
+  t.settings.vaultWritableFolders = ['Wiki/test/pages'];
+  const refused = await editTool.handler({ path: 'Wiki/test/raw/Source.md', old_text: 'Status: final', new_text: 'Status: draft' }, { toolCallId: 'b' });
+  assert.equal(refused.reason, 'refused: writable');
+  t.settings.vaultWritableFolders = [];
+  assert.equal((await editTool.handler({ path: 'Wiki/test/raw/Source.md', old_text: 'Status: final', new_text: 'Status: draft' }, { toolCallId: 'c' })).ok, true);
+});
+
+test('writable: several wikis as plain folders', async () => {
+  const notes = { 'Wiki/ai-dev/meta/Log.md': PLAN, 'Wiki/ai-dev/raw/Src.md': PLAN, 'Wiki/data-platform/pages/P.md': PLAN };
+  const t = setup({ notes, writable: ['Wiki/data-platform/pages', 'Wiki/data-platform/meta', 'Wiki/ai-dev/pages', 'Wiki/ai-dev/meta'] });
+  const args = (path) => ({ path, old_text: 'Status: draft', new_text: 'x' });
+  assert.equal((await edit(t, args('Wiki/ai-dev/meta/Log.md'), 'a')).ok, true);
+  assert.equal((await edit(t, args('Wiki/ai-dev/raw/Src.md'), 'b')).reason, 'refused: writable');
+  assert.equal((await edit(t, args('Wiki/data-platform/pages/P.md'), 'c')).ok, true);
+});
+
+test('writable: the Kinetic folder only where "Allowed folders" opens it', async () => {
+  const notes = { 'Kinetic/instructions/House rules.md': PLAN, 'Kinetic/agents/Writer.md': PLAN };
+  const t = setup({ notes, folders: ['Projects', 'Kinetic/instructions'], writable: ['Kinetic/instructions', 'Kinetic/agents'] });
+  const args = (path) => ({ path, old_text: 'Status: draft', new_text: 'x' });
+  assert.equal((await edit(t, args('Kinetic/instructions/House rules.md'), 'a')).ok, true);
+  assert.equal((await edit(t, args('Kinetic/agents/Writer.md'), 'b')).reason, 'refused: allowed');
+});
+
+test('writable: no log line holds old_text, new_text or content, and a refused write logs one warn line with the rule, tool and path', async () => {
+  const t = wiki();
+  await edit(t, { path: 'Wiki/test/raw/Source.md', old_text: 'secret source text', new_text: 'brand new text' });
+  await create(t, { path: 'Wiki/test/raw/New.md', content: 'hidden content words' }, 'c2');
+  const warns = t.entries.filter((e) => e.level === 'warn');
+  assert.deepEqual(warns.map((e) => [e.source, e.text]), [
+    ['vault-tools', 'Path refused (writable): vault_edit_note Wiki/test/raw/Source.md'],
+    ['vault-tools', 'Path refused (writable): vault_create_note Wiki/test/raw/New.md'],
+  ]);
+  for (const secret of ['secret source', 'brand new', 'hidden content']) assert.ok(!t.logText().includes(secret), secret);
+});
+
+// ── writable-folders UPDATE-1: a write refused for its folder says not to write elsewhere (design.md D4) ──
+
+const ASK = 'Do not create or change another note instead; tell the user and ask where it should go';
+const NAMED = 'If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go';
+
+test('writable: an edit and a create by path outside the writable folders reach the agent with the whole text', async () => {
+  const t = wiki();
+  const text = (link) => `${PREFIX}${link} is outside the folders the user lets agents change, so nothing was written; you can still read it. `
+    + `Writable folders: \`Wiki/test/pages\`, \`Wiki/test/meta\`. ${ASK}.`;
+  assert.equal((await edit(t, editSource)).forModel, text('[[Wiki/test/raw/Source]]'));
+  assert.equal((await create(t, { path: 'Wiki/test/raw/New.md', content: 'x' }, 'c2')).forModel, text('[[Wiki/test/raw/New]]'));
+});
+
+test('allowed folders: a write refused "allowed" ends with the ask, by path and by link; a read of the same note does not', async () => {
+  const t = setup({ notes: { 'Wiki/A.md': PLAN, 'Archive/Plan.md': PLAN }, folders: ['Wiki'] });
+  const outside = `${PREFIX}[[Archive/Plan]] is outside the folders the user allows: \`Wiki\`.`;
+  const args = { old_text: 'Status: draft', new_text: 'x' };
+  assert.equal((await edit(t, { path: 'Archive/Plan.md', ...args })).forModel, `${outside} ${ASK}.`);
+  assert.equal((await create(t, { path: 'Archive/New.md', content: 'x' }, 'c2')).forModel,
+    `${PREFIX}[[Archive/New]] is outside the folders the user allows: \`Wiki\`. ${ASK}.`);
+  const byLink = await edit(t, { path: '[[Plan]]', ...args }, 'c3');
+  assert.equal(byLink.reason, 'refused: allowed');
+  assert.equal(byLink.forModel, `${PREFIX}[[Plan]] names a note outside the folders the user allows: \`Wiki\`. ${ASK}.`);
+  const read = await t.tool('vault_read_note').handler({ path: 'Archive/Plan.md' }, { toolCallId: 'r' });
+  assert.equal(read.forModel, outside);
+  const list = await t.tool('vault_list_folder').handler({ path: 'Archive' }, { toolCallId: 'l' });
+  assert.equal(list.forModel, `${PREFIX}\`Archive\` is outside the folders the user allows: \`Wiki\`.`);
+  assert.deepEqual(t.vault.writes, []);
+});
+
+test('allowed folders: the create-from-link hint ends with the narrower ask', async () => {
+  const t = setup({ folders: ['Projects'] });
+  const result = await create(t, { path: '[[Ideas]]', content: 'x' });
+  assert.equal(result.forModel, `${PREFIX}[[Ideas]] is outside the folders the user allows: \`Projects\`. `
+    + `New notes without a folder go to the vault root; give a link with a folder inside them, e.g. [[Projects/Ideas]]. ${NAMED}.`);
+});
+
+test('a create from a link naming a note outside the read scope ends with the ask; one naming a note inside does not (writable-folders verify 5.4)', async () => {
+  const t = setup({ notes: { 'Wiki/A.md': PLAN, 'Archive/Plan.md': PLAN, 'Kinetic/instructions/House rules.md': 'rules' }, folders: ['Wiki'] });
+  const outside = await create(t, { path: '[[Plan]]', content: 'x' }, 'n1');
+  assert.equal(outside.reason, 'refused: link names a note');
+  assert.equal(outside.forModel, `${PREFIX}[[Plan]] already names a note outside the folders the user allows: \`Wiki\`. ${ASK}.`);
+  const inside = await create(t, { path: '[[A]]', content: 'x' }, 'n2');
+  assert.equal(inside.reason, 'refused: link names a note');
+  assert.equal(inside.forModel, `${PREFIX}[[A]] already names [[Wiki/A]]. Use vault_edit_note to change it, or give a link with another folder for a new note.`);
+  const k = setup({ notes: { 'VT/Plan.md': PLAN, 'Kinetic/instructions/House rules.md': 'rules' } });
+  const kinetic = await create(k, { path: '[[House rules]]', content: 'x' }, 'n3');
+  assert.equal(kinetic.reason, 'refused: link names a note');
+  assert.equal(kinetic.forModel, `${PREFIX}\`Kinetic\` holds the user's agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders". ${ASK}.`);
+  assert.deepEqual(t.vault.writes, []);
+  assert.deepEqual(k.vault.writes, []);
+});
+
+test('kinetic: a create or edit refused "kinetic folder" ends with the ask; the read refusal is unchanged', async () => {
+  const t = setup({ notes: { 'VT/Plan.md': PLAN, 'Kinetic/instructions/House rules.md': 'rules' } });
+  const message = `${PREFIX}\`Kinetic\` holds the user's agent configuration and is not available to vault tools; the user can open it by adding it, or a folder inside it, to "Allowed folders".`;
+  const results = [
+    await create(t, { path: 'Kinetic/agents/Helper.md', content: 'x' }, 'k1'),
+    await create(t, { path: '[[Kinetic/agents/Helper]]', content: 'x' }, 'k2'),
+    await edit(t, { path: 'Kinetic/instructions/House rules.md', old_text: 'rules', new_text: 'other' }, 'k3'),
+    await edit(t, { path: '[[House rules]]', old_text: 'rules', new_text: 'other' }, 'k4'),
+  ];
+  for (const result of results) {
+    assert.equal(result.reason, 'refused: kinetic folder');
+    assert.equal(result.forModel, `${message} ${ASK}.`);
+  }
+  const read = await t.tool('vault_read_note').handler({ path: 'Kinetic/instructions/House rules.md' }, { toolCallId: 'r' });
+  assert.equal(read.forModel, message);
+  assert.deepEqual(t.vault.writes, []);
+});
+
+test('a write refused for a bad path (config folder, outside the vault) is unchanged: no ask', async () => {
+  const t = setup();
+  for (const path of ['.obsidian/a.md', '../a.md']) {
+    const result = await create(t, { path, content: 'x' }, path);
+    assert.ok(!result.forModel.includes(ASK), result.forModel);
+  }
 });

@@ -9,7 +9,7 @@ import type { ConversationRetentionSettings } from '../../core/conversation-hist
 import type { ActionSettings } from '../../core/actions/settings';
 import type { DiagnosticsSettings } from '../../core/diagnostics/settings';
 import type { VaultToolsSettings } from '../../core/vault-tools/settings';
-import type { EffectiveFolders } from '../../core/vault-tools/scope';
+import type { EffectiveFolders, WritableFolders } from '../../core/vault-tools/scope';
 import type { KineticFolderSettings } from '../../core/kinetic-folder/settings';
 import type { EffectiveKineticFolder } from '../../core/kinetic-folder/folder';
 import type { AgentSnapshot } from '../../core/custom-agents/registry';
@@ -68,6 +68,11 @@ export interface SettingsTabContext {
   openLogFolder(): Promise<void>;
   /** "Allowed folders" entries as vault tools use them: the usable folders and the ignored entries (vault-tools). */
   checkFolders(entries: readonly string[]): EffectiveFolders;
+  /**
+   * "Writable folders" entries as the write tools use them, checked against the "Allowed folders" entries as typed
+   * (not yet saved): the usable folders and the ignored entries (writable-folders, ADR 0045).
+   */
+  checkWritableFolders(writable: readonly string[], allowed: readonly string[]): WritableFolders;
   /** The Kinetic folder section (instruction-notes). */
   kineticFolder: {
     /** The folder a typed value gives, or the default with the reason; no log line. */

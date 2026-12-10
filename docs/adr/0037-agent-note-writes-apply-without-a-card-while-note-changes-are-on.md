@@ -3,6 +3,7 @@
 - Status: Accepted (Christoph, 2026-12-05, gate P of write-without-card)
 - Date: 2026-12-05
 - Capabilities: tool-permissions, vault-tools; constrains every later plugin write tool
+- Amended by [0045](0045-writes-have-their-own-folder-scope-inside-the-read-scope.md): Decision 2, "Allowed folders" and then "Writable folders" are checked in the handler on every call
 
 ## Context
 

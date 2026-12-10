@@ -30,7 +30,7 @@ import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
 import { NoteNameIndex } from './core/notes/note-identity';
 import { NotePicker } from './core/notes/note-picker';
-import { effectiveFolders } from './core/vault-tools/scope';
+import { effectiveFolders, effectiveWritableFolders } from './core/vault-tools/scope';
 import { VaultTools } from './core/vault-tools/service';
 import { ObsidianVault } from './adapters/obsidian/vault';
 import { ObsidianVaultWatcher } from './adapters/obsidian/vault-watcher';
@@ -1045,6 +1045,10 @@ export default class CopilotPlugin extends Plugin {
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),
       checkFolders: (entries) => effectiveFolders(entries, { normalize: (path) => this.vaultPort.normalize(path), configDir: this.vaultPort.configDir, kineticFolder: this.kineticFolder() }),
+      checkWritableFolders: (writable, allowed) => {
+        const base = { normalize: (path: string) => this.vaultPort.normalize(path), configDir: this.vaultPort.configDir, kineticFolder: this.kineticFolder() };
+        return effectiveWritableFolders(writable, { ...base, allowed: effectiveFolders(allowed, base) });
+      },
       kineticFolder: {
         check: (raw) => effectiveKineticFolder(raw, this.vaultPort),
         instructionsFolderExists: () => this.vaultPort.stat(instructionsFolderOf(this.kineticFolder()))?.type === 'folder',

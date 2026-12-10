@@ -272,6 +272,8 @@ test('placeNewNote: a link that names a note outside the scope never names it', 
   assert.equal(r.message, '[[Diary]] already names a note outside the folders the user allows: `Projects`');
   assert.ok(!r.message.includes('Journal'));
   assert.equal(r.logName, '[[Diary]] → Journal/Diary.md', 'logs keep paths');
+  assert.equal(r.rule, 'allowed', 'the rule that refuses the named note (writable-folders verify 5.4)');
+  assert.equal(place('[[Plan]]').rule, undefined, 'a note inside the scope has no rule');
 });
 
 test('placeNewNote: a link that names a file that is not a note is refused by the Markdown rule', () => {

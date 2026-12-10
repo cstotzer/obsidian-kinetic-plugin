@@ -13,6 +13,11 @@ export interface VaultToolsSettings {
    * from the Kinetic folder, which only an entry in it opens (instruction-notes, ADR 0042).
    */
   vaultToolsFolders: string[];
+  /**
+   * "Writable folders": vault folders as typed (trimmed, no empty entries) that narrow where the write tools create and
+   * edit notes, inside "Allowed folders"; empty means the same as "Allowed folders" (writable-folders, ADR 0045).
+   */
+  vaultWritableFolders: string[];
 }
 
 const isString = (value: unknown): value is string => typeof value === 'string';
@@ -23,13 +28,18 @@ export function folderEntries(lines: readonly string[]): string[] {
 }
 
 export const vaultToolsSection: SettingsSection<VaultToolsSettings> = {
-  keys: ['vaultWriteToolsEnabled', 'vaultToolsFolders'],
+  keys: ['vaultWriteToolsEnabled', 'vaultToolsFolders', 'vaultWritableFolders'],
   read: (data) => ({
     vaultWriteToolsEnabled: readBoolean(data.vaultWriteToolsEnabled, false),
     // Entries are validated by the scope, not here: an invalid entry stays stored and visible.
     vaultToolsFolders: folderEntries(readList(data.vaultToolsFolders, isString, () => [])),
+    vaultWritableFolders: folderEntries(readList(data.vaultWritableFolders, isString, () => [])),
   }),
-  write: (value) => ({ vaultWriteToolsEnabled: value.vaultWriteToolsEnabled, vaultToolsFolders: [...value.vaultToolsFolders] }),
+  write: (value) => ({
+    vaultWriteToolsEnabled: value.vaultWriteToolsEnabled,
+    vaultToolsFolders: [...value.vaultToolsFolders],
+    vaultWritableFolders: [...value.vaultWritableFolders],
+  }),
 };
 
 export const vaultToolsTabSection: TabSectionInfo = { id: 'vault-tools', heading: 'Vault tools', order: 250 };

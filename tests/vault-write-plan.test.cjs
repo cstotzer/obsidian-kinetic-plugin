@@ -288,11 +288,11 @@ test('create by link: a link with a folder is planned at that path, missing fold
 test('create by link: outside "Allowed folders" is refused with the hint for the folder and for the root', async () => {
   const inbox = createSetup({ newFolder: 'Inbox', folders: ['Projects'] });
   const a = await P.checkCreate(inbox.ctx, { path: '[[Ideas]]', content: 'x' });
-  refused(a, /^Not a user decision: .*\[\[Ideas\]\] is outside the folders the user allows: `Projects`\. New notes without a folder go to `Inbox\/`; give a link with a folder inside them, e\.g\. \[\[Projects\/Ideas\]\]\.$/);
+  refused(a, /^Not a user decision: .*\[\[Ideas\]\] is outside the folders the user allows: `Projects`\. New notes without a folder go to `Inbox\/`; give a link with a folder inside them, e\.g\. \[\[Projects\/Ideas\]\]\. If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go\.$/);
   assert.ok(!a.feedback.includes('.md'), a.feedback);
   assert.match(inbox.logText(), /Path refused \(allowed\): vault_create_note \[\[Ideas\]\] → Inbox\/Ideas\.md/);
   const root = createSetup({ folders: ['Projects'] });
-  refused(await P.checkCreate(root.ctx, { path: '[[Ideas]]', content: 'x' }), /New notes without a folder go to the vault root; give a link with a folder inside them, e\.g\. \[\[Projects\/Ideas\]\]\.$/);
+  refused(await P.checkCreate(root.ctx, { path: '[[Ideas]]', content: 'x' }), /New notes without a folder go to the vault root; give a link with a folder inside them, e\.g\. \[\[Projects\/Ideas\]\]\. If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go\.$/);
   const folder = createSetup({ newFolder: 'Inbox', folders: ['Projects'] });
   const withFolder = await P.checkCreate(folder.ctx, { path: '[[Other/Ideas]]', content: 'x' });
   refused(withFolder, /outside the folders the user allows/);
@@ -311,7 +311,7 @@ test('create by link: a link that names a note is refused with the warn line; in
   assert.equal(inside.reason, 'link names a note');
   assert.match(logText(), /Write refused \(link names a note\): vault_create_note \[\[Ideas\]\] → Projects\/Ideas\.md/);
   const outside = await P.checkCreate(ctx, { path: '[[Diary]]', content: 'x' });
-  refused(outside, /\[\[Diary\]\] already names a note outside the folders the user allows: `Projects`\.$/);
+  refused(outside, /\[\[Diary\]\] already names a note outside the folders the user allows: `Projects`\. Do not create or change another note instead; tell the user and ask where it should go\.$/); // writable-folders verify 5.4
   assert.ok(!outside.feedback.includes('Journal'), outside.feedback);
 });
 
@@ -362,4 +362,80 @@ test('edit refusals no longer say "with a path"', async () => {
   assert.match(missing.feedback, /Use vault_create_note for a new note, or vault_search_notes to find it\.$/);
   const link = await P.checkEdit(ctx, { path: '[[Missing]]', old_text: 'a', new_text: 'b' });
   assert.match(link.feedback, /or vault_create_note for a new note$|or vault_create_note for a new note\.$/);
+});
+
+// ── writable-folders 2.3: checkWritableScoped (src/core/vault-tools/context.ts) ──
+
+const C = loadSource('core/vault-tools/context.ts');
+
+test('checkWritableScoped: a path inside a writable folder passes with no log line; no entries pass every path', () => {
+  const t = setup({}, { writable: ['Wiki/test/pages'] });
+  assert.deepEqual(C.checkWritableScoped(t.ctx, C.scopeOf(t.ctx), 'vault_edit_note', 'Wiki/test/pages/Topic.md'), { ok: true });
+  const open = setup({}, {});
+  assert.deepEqual(C.checkWritableScoped(open.ctx, C.scopeOf(open.ctx), 'vault_edit_note', 'Anywhere/x.md'), { ok: true });
+  assert.deepEqual([...t.entries, ...open.entries], []);
+});
+
+test('checkWritableScoped: a refusal is a plugin refusal "refused: writable" with one vault-tools warn line, no note text', () => {
+  const t = setup({}, { writable: ['Wiki/test/pages', 'Wiki/test/meta'] });
+  const result = C.checkWritableScoped(t.ctx, C.scopeOf(t.ctx), 'vault_edit_note', 'Wiki/test/raw/Source.md');
+  assert.equal(result.ok, false);
+  assert.equal(result.result.refused, true);
+  assert.equal(result.result.reason, 'refused: writable');
+  assert.equal(result.result.forModel, `${PREFIX}[[Wiki/test/raw/Source]] is outside the folders the user lets agents change, so nothing was written; you can still read it. Writable folders: \`Wiki/test/pages\`, \`Wiki/test/meta\`. Do not create or change another note instead; tell the user and ask where it should go.`);
+  assert.deepEqual(t.entries.map((e) => [e.source, e.level, e.text]), [['vault-tools', 'warn', 'Path refused (writable): vault_edit_note Wiki/test/raw/Source.md']]);
+});
+
+test('checkWritableScoped: a link is logged as "<link> → <path>"', () => {
+  const t = setup({}, { writable: ['Wiki/test/pages'] });
+  C.checkWritableScoped(t.ctx, C.scopeOf(t.ctx), 'vault_create_note', 'Wiki/test/raw/Source.md', { link: '[[Source]]', placement: 'link folder' });
+  assert.deepEqual(t.entries.map((e) => e.text), ['Path refused (writable): vault_create_note [[Source]] → Wiki/test/raw/Source.md']);
+});
+
+test('checkWritableScoped: a link without a folder placed outside gets where such notes go and a link in the first writable folder', () => {
+  const t = setup({}, { writable: ['Wiki/test/pages', 'Wiki/test/meta'] });
+  const result = C.checkWritableScoped(t.ctx, C.scopeOf(t.ctx), 'vault_create_note', 'Ideas.md', { link: '[[Ideas]]', placement: 'new-note location' });
+  assert.equal(result.result.reason, 'refused: writable');
+  assert.equal(result.result.forModel, `${PREFIX}[[Ideas]] is outside the folders the user lets agents change: \`Wiki/test/pages\`, \`Wiki/test/meta\`. New notes without a folder go to the vault root; give a link with a folder inside them, e.g. [[Wiki/test/pages/Ideas]]. If the user named a folder for the note, do not put it in another one; tell the user and ask where it should go.`);
+  const inbox = C.checkWritableScoped(t.ctx, C.scopeOf(t.ctx), 'vault_create_note', 'Inbox/Ideas.md', { link: '[[Ideas]]', placement: 'new-note location' });
+  assert.match(inbox.result.forModel, /New notes without a folder go to `Inbox\/`; give a link/);
+});
+
+test('checkWritableScoped: nothing writable gives the plain message, also for a new-note location', () => {
+  const t = setup({}, { writable: ['Archive'], folders: ['Wiki'] });
+  const result = C.checkWritableScoped(t.ctx, C.scopeOf(t.ctx), 'vault_create_note', 'Wiki/x.md', { link: '[[x]]', placement: 'new-note location' });
+  assert.equal(result.result.forModel, `${PREFIX}no folder is writable: every entry in "Writable folders" is ignored, so nothing was written. Do not create or change another note instead; tell the user and ask where it should go.`);
+});
+
+test('checkWritableScoped: the setting is read on each call (ADR 0012)', () => {
+  const t = setup({}, { writable: [] });
+  const scope = C.scopeOf(t.ctx);
+  assert.equal(C.checkWritableScoped(t.ctx, scope, 'vault_edit_note', 'Wiki/raw/x.md').ok, true);
+  t.settings.vaultWritableFolders = ['Wiki/pages'];
+  assert.equal(C.checkWritableScoped(t.ctx, scope, 'vault_edit_note', 'Wiki/raw/x.md').ok, false);
+});
+
+// ── writable-folders 2.4: the checks call the write scope ──
+
+test('checkEdit: a note outside the writable folders is refused "writable" before it is looked at; one inside passes', () => {
+  const t = setup({ 'Wiki/raw/Src.md': 'a', 'Wiki/pages/Top.md': 'a' }, { writable: ['Wiki/pages'] });
+  const refusedResult = P.checkEdit(t.ctx, { path: 'Wiki/raw/Src.md', old_text: 'a', new_text: 'b' });
+  refused(refusedResult, /\[\[Wiki\/raw\/Src\]\] is outside the folders the user lets agents change/);
+  assert.equal(refusedResult.reason, 'refused: writable');
+  assert.equal(t.vault.readCount, 0);
+  assert.equal(P.checkEdit(t.ctx, { path: 'Wiki/pages/Top.md', old_text: 'a', new_text: 'b' }).ok, true);
+});
+
+test('checkEdit: a link to a note outside the writable folders is refused "writable", not "note missing"', () => {
+  const t = setup({ 'Wiki/raw/Src.md': 'a' }, { writable: ['Wiki/pages'] });
+  const result = P.checkEdit(t.ctx, { path: '[[Src]]', old_text: 'a', new_text: 'b' });
+  assert.equal(result.reason, 'refused: writable');
+});
+
+test('checkCreate: the write scope is checked on the final path of a path and of a link, before the exists check', () => {
+  const t = setup({ 'Wiki/raw/Src.md': 'a' }, { writable: ['Wiki/pages'] });
+  assert.equal(P.checkCreate(t.ctx, { path: 'Wiki/raw/Src.md', content: 'x' }).reason, 'refused: writable');
+  assert.equal(P.checkCreate(t.ctx, { path: '[[Wiki/raw/New]]', content: 'x' }).reason, 'refused: writable');
+  assert.equal(P.checkCreate(t.ctx, { path: '[[Wiki/pages/New]]', content: 'x' }).ok, true);
+  assert.equal(P.checkCreate(t.ctx, { path: 'Wiki/pages/New.md', content: 'x' }).ok, true);
 });

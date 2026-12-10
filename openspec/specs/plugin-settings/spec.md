@@ -205,9 +205,14 @@ The settings tab SHALL group the settings into one section per capability. Each 
 - **AND** "Delete conversations after" is under "Conversations"
 - **AND** the "Kinetic folder" setting, the instruction notes and "New instructions note" are under "Kinetic folder"
 - **AND** the agent notes and "New agent" are under "Agents"
-- **AND** "Agents can change notes" and "Allowed folders" are under "Vault tools"
+- **AND** "Agents can change notes", "Allowed folders" and "Writable folders" are under "Vault tools", in this order
 - **AND** "Default action model" and the action list are under "Editor actions"
 - **AND** "Log level", "Log-file path" and "Open log folder" are under "Diagnostics"
+
+#### Scenario: A new list setting starts empty
+- **GIVEN** saved data from a plugin version without "Writable folders"
+- **WHEN** the plugin loads
+- **THEN** "Writable folders" is empty, every other option keeps its saved value, and the settings version is unchanged
 
 ### Requirement: Buttons in the settings tab follow one style rule
 In the settings tab, at most one button per section SHALL use the call-to-action style, and only for the button that applies changes. Buttons that delete or discard something SHALL use the warning style and SHALL ask for confirmation in a dialog whose confirm button also uses the warning style. Every other button SHALL use the default style.

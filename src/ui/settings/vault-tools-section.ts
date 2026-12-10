@@ -1,13 +1,13 @@
 // Settings tab section of vault-tools (design.md of vault-read-tools,
 // Decision 7, and of vault-write-toggle, Decision 2): "Agents can change notes"
-// and "Allowed folders". The ignored
-// entries and, when every entry is ignored, a warning show under the field
-// and update while the user types; the list saves when the field loses focus.
+// and "Allowed folders", and "Writable folders" (writable-folders, ADR 0045). The ignored
+// entries and, when every entry is ignored, a warning show under each field
+// and update while the user types in either; a list saves when its field loses focus.
 // They sit in the field's description, so inside its card (instruction-notes 6.7).
 
 import { Setting } from 'obsidian';
 import { folderEntries, vaultToolsTabSection } from '../../core/vault-tools/settings';
-import type { EffectiveFolders } from '../../core/vault-tools/scope';
+import type { EffectiveFolders, WritableFolders } from '../../core/vault-tools/scope';
 import type { SettingsTabSection } from './context';
 import { appendInlineCode } from './inline-code';
 
@@ -19,11 +19,16 @@ export const VAULT_WRITE_TOGGLE_DESCRIPTION =
 export const ALLOWED_FOLDERS_DESCRIPTION =
   'One folder per line. Empty: the whole vault apart from the Kinetic folder. The config folder and .trash are never available. '
   + 'A folder inside the Kinetic folder opens that part, in addition to the rest.';
+export const WRITABLE_FOLDERS_DESCRIPTION =
+  'One folder per line, inside "Allowed folders". Agents create and edit notes only there; they still read every allowed folder. '
+  + 'Empty: the same as "Allowed folders". Applies only while "Agents can change notes" is on.';
+export const NO_WRITABLE_WARNING =
+  'No folder is writable: every entry is ignored. Agents can\'t create or change any note until you fix or clear this list.';
 export const NO_FOLDER_WARNING =
   'No folder is available to vault tools: every entry is ignored. Agents can\'t read any note until you fix or clear this list.';
 
 /** "Ignored: ../outside (outside the vault), .obsidian (config folder)", or null when nothing is ignored. */
-export function ignoredText(folders: EffectiveFolders): string | null {
+export function ignoredText(folders: Pick<EffectiveFolders | WritableFolders, 'ignored'>): string | null {
   if (folders.ignored.length === 0) return null;
   return `Ignored: ${folders.ignored.map(({ entry, reason }) => `${entry} (${reason})`).join(', ')}`;
 }
@@ -70,8 +75,28 @@ export const vaultToolsSettingsSection: SettingsTabSection = {
         });
       });
 
-    // Under the field: the ignored entries, and the warning when nothing is left.
+    let typedWritable = vaultTools.vaultWritableFolders.join('\n');
+    const writableSetting = new Setting(containerEl)
+      .setName('Writable folders')
+      .setDesc(WRITABLE_FOLDERS_DESCRIPTION)
+      .addTextArea((area) => {
+        area.setPlaceholder('Wiki/data-platform/pages\nWiki/data-platform/meta').setValue(typedWritable).onChange((value) => {
+          typedWritable = value;
+          showNotes();
+        });
+        area.inputEl.rows = 3;
+        // Saved when the field loses focus, only when the entries changed.
+        area.inputEl.addEventListener('blur', () => {
+          const entries = linesOf(typedWritable);
+          if (JSON.stringify(entries) === JSON.stringify(vaultTools.vaultWritableFolders)) return;
+          vaultTools.vaultWritableFolders = entries;
+          void context.store.save('vaultTools').catch((error: unknown) => context.log.error('Saving "Writable folders" failed', error));
+        });
+      });
+
+    // Under each field: the ignored entries, and the warning when nothing is left. Both follow what is typed in either field.
     const notes = foldersSetting.descEl.createDiv({ cls: 'kinetic-vault-tools-folder-notes' });
+    const writableNotes = writableSetting.descEl.createDiv({ cls: 'kinetic-vault-tools-folder-notes' });
     const showNotes = () => {
       notes.empty();
       const folders = context.checkFolders(linesOf(typed));
@@ -80,6 +105,12 @@ export const vaultToolsSettingsSection: SettingsTabSection = {
       const opens = kineticEntriesText(folders);
       if (opens) appendInlineCode(notes.createDiv(), opens);
       if (folders.hadEntries && folders.folders.length === 0 && folders.kinetic.length === 0) notes.createDiv({ cls: 'mod-warning', text: NO_FOLDER_WARNING });
+
+      writableNotes.empty();
+      const writable = context.checkWritableFolders(linesOf(typedWritable), linesOf(typed));
+      const writableIgnored = ignoredText(writable);
+      if (writableIgnored) writableNotes.createDiv({ text: writableIgnored });
+      if (writable.hadEntries && writable.folders?.length === 0) writableNotes.createDiv({ cls: 'mod-warning', text: NO_WRITABLE_WARNING });
     };
     showNotes();
   },
