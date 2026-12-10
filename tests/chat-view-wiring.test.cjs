@@ -848,7 +848,8 @@ test('wiring: the view asks the vault tools for the selected agent\'s folders (a
   const asked = [];
   const curator = { ...noteAgent('curator', 'Curator'), folders: { read: ['Wiki'], write: null } };
   const vaultTools = { ...reviewWorld().vaultTools, tools: (agent) => { asked.push(agent); return []; } };
-  const runtime = { state: { status: 'ready' }, beginActivity: () => () => {}, createSession: async () => fakeSession() };
+  let session = null;
+  const runtime = { state: { status: 'ready' }, beginActivity: () => () => {}, createSession: async () => { session = fakeSession(); return session; } };
   const ui = await openView({
     vaultTools,
     hostValues: {
@@ -864,4 +865,6 @@ test('wiring: the view asks the vault tools for the selected agent\'s folders (a
   ui.enter();
   await settle();
   assert.deepEqual(asked, [{ name: 'curator', read: ['Wiki'], write: null }]);
+  session.emit('session.idle');
+  await settle();
 });
