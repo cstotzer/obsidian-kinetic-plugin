@@ -23,6 +23,8 @@ import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic
 import { AgentRegistry } from './core/custom-agents/registry';
 import { agentLabelOf, agentsFolderOf, newAgentNotePath } from './core/custom-agents/paths';
 import { NEW_AGENT_TEMPLATE } from './core/custom-agents/template';
+import { pluginCommandNames } from './core/commands/plugin-commands';
+import { SkillRegistry } from './core/skills/registry';
 import { CHAT_BUILTIN_TOOL_NAMES } from './adapters/sdk/permissions';
 import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstructionsNotePath } from './core/kinetic-folder/folder';
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
@@ -158,6 +160,7 @@ export default class CopilotPlugin extends Plugin {
   private vaultWatcherInstance?: ObsidianVaultWatcher;
   private instructionChangesInstance?: InstructionChanges;
   private agentRegistryInstance?: AgentRegistry;
+  private skillRegistryInstance?: SkillRegistry;
   private noteNameIndex?: NoteNameIndex;
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
@@ -251,6 +254,20 @@ export default class CopilotPlugin extends Plugin {
       builtinTools: new Set(CHAT_BUILTIN_TOOL_NAMES),
       // The catalog is unknown until it loads; an empty one counts as unknown.
       models: () => (this.availableModels.length > 0 ? this.availableModels.map((model) => model.id) : null),
+      log: this.logger.forSource('custom-agents'),
+    }));
+  }
+
+  /**
+   * The skill notes as chat sessions get them (vault-skills, ADR 0047): valid skills and invalid notes with reasons.
+   * Built on first use; watches `<Kinetic folder>/skills/` until unload. The only reader of that folder.
+   */
+  get skills(): SkillRegistry {
+    return (this.skillRegistryInstance ??= new SkillRegistry({
+      vault: this.vaultPort,
+      watch: this.vaultWatcher,
+      kineticFolder: () => this.kineticFolder(),
+      reservedNames: pluginCommandNames,
       log: this.logger.forSource('custom-agents'),
     }));
   }
@@ -422,6 +439,10 @@ export default class CopilotPlugin extends Plugin {
     const agents = this.agents;
     this.settingsStore.subscribe('kineticFolder', () => agents.reload({ kind: 'kinetic folder' }));
     this.app.workspace.onLayoutReady(() => agents.reload({ kind: 'load' }));
+    // Skill notes (vault-skills): the same, for the skills folder.
+    const skills = this.skills;
+    this.settingsStore.subscribe('kineticFolder', () => skills.reload({ kind: 'kinetic folder' }));
+    this.app.workspace.onLayoutReady(() => skills.reload({ kind: 'load' }));
     // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
     for (const event of ['create', 'delete', 'rename'] as const) {
       this.registerEvent(this.app.vault.on(event as 'rename', (file?: TAbstractFile, oldPath?: string) => {
@@ -784,6 +805,7 @@ export default class CopilotPlugin extends Plugin {
 
     this.instructionChangesInstance?.dispose();
     this.agentRegistryInstance?.dispose();
+    this.skillRegistryInstance?.dispose();
     // Close chat sessions, then stop the CLI with a bounded wait; then write
     // what is pending to the log file (later lines reach the console only).
     // Obsidian does not await onunload(), so this runs on in the background.

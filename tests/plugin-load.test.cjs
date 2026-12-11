@@ -1185,8 +1185,9 @@ test('agent notes: the registry loads at layout ready, the host gives the valid 
   Object.defineProperty(plugin, 'vaultPort', { value: vault });
   await plugin.onload();
   assert.deepEqual(plugin.agents.snapshot().all, [], 'nothing before layout ready');
-  assert.equal(registered.layoutReady.length, 1);
+  assert.equal(registered.layoutReady.length, 2, 'the agent notes and the skill notes');
   assert.ok(watchers.some(({ filter }) => filter('Kinetic/agents/X.md') && !filter('AGENTS.md')), 'a subscriber for the agents folder');
+  assert.ok(watchers.some(({ filter }) => filter('Kinetic/skills/X.md') && !filter('AGENTS.md')), 'a subscriber for the skills folder');
 
   const host = plugin.chatViewHost().customAgents();
   registered.layoutReady[0]();

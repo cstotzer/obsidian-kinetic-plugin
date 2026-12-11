@@ -74,6 +74,16 @@ export function pluginCommandSource(actions: PluginCommandActions, registry: () 
   return { id: 'plugin', commands: () => commands };
 }
 
+/** The names and aliases of the plugin's own commands, read from its source: no skill note can take one (vault-skills, D2). */
+export function pluginCommandNames(): string[] {
+  const none = () => {};
+  const source = pluginCommandSource(
+    { newConversation: none, openHistory: none, renameTo: none, openRename: none, selectAgent: () => false, openAgentMenu: none, agentChoices: () => [] },
+    () => { throw new Error('never run'); },
+  );
+  return source.commands().flatMap((command) => [command.name, ...command.aliases]);
+}
+
 /** Whether `input` names the agent: its name or display name, any case. */
 function matchesAgent(agent: { name: string; displayName: string }, input: string): boolean {
   const wanted = input.trim().toLowerCase();
