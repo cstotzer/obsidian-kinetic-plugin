@@ -9,7 +9,7 @@ When a chat session is created or resumed with a selected note agent whose note 
 - **THEN** the agent is told that it reads notes only in `Wiki/test` and creates and changes notes only in `Wiki/test/pages`
 
 #### Scenario: A resumed session tells the agent again
-- **GIVEN** a conversation with `wiki-curator` selected whose session was closed, and its `kinetic-write` changed to `[Wiki/test/meta]` meanwhile
+- **GIVEN** "Agents can change notes" is on, a conversation with `wiki-curator` selected whose session was closed, and its `kinetic-write` changed to `[Wiki/test/meta]` meanwhile
 - **WHEN** the user continues the conversation
 - **THEN** the resumed session tells the agent that it creates and changes notes only in `Wiki/test/meta`
 
@@ -24,7 +24,7 @@ When a chat session is created or resumed with a selected note agent whose note 
 - **THEN** the agent is told that it reads notes only in `Wiki/test`, and `Archive` is not named
 
 #### Scenario: Every entry of a field ignored
-- **GIVEN** "Writable folders" holds `Wiki/test/meta` and the selected agent's `kinetic-write` holds only `Wiki/test/pages`
+- **GIVEN** "Agents can change notes" is on, "Writable folders" holds `Wiki/test/meta` and the selected agent's `kinetic-write` holds only `Wiki/test/pages`
 - **WHEN** a session is created
 - **THEN** the agent is told that it can change no note, and `Wiki/test/pages` is not named
 

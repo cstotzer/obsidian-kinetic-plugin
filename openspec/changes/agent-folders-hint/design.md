@@ -12,7 +12,7 @@ A selected note agent's `kinetic-read` / `kinetic-write` narrow its session's sc
 
 ## Decisions
 
-### D1. The line goes at the end of the selected agent's prompt (Proposed, pick of PROPOSE)
+### D1. The line goes at the end of the selected agent's prompt (Accepted by Christoph 2026-12-11)
 
 `sessionOptions` appends the line, after a blank line, to the `prompt` of the selected agent's definition in the session's `agents`, the same way it already drops that definition's `model` (`stripModel`). Only the selected agent's definition changes; the Notes Explorer and the other note agents keep their prompts.
 
@@ -22,16 +22,16 @@ Delegated sub-agents need nothing: each runs on its own definition's prompt (the
 
 Alternative rejected: the session's system message. It is shared by the whole session, is built before the selected agent is known (`options.systemMessage()`), and nothing proves the CLI shows it to a selected custom agent (the CLI may run the agent's prompt in its place); "Chat" would also need a no-line branch there.
 
-### D2. Wording (Proposed, pick of PROPOSE)
+### D2. Wording (Accepted by Christoph 2026-12-11)
 
 A pure function `agentFoldersLine(folders: AgentFolders, canWrite: boolean): string | null` in new `src/core/custom-agents/folders-line.ts`. Folders are vault paths in backticks, joined with `, `, in the note's order (`effectiveAgentFolders` keeps it). Parts, each only when its field is non-null in `AgentFolders`:
 
 - read, folders kept: ``you read notes only in `Wiki/test` ``
-- read, every entry ignored (`[]`): `you can read no note, because every folder in your kinetic-read is ignored`
+- read, every entry ignored (`[]`): `you can read no note, because none of the folders in your kinetic-read is open in this vault`
 - write (only with `canWrite`), folders kept: ``you create and change notes only in `Wiki/test/pages` ``
-- write, every entry ignored: `you can change no note, because every folder in your kinetic-write is ignored`
+- write, every entry ignored: `you can change no note, because none of the folders in your kinetic-write is writable in this vault`
 
-The line: `Your folders: <parts joined with "; ">. Calls outside them are refused; if the work needs another folder, tell the user.` No part → `null` (no line). Example: ``Your folders: you read notes only in `Wiki/test`; you create and change notes only in `Wiki/test/pages`. Calls outside them are refused; if the work needs another folder, tell the user.``
+The line: `Your folders: <parts joined with "; ">. A read or change outside the folders named for it is refused; if the work needs another folder, tell the user.` The tail claims nothing about a field the note does not set: with only `kinetic-write`, reads follow "Allowed folders" alone, so the line says nothing about where the agent reads. No part → `null` (no line). Example: ``Your folders: you read notes only in `Wiki/test`; you create and change notes only in `Wiki/test/pages`. A read or change outside the folders named for it is refused; if the work needs another folder, tell the user.``
 
 ### D3. When there is a line (recommended by the BRIEF)
 
@@ -77,5 +77,4 @@ No other log point.
 
 ## Open Questions
 
-1. D1, where the line goes: pick the selected agent's prompt.
-2. D2, wording: pick as written.
+None (D1 and D2 accepted by Christoph 2026-12-11).
