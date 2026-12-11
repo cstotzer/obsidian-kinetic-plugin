@@ -53,6 +53,7 @@ const { CopilotSettingTab } = loadSource('ui/settings/settings-tab.ts', mocks);
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 const { NEW_AGENT_TEMPLATE } = loadSource('core/custom-agents/template.ts');
+const { NEW_SKILL_TEMPLATE } = loadSource('core/skills/template.ts');
 const settle = async () => { for (let i = 0; i < 10; i++) await tick(); };
 const models = [{ id: 'auto', name: 'Auto' }, { id: 'gpt-x', name: 'GPT X' }];
 
@@ -89,7 +90,7 @@ function openTab(plugin, context = {}) {
 const headings = () => ui.settings.filter((s) => s.heading).map((s) => s.name);
 /** The setting names between a heading and the next top-level heading (action blocks have their own headings). */
 function under(heading) {
-  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics'];
+  const tops = ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Skills', 'Vault tools', 'Editor actions', 'Diagnostics'];
   const start = ui.settings.findIndex((s) => s.heading && s.name === heading);
   const names = [];
   for (const s of ui.settings.slice(start + 1)) {
@@ -99,7 +100,7 @@ function under(heading) {
   return names;
 }
 /** The call-to-action buttons of the Copilot CLI section: one at most (ADR 0014); "New instructions note" belongs to its own section. */
-const copilotCliCtas = () => buttons().filter((b) => b.cta && b.text !== 'New instructions note' && b.text !== 'New agent').map((b) => b.text);
+const copilotCliCtas = () => buttons().filter((b) => b.cta && b.text !== 'New instructions note' && b.text !== 'New agent' && b.text !== 'New skill').map((b) => b.text);
 const buttons = () => ui.settings.flatMap((s) => s.controls).filter((c) => c.kind === 'button');
 const dropdown = (name) => ui.setting(name).controls.find((c) => c.kind === 'dropdown');
 
@@ -113,8 +114,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   // The section headings in this order; the action blocks' own headings sit between Editor actions and Diagnostics.
   // MODIFIED by vault-read-tools: "Vault tools" between Chat and Editor actions.
   // MODIFIED by conversation-retention: "Conversations" between Chat and Vault tools.
-  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
-  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Vault tools', 'Editor actions', 'Diagnostics']);
+  const top = headings().filter((h) => ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Skills', 'Vault tools', 'Editor actions', 'Diagnostics'].includes(h));
+  assert.deepEqual(top, ['Copilot CLI', 'Chat', 'Conversations', 'Kinetic folder', 'Agents', 'Skills', 'Vault tools', 'Editor actions', 'Diagnostics']);
   assert.equal(headings().at(-1), 'Diagnostics');
   // MODIFIED by runtime-manager: the runtime status, and Reconnect always shown right below it.
   // MODIFIED by cli-environment-and-discovery: the three environment settings after the path field.
@@ -128,6 +129,7 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   assert.deepEqual(under('Kinetic folder'), ['Kinetic folder', 'Instruction notes', 'New instructions note']);
   // vault-agents 5.1: the Agents section sits after the Kinetic folder and before Vault tools.
   assert.deepEqual(under('Agents'), ['Agent notes', 'New agent']);
+  assert.deepEqual(under('Skills'), ['Skill notes', 'New skill']);
   assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders', 'Writable folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
@@ -137,12 +139,12 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   assert.deepEqual(under('Diagnostics'), ['Log level', 'Log-file path', 'Open log folder']);
 });
 
-test('button styles: only Reconnect, New instructions note and New agent are call to action; Delete and Restore are destructive; the rest default', async () => {
+test('button styles: only Reconnect, New instructions note, New agent and New skill are call to action; Delete and Restore are destructive; the rest default', async () => {
   const { plugin } = await loadPlugin({ cliPathOverride: true });
   plugin.availableModels = models;
   openTab(plugin);
   const all = buttons();
-  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect', 'New instructions note', 'New agent']);
+  assert.deepEqual(all.filter((b) => b.cta).map((b) => b.text), ['Reconnect', 'New instructions note', 'New agent', 'New skill']);
   const destructive = all.filter((b) => b.destructive).map((b) => b.text);
   assert.equal(destructive.filter((t) => t === 'Delete').length, BUILT_IN_ACTIONS.length);
   assert.ok(destructive.includes('Restore default actions'));
@@ -1352,4 +1354,75 @@ test('Agents: the folders redraw after "Allowed folders" changes', async () => {
   await world.plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Wiki', 'Archive']; });
   await settle();
   assert.deepEqual(folderLines(list), [['kinetic-agent-folders', 'read: Wiki, Archive · write: all writable folders']]);
+});
+
+// ── vault-skills 6.1: the Skills section and the Agents section's skills ──────
+
+const skillNote = (description = 'About it', extra = '') => `---\n${description === null ? '' : `description: ${description}\n`}${extra}---\nDo the work.\n`;
+
+async function skillsTab(notes) {
+  const world = await kineticTab(notes);
+  await settle();
+  const list = () => ui.setting('Skill notes').descEl.children.find((c) => c.cls === 'kinetic-agent-list');
+  const rows = () => list().children.map((c) => ui.textOf(c));
+  return { ...world, list, rows };
+}
+
+test('Skills: valid and invalid notes in path order, with name, description, flags, ignored fields and reason', async () => {
+  const { rows, list, opened } = await skillsTab({
+    'Kinetic/skills/Wiki ingest.md': skillNote('About it', 'user-invocable: false\ndisable-model-invocation: true\nargument-hint: "[note]"\n'),
+    'Kinetic/skills/lint-links/SKILL.md': skillNote('x'.repeat(200), 'hooks: y\n'),
+    'Kinetic/skills/Draft.md': skillNote(null, 'name: draft\n'),
+  });
+  const [draft, wiki, lint] = rows();
+  assert.match(draft, /^Draft invalid: no description$/);
+  assert.ok(wiki.startsWith('Wiki ingest wiki-ingest About it'), wiki);
+  assert.ok(wiki.includes('input: [note]') && wiki.includes('not in the / menu, not for the model'), wiki);
+  assert.ok(lint.startsWith(`lint-links lint-links ${'x'.repeat(119)}…`), lint);
+  assert.ok(lint.endsWith('ignored: hooks'), lint);
+  const link = list().children[2].children[0];
+  assert.equal(link.text, 'lint-links');
+  link.fire('click');
+  assert.deepEqual(opened, [['Kinetic/skills/lint-links/SKILL.md', '', false]]);
+});
+
+test('Skills: a missing folder says so; "New skill" creates the note from the template, then the next name, and lists it valid', async () => {
+  const { plugin, vault, opened, rows } = await skillsTab({});
+  assert.deepEqual(rows(), ['Kinetic/skills/ does not exist yet.']);
+  ui.button('New skill').handler();
+  await settle();
+  assert.deepEqual(vault.writes, [['create', 'Kinetic/skills/New skill.md']]);
+  assert.equal(vault.textOf('Kinetic/skills/New skill.md'), NEW_SKILL_TEMPLATE);
+  assert.deepEqual(opened, [['Kinetic/skills/New skill.md', '', false]]);
+  assert.equal(plugin.logged.filter((e) => e.source === 'custom-agents' && e.level === 'info' && /Skill note created/.test(e.text) && e.text.includes('Kinetic/skills/New skill.md')).length, 1);
+  assert.ok(rows()[0].startsWith('New skill new-skill What this skill does'), rows()[0]);
+  ui.button('New skill').handler();
+  await settle();
+  assert.deepEqual(vault.writes.at(-1), ['create', 'Kinetic/skills/New skill 1.md']);
+});
+
+test('Skills: a note that cannot be created shows a notice and logs one error with the folder', async () => {
+  const { plugin, vault, opened } = await skillsTab({});
+  vault.failWrite = new Error('disk full');
+  notices.length = 0;
+  ui.button('New skill').handler();
+  await settle();
+  assert.deepEqual(opened, []);
+  assert.deepEqual(notices, ['Kinetic could not create the skill note. See the log for details.']);
+  const errors = plugin.logged.filter((e) => e.source === 'custom-agents' && e.level === 'error' && /Skill note could not be created/.test(e.text));
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].text.includes('Kinetic/skills'));
+});
+
+test('Agents: an agent\'s skills line: listed with an unknown name, none, and all', async () => {
+  const { rows } = await agentsTab({
+    'Kinetic/agents/A.md': agentNote('', 'kinetic-skills: [wiki-ingest, nope]\n'),
+    'Kinetic/agents/B.md': agentNote('', 'kinetic-skills: []\n'),
+    'Kinetic/agents/C.md': agentNote(''),
+    'Kinetic/skills/wiki-ingest.md': skillNote(),
+  });
+  const [a, b, c] = rows().map(([, text]) => text);
+  assert.ok(a.includes('skills: wiki-ingest') && a.includes('unknown skills: nope (no valid skill by that name)'), a);
+  assert.ok(b.includes('skills: none') && !b.includes('unknown'), b);
+  assert.ok(c.includes('skills: all skills'), c);
 });

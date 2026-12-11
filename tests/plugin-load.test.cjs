@@ -150,7 +150,7 @@ test('the fixed commands, besides one per action, none with a default hotkey (ba
   await plugin.onload();
   const actionIds = new Set(plugin.settingsStore.get('actions').actions.map((a) => 'action-' + a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')));
   assert.deepEqual(registered.commands.filter((id) => !actionIds.has(id)),
-    ['open-chat', 'toggle-chat', 'new-agent', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'delete-current-conversation', 'action-palette', 'inline-edit', 'decline-agent-changes']);
+    ['open-chat', 'toggle-chat', 'new-agent', 'new-skill', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'delete-current-conversation', 'action-palette', 'inline-edit', 'decline-agent-changes']);
   assert.ok(registered.commandObjects.every((c) => c.hotkeys === undefined));
   gate.resolve();
   await settle();

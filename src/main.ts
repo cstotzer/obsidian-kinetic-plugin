@@ -23,6 +23,9 @@ import { kineticFolderSection, type KineticFolderSettings } from './core/kinetic
 import { AgentRegistry } from './core/custom-agents/registry';
 import { agentLabelOf, agentsFolderOf, newAgentNotePath } from './core/custom-agents/paths';
 import { NEW_AGENT_TEMPLATE } from './core/custom-agents/template';
+import { newSkillNotePath, skillsFolderOf } from './core/skills/paths';
+import { NEW_SKILL_TEMPLATE } from './core/skills/template';
+import { skillsSettingsSection } from './ui/settings/skills-section';
 import { pluginCommandNames } from './core/commands/plugin-commands';
 import { SkillRegistry } from './core/skills/registry';
 import { CHAT_BUILTIN_TOOL_NAMES } from './adapters/sdk/permissions';
@@ -98,7 +101,7 @@ const SETTINGS_SECTIONS = {
 };
 
 /** The settings tab sections (ADR 0014); a capability with settings in the tab adds its section here. */
-const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, kineticFolderSettingsSection, agentsSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
+const SETTINGS_TAB_SECTIONS = [runtimeSettingsSection, chatSettingsSection, conversationsSettingsSection, kineticFolderSettingsSection, agentsSettingsSection, skillsSettingsSection, vaultToolsSettingsSection, actionsSettingsSection, diagnosticsSettingsSection];
 
 export type PluginSettings = {
   runtime: RuntimeSettings;
@@ -360,21 +363,52 @@ export default class CopilotPlugin extends Plugin {
    * folders, then opened. Resolves to its path; null when it could not be created (a notice says so).
    */
   async newAgentNote(): Promise<string | null> {
+    return this.createConfigNote({
+      nextPath: newAgentNotePath,
+      folderOf: (folder) => folder,
+      template: NEW_AGENT_TEMPLATE,
+      created: 'Agent note created',
+      failed: 'A new agent note could not be created',
+      notice: 'Kinetic could not create the agent note. See the log for details.',
+    });
+  }
+
+  /** "New skill" (vault-skills): as "New agent", in the skills folder. */
+  async newSkillNote(): Promise<string | null> {
+    return this.createConfigNote({
+      nextPath: newSkillNotePath,
+      folderOf: skillsFolderOf,
+      template: NEW_SKILL_TEMPLATE,
+      created: 'Skill note created',
+      failed: 'Skill note could not be created',
+      notice: 'Kinetic could not create the skill note. See the log for details.',
+    });
+  }
+
+  private async createConfigNote(spec: {
+    nextPath(folder: string, exists: (path: string) => boolean): string;
+    /** The folder the failure line names. */
+    folderOf(kineticFolder: string): string;
+    template: string;
+    created: string;
+    failed: string;
+    notice: string;
+  }): Promise<string | null> {
     const log = this.logger.forSource('custom-agents');
     const folder = this.kineticFolder();
     try {
       // A note that appears between the check and the create is retried under the next name.
       for (let attempt = 0; attempt < 5; attempt++) {
-        const path = newAgentNotePath(folder, (candidate) => this.vaultPort.findIgnoringCase(candidate) !== null);
-        if ((await this.vaultPort.createIfAbsent(path, NEW_AGENT_TEMPLATE)) === 'exists') continue;
-        log.info('Agent note created', { path });
+        const path = spec.nextPath(folder, (candidate) => this.vaultPort.findIgnoringCase(candidate) !== null);
+        if ((await this.vaultPort.createIfAbsent(path, spec.template)) === 'exists') continue;
+        log.info(spec.created, { path });
         await this.app.workspace.openLinkText(path, '', false);
         return path;
       }
-      throw new Error('No free name for a new agent note');
+      throw new Error('No free name for the new note');
     } catch (error) {
-      log.error('A new agent note could not be created', { folder }, error);
-      new Notice('Kinetic could not create the agent note. See the log for details.');
+      log.error(spec.failed, { folder: spec.folderOf(folder) }, error);
+      new Notice(spec.notice);
       return null;
     }
   }
@@ -521,6 +555,15 @@ export default class CopilotPlugin extends Plugin {
       name: 'New agent',
       callback: () => {
         void this.newAgentNote();
+      },
+    });
+
+    // "New skill" (vault-skills): the same as the Skills section's button; no default hotkey.
+    addBuiltInCommand({
+      id: 'new-skill',
+      name: 'New skill',
+      callback: () => {
+        void this.newSkillNote();
       },
     });
 
@@ -1101,6 +1144,18 @@ export default class CopilotPlugin extends Plugin {
         label: (path) => this.agentLabel(path),
         openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
         newAgentNote: () => this.newAgentNote(),
+      },
+      skills: {
+        refresh: () => {
+          this.skills.reload({ kind: 'section' });
+          return this.skills.settled();
+        },
+        snapshot: () => this.skills.snapshot(),
+        onChange: (listener) => this.skills.onChange(listener),
+        kineticFolder: () => this.kineticFolder(),
+        folderExists: () => this.vaultPort.stat(skillsFolderOf(this.kineticFolder()))?.type === 'folder',
+        openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
+        newSkillNote: () => this.newSkillNote(),
       },
       log: this.logger.forSource('runtime-connection'),
       environmentVariables: {

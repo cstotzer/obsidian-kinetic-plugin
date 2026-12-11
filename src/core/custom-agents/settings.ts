@@ -11,7 +11,8 @@ export const customAgentsTabSection: TabSectionInfo = { id: 'custom-agents', hea
 
 export const AGENTS_DESCRIPTION =
   'Sub-agents defined as notes in `<folder>/agents/`. A new or continued conversation gets the valid ones; starting one always asks. '
-  + 'An agent\'s `kinetic-read` and `kinetic-write` folders apply while it is the conversation\'s selected agent, and it then gets exactly the tools it lists.';
+  + 'An agent\'s `kinetic-read` and `kinetic-write` folders apply while it is the conversation\'s selected agent, and it then gets exactly the tools it lists. '
+  + 'A selected agent\'s conversation gets only its skills.';
 
 export const NO_AGENT_NOTES_TEXT = 'No agent notes yet.';
 
