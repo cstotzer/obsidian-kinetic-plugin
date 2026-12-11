@@ -31,7 +31,7 @@ test('YAML that does not parse: the folded description is read with its lines jo
   const parsed = parse(text, 'Kinetic/skills/implement-enhancement/SKILL.md');
   assert.equal(parsed.name, 'implement-enhancement');
   assert.equal(parsed.description, 'Implements an enhancement. Use when an issue #12 asks for one. Covers tests.');
-  assert.deepEqual(parsed.warnings, [], 'the fallback reads two keys and skips the rest');
+  assert.deepEqual(parsed.warnings, [{ kind: 'field-ignored', field: 'allowed-tools' }], 'the fallback reads two keys; every other key warns');
 });
 
 test('fallback: a value that starts on the key line keeps its continuation lines; >- and | blocks are joined', () => {
@@ -45,6 +45,14 @@ test('fallback: a value that starts on the key line keeps its continuation lines
 test('fallback: a broken metadata block does not hide the description', () => {
   const parsed = parse('---\nname: x\nmetadata:\n  : [\nhooks: {\ndescription: Still read\n---\n');
   assert.equal(parsed.description, 'Still read');
+  assert.deepEqual(parsed.warnings.map((w) => w.field), ['metadata', 'hooks']);
+});
+
+test('fallback: known fields it cannot read warn as ignored, so their defaults apply', () => {
+  const parsed = parse('---\ndescription: d\nuser-invocable: false\nargument-hint: "[x]"\nbroken: [\n---\nBody.');
+  assert.equal(parsed.userInvocable, true);
+  assert.equal(parsed.argumentHint, null);
+  assert.deepEqual(parsed.warnings.map((w) => w.field), ['user-invocable', 'argument-hint', 'broken']);
 });
 
 test('fields the plugin does not use warn once each by name', () => {

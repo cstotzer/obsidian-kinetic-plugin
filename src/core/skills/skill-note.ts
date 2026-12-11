@@ -28,13 +28,17 @@ export interface ParsedSkillNote {
 
 const KNOWN_FIELDS: ReadonlySet<string> = new Set(['name', 'description', 'argument-hint', 'user-invocable', 'disable-model-invocation']);
 
-/** The two lines a skill's frontmatter YAML rejected still gives: a broken block elsewhere hides neither. */
-function fallbackLines(raw: string): Record<string, unknown> {
+/**
+ * The two lines a skill's frontmatter YAML rejected still gives: a broken block elsewhere hides neither. Every
+ * other top-level key is named in `skipped`, so it warns as ignored as in a frontmatter that parses.
+ */
+function fallbackLines(raw: string): { data: Record<string, unknown>; skipped: string[] } {
   const data: Record<string, unknown> = {};
   for (const [key, value] of topLevelLines(raw, ['name', 'description'], { folded: true })) {
     if (value !== '') data[key] = unquote(value);
   }
-  return data;
+  const skipped = [...new Set(topLevelLines(raw, null).map(([key]) => key))].filter((key) => key !== 'name' && key !== 'description');
+  return { data, skipped };
 }
 
 /** A boolean field, or `otherwise` when absent; a value of another type warns and counts as absent. */
@@ -49,12 +53,16 @@ function booleanField(data: Record<string, unknown>, field: string, otherwise: b
 /** Parses a skill note's text. Never throws; a note without readable frontmatter simply has no description. */
 export function parseSkillNote(text: string, ctx: { path: string; vault: SkillNoteVault }): ParsedSkillNote {
   const found = ctx.vault.frontmatter(text);
-  const data: Record<string, unknown> = !found.found ? {} : 'error' in found ? fallbackLines(found.raw) : found.data;
+  const fallback = found.found && 'error' in found ? fallbackLines(found.raw) : null;
+  const data: Record<string, unknown> = !found.found ? {} : 'error' in found ? fallback!.data : found.data;
 
   const warnings: FieldIgnored[] = [];
   for (const field of Object.keys(data)) {
     if (!KNOWN_FIELDS.has(field)) warnings.push({ kind: 'field-ignored', field });
   }
+  // A frontmatter YAML rejected: the fallback reads only `name` and `description`; every other key, a known one
+  // included, is ignored and says so (custom-agents "A skill note follows Copilot's skill file format").
+  for (const field of fallback?.skipped ?? []) warnings.push({ kind: 'field-ignored', field });
   return {
     title: skillTitleOf(ctx.path),
     name: stringField(data, 'name', warnings),
