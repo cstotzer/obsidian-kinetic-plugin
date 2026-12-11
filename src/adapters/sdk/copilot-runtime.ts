@@ -43,6 +43,7 @@ import {
   chatStaticToolNames,
   excludedToolsFor,
   CHAT_MANAGED_ASK_RULES,
+  CLI_BUILTIN_SKILL_NAMES,
   createPermissionHandler,
   createPreToolUseHook,
   managedPolicyFor,
@@ -631,15 +632,16 @@ function agentsConfig(options: SessionOptions): Pick<CreateSessionOptions, 'agen
 
 /**
  * The session's skills (vault-skills, ADR 0047): chat sessions only, on create and on resume (the provider is not
- * persisted). The CLI's built-in skills are hidden; skills reach it only through the provider, as data, with no
- * folder. Experimental in the SDK. A callback that throws gives no skill: nothing of ours may reach the CLI.
+ * persisted). The CLI's built-in skills are turned off by name (`disabledSkills`, not `includedBuiltinSkills: []`,
+ * which leaves the CLI hanging after a session closed without a turn); skills reach it only through the provider,
+ * as data, with no folder. Experimental in the SDK. A callback that throws gives no skill: nothing of ours may reach the CLI.
  */
 function skillsConfig(options: SessionOptions, log: Log): Pick<CreateSessionOptions, 'skills'> {
   if (options.kind !== 'chat') return {};
   const source = options.skills;
   return {
     skills: {
-      includedBuiltinSkills: [],
+      disabledSkills: [...CLI_BUILTIN_SKILL_NAMES],
       ...(source
         ? {
             provider: {

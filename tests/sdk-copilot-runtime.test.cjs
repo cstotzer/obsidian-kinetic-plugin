@@ -1292,7 +1292,7 @@ test('chat sessions carry agents and instructions on create and resume, and hide
   for (const session of [await runtime.createSession(chat), await runtime.resumeSession('s-1', chat)]) {
     assert.ok(session.sdk.config.agents);
     assert.ok(session.sdk.config.instructions);
-    assert.deepEqual(session.sdk.config.skills, { includedBuiltinSkills: [] });
+    assert.deepEqual(session.sdk.config.skills, { disabledSkills: ['customize-cloud-agent', 'github-pr-media', 'pr-stack'] });
   }
   for (const session of [await runtime.createSession({ ...chat, kind: 'action' }), await runtime.resumeSession('s-2', { ...chat, kind: 'action' })]) {
     for (const key of ['agents', 'instructions', 'skills']) assert.equal(key in session.sdk.config, false, key);
@@ -1311,7 +1311,8 @@ test('skills: create and resume both carry the provider and hide the built-ins; 
   const chat = { kind: 'chat', model: 'auto', systemMessage: 'sys', skills };
   for (const session of [await runtime.createSession(chat), await runtime.resumeSession('s-1', chat)]) {
     const config = session.sdk.config.skills;
-    assert.deepEqual(config.includedBuiltinSkills, []);
+    assert.deepEqual(config.disabledSkills, ['customize-cloud-agent', 'github-pr-media', 'pr-stack']);
+    assert.equal('includedBuiltinSkills' in config, false, 'includedBuiltinSkills: [] hangs the CLI after a session closed without a turn');
     assert.equal('enabled' in config, false);
     assert.equal('directories' in config, false);
     assert.deepEqual(config.provider.listSkills(), [

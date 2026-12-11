@@ -6,7 +6,8 @@
 // It checks what the plugin relies on from the experimental `skills.provider`,
 // `skills.reload` and the CLI's handling of `/name`:
 //  - a plain `send` of `/name input` runs the skill, also with the context blocks after the line;
-//  - the adapter's `includedBuiltinSkills: []` hides the CLI's built-in skills;
+//  - the adapter's `disabledSkills` turns the CLI's built-in skills off (and every built-in skill is in it);
+//  - a session closed without a turn leaves later turns running (`includedBuiltinSkills: []` did not);
 //  - a resume lists the provider's skills only when it is passed again;
 //  - `skills.reload()` lists the new set, and listing never reads a skill's text;
 //  - which of a skill and a CLI command named `compact` runs on `/compact`.
@@ -257,16 +258,18 @@ test('(a) the adapter\'s send with a skill runs it, with the context part after 
   }
 });
 
+/** The skills a session offers (enabled ones) and those it lists as `/` commands; built-ins listed as disabled are left out. */
 const listed = async (session) => {
   const skills = (await session.sdk.rpc.skills.list()).skills;
   const commands = (await session.sdk.rpc.commands.list()).commands;
   return {
-    skills: skills.map((skill) => skill.name),
+    skills: skills.filter((skill) => skill.enabled !== false).map((skill) => skill.name),
+    builtinsListed: skills.filter((skill) => skill.source === 'builtin').map((skill) => `${skill.name}:${skill.enabled}`),
     skillCommands: commands.filter((command) => command.kind === 'skill').map((command) => command.name),
   };
 };
 
-test('(b) includedBuiltinSkills: [] hides the built-in skills; (c) a resume needs the provider; (d, e) reload', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+test('(b) disabledSkills turns the built-in skills off; (c) a resume needs the provider; (d, e) reload', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
   const world = await startRuntime(t);
   if (!world) return;
   const catalog = { ...SKILLS };
@@ -275,7 +278,9 @@ test('(b) includedBuiltinSkills: [] hides the built-in skills; (c) a resume need
   const plain = await open(world, null);
   const noSource = await listed(plain.session);
   record(t, 'b:no-source', noSource);
-  for (const name of BUILTINS) assert.ok(!noSource.skills.includes(name), `built-in skill ${name} is listed without a source`);
+  for (const name of BUILTINS) assert.ok(!noSource.skills.includes(name), `built-in skill ${name} is offered without a source`);
+  // Every built-in skill the CLI lists must be in the adapter's disabledSkills (CLI_BUILTIN_SKILL_NAMES).
+  assert.deepEqual(noSource.builtinsListed.filter((entry) => !entry.endsWith(':false')), [], 'a built-in skill is not in CLI_BUILTIN_SKILL_NAMES');
   await plain.session.disconnect().catch(() => {});
 
   const s = await open(world, skills.source);
@@ -302,7 +307,9 @@ test('(b) includedBuiltinSkills: [] hides the built-in skills; (c) a resume need
 
     sessionId = s.session.sessionId ?? s.session.sdk.sessionId;
     // A turn, so the session is persisted and can be resumed.
-    await turn(s, 'Say hi.');
+    const hi = await turn(s, 'Say hi.');
+    record(t, 'b:turn', { failure: hi.failure, last: hi.events.slice(-6).map((e) => e.type) });
+    assert.equal(hi.failure, null, 'the turn did not end');
   } finally {
     await s.session.disconnect().catch(() => {});
   }
@@ -327,7 +334,9 @@ test('(f) which of a skill and a CLI command named compact commands.invoke runs'
   const skills = provider({ compact: { description: 'Probe skill named like a CLI command.', body: 'Answer with exactly PROBE-COMPACT.' } });
   const s = await open(world, skills.source);
   try {
-    await turn(s, 'Say hi.');
+    const hi = await turn(s, 'Say hi.');
+    record(t, 'f:turn', { failure: hi.failure, last: hi.events.slice(-6).map((e) => e.type) });
+    assert.equal(hi.failure, null, 'the turn did not end');
     const commands = (await s.session.sdk.rpc.commands.list()).commands;
     const result = await s.session.sdk.rpc.commands.invoke({ name: 'compact', input: '' }).catch((error) => ({ kind: `rejected: ${String(error?.message ?? error).slice(0, 120)}` }));
     record(t, 'f:compact', {
@@ -339,5 +348,27 @@ test('(f) which of a skill and a CLI command named compact commands.invoke runs'
     });
   } finally {
     await s.session.disconnect().catch(() => {});
+  }
+});
+
+// VERIFY-1: with `includedBuiltinSkills: []`, a chat session closed without a turn (a resumed one never sent to, a
+// turn stopped before its send) made every later turn of the CLI process hang, editor actions included.
+test('a session closed without a turn leaves later turns running', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  for (const source of [null, provider(SKILLS).source]) {
+    const unused = await open(world, source);
+    await unused.session.disconnect().catch(() => {});
+  }
+  for (const kind of ['chat', 'action']) {
+    const s = watch(await world.runtime.createSession({ ...chatOptions(kind === 'chat' ? provider(SKILLS).source : null), kind }));
+    try {
+      const started = Date.now();
+      const hi = await turn(s, 'Say hi.');
+      record(t, `closed-without-turn:${kind}`, { failure: hi.failure, ms: Date.now() - started });
+      assert.equal(hi.failure, null, `a ${kind} turn did not end after a session closed without a turn`);
+    } finally {
+      await s.session.disconnect().catch(() => {});
+    }
   }
 });
