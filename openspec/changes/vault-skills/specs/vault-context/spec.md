@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A message that runs a skill starts with its command
-When a message's first line, ignoring leading blank lines, is `/` and the name of a skill the `/` menu lists, the plugin SHALL build its prompt with the user's text as typed first and its context items after it, marked as in any message. The skill SHALL run through the Copilot CLI's command call, so Copilot receives the skill's own text first and the context items after it, never ahead of it. Every other message SHALL keep its context items ahead of the user's text.
+When a message's first line, ignoring leading blank lines, starts with `/` and the name of a skill the `/` menu lists, the plugin SHALL build its prompt with the user's text as typed first and its context items after it, marked as in any message. The skill SHALL run through the Copilot CLI's command call, so Copilot receives the skill's own text first and the context items after it, never ahead of it. Every other message SHALL keep its context items ahead of the user's text.
 
 #### Scenario: A message that runs a skill
 - **GIVEN** the note "Meeting notes" is open in the editor and `wiki-ingest` is a skill the `/` menu lists
