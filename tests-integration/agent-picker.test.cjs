@@ -225,6 +225,31 @@ test('a resume with another agent runs it and knows the earlier turn; the CLI al
   }
 });
 
+test('a resume with the same selected agent uses the prompt sent on resume', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const before = agentsFrom({ 'Kinetic/agents/Gamma.md': canaryNote('GAMMAWREN') });
+  const after = agentsFrom({ 'Kinetic/agents/Gamma.md': canaryNote('DELTAFINCH') });
+  const a = await openSession(world.runtime, before, 'gamma');
+  const sessionId = a.session.id;
+  const t1 = await turn(a, 'Say hello.');
+  await a.session.disconnect().catch(() => {});
+  assert.equal(t1.reply.includes('GAMMAWREN'), true, 'the first prompt was not in use');
+
+  const b = await resume(world.runtime, sessionId, after, 'gamma');
+  try {
+    const t2 = await turn(b, 'Say hello again.');
+    const evidence = { current: await current(b.session), oldCanary: t2.reply.includes('GAMMAWREN'), newCanary: t2.reply.includes('DELTAFINCH') };
+    t.diagnostic(`resume same agent, changed prompt: ${JSON.stringify(evidence)}`);
+    record('resume:same-agent-new-prompt', evidence);
+    assert.equal(evidence.current, 'gamma');
+    assert.equal(evidence.newCanary, true, 'the prompt sent on resume is not in use');
+    assert.equal(evidence.oldCanary, false, 'the prompt of the first session is still in use');
+  } finally {
+    await b.session.disconnect().catch(() => {});
+  }
+});
+
 test('a plain "Chat" resume makes no rpc.agent request and the main agent answers', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
   const world = await startRuntime(t);
   if (!world) return;

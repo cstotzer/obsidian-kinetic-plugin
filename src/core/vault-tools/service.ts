@@ -21,7 +21,7 @@ import { NoteWriteQueue } from './note-queue';
 import { NOTES_EXPLORER } from './notes-explorer';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
 import { SEARCH_NOTES, searchNotesTool } from './search';
-import { checkPath, type AgentFolderEntries } from './scope';
+import { checkPath, type AgentFolderEntries, type AgentFolders } from './scope';
 import type { VaultToolsSettings } from './settings';
 import { KINETIC_FOLDER_DEFAULT } from '../kinetic-folder/settings';
 import { createNoteTool, editNoteTool, writeRules } from './write-tools';
@@ -93,6 +93,11 @@ export class VaultTools {
   /** Whether "Allowed folders" opens part of the Kinetic folder to the tools now (instruction-notes): the instructions' intro line says so. */
   opensKineticFolder(): boolean {
     return scopeOf(this.ctx).allowed.kinetic.length > 0;
+  }
+
+  /** A selected agent's effective folders as its tools check them now (agent-folders-hint): for the line that tells the agent. */
+  agentFolders(agent: AgentFolderEntries): AgentFolders {
+    return scopeOf({ ...this.ctx, agent }).agent!;
   }
 
   /**
