@@ -57,7 +57,7 @@ A skill note's frontmatter SHALL give `name`, `description`, `argument-hint`, `u
 - **THEN** the skill is valid, can be run by the user, and a warning names the note and the field
 
 ### Requirement: An invalid skill note is never passed to Copilot
-A skill note SHALL be invalid, and never passed to Copilot, when it cannot be read, its frontmatter and its fallback lines give no description, its description is longer than 1,024 characters, its name is empty, does not start with a letter or is longer than 64 characters, its name is the name or alias of a plugin `/` command, or its name is taken by a skill note earlier in code-point path order. Each invalid note SHALL keep its reason.
+A skill note SHALL be invalid, and never passed to Copilot, when it cannot be read, its frontmatter and its fallback lines give no description, its description is longer than 1,024 characters, its name is empty, does not start with a letter or is longer than 64 characters, its name is the name or alias of a plugin `/` command or of a Copilot CLI command, or its name is taken by a skill note earlier in code-point path order. Each invalid note SHALL keep its reason.
 
 #### Scenario: No description
 - **GIVEN** `Kinetic/skills/Draft.md` with a body and no `description`
@@ -73,6 +73,11 @@ A skill note SHALL be invalid, and never passed to Copilot, when it cannot be re
 - **GIVEN** a valid skill note with `name: help`
 - **WHEN** the skills are read
 - **THEN** the note is invalid, and its reason says the name `help` is reserved
+
+#### Scenario: A Copilot CLI command's name
+- **GIVEN** a valid skill note with `name: model`
+- **WHEN** the skills are read
+- **THEN** the note is invalid, the session has no skill `model`, and its reason says the name `model` is reserved for a Copilot command
 
 #### Scenario: A name without letters or digits
 - **GIVEN** a skill note titled `---` without `name`
@@ -199,7 +204,7 @@ One button "New skill" in the "Skills" section, the only button there in the cal
 - **THEN** `Kinetic/skills/New skill 1.md` is created and opens, and the existing note is unchanged
 
 ### Requirement: Skill notes are logged by path and name, never by text
-The plugin SHALL log from `custom-agents`: each skill reload at debug (counts, cause); each invalid skill note at warn (path, reason), once per version; each ignored field at warn (path, field); an agent's unknown skill name at warn (agent, name); each instructions read at debug (name, length); each session reload at debug and its failure at warn (session, error); a failed provider call at error (name, error); "New skill" at info (path). No line SHALL hold a skill's text or description.
+The plugin SHALL log from `custom-agents` skill reloads at debug, each invalid skill note at warn once per version (path, reason), each ignored field at warn (path, field), an agent's unknown skill at warn (agent, name), each instructions read at debug (name, length), a failed provider call at error, "New skill" at info; and from `chat-session` each reload of the open sessions' skills at debug and its failure at warn. No line SHALL hold a skill's text or description.
 
 #### Scenario: An invalid skill is warned once
 - **GIVEN** "Log level" is warn

@@ -1,13 +1,18 @@
 ## ADDED Requirements
 
 ### Requirement: A message that runs a skill starts with its command
-When a message's first line, ignoring leading blank lines, starts with `/` and the name of a skill the `/` menu lists, its prompt SHALL start with the user's text as typed, followed by its context items in the same order and marked the same way as in any message, so that Copilot reads the skill's command first. Every other message SHALL keep its context items ahead of the user's text.
+When a message's first line, ignoring leading blank lines, is `/` and the name of a skill the `/` menu lists, the plugin SHALL build its prompt with the user's text as typed first and its context items after it, marked as in any message. The skill SHALL run through the Copilot CLI's command call, so Copilot receives the skill's own text first and the context items after it, never ahead of it. Every other message SHALL keep its context items ahead of the user's text.
 
 #### Scenario: A message that runs a skill
 - **GIVEN** the note "Meeting notes" is open in the editor and `wiki-ingest` is a skill the `/` menu lists
 - **WHEN** the user sends `/wiki-ingest [[Raw/Kafka talk]]`
-- **THEN** the prompt starts with `/wiki-ingest [[Raw/Kafka talk]]`, followed by the block marked as the content of "Meeting notes"
-- **AND** a message `Summarize this note` sent next still has the note's block ahead of the user's question
+- **THEN** the prompt the plugin builds starts with `/wiki-ingest [[Raw/Kafka talk]]`, followed by the block marked as the content of "Meeting notes"
+- **AND** Copilot receives the instructions of `wiki-ingest` for `[[Raw/Kafka talk]]` first, then that block
+
+#### Scenario: The next message keeps the usual order
+- **GIVEN** a message that ran `wiki-ingest` was sent with the note "Meeting notes" open
+- **WHEN** the user sends `Summarize this note`
+- **THEN** Copilot receives the note's block ahead of the user's question, and no skill runs
 
 ## MODIFIED Requirements
 
