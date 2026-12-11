@@ -47,9 +47,10 @@ export class CommandRunner {
   /**
    * Runs `parsed`, read from the input text `raw`. An unknown command and one that cannot run
    * now give a notice and leave the text; any other clears the input, ends the prompt walk,
-   * records the text for recall and runs. Never rejects.
+   * records the text for recall and runs. A command whose run is a message (a skill) is only
+   * logged and answered with 'message': the caller sends the text as typed. Never rejects.
    */
-  async run(parsed: ParsedCommand, raw: string): Promise<void> {
+  async run(parsed: ParsedCommand, raw: string): Promise<'message' | void> {
     const { deps } = this;
     const { name } = parsed;
     const command = deps.registry.find(name);
@@ -71,6 +72,12 @@ export class CommandRunner {
       deps.log.info('Command run', { name: command.name, source: command.source, result: 'refused', durationMs: 0 });
       deps.notice(refused);
       return;
+    }
+
+    if (command.sendsAsMessage) {
+      deps.log.debug('Command input', { name: command.name, input: parsed.input });
+      deps.log.info('Command run', { name: command.name, source: command.source, result: 'message', durationMs: 0 });
+      return 'message';
     }
 
     // Not a message: no chip is taken, the text only clears and is recalled.

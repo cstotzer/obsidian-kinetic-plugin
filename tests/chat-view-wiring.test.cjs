@@ -896,3 +896,39 @@ test('wiring: the view asks the vault tools for the selected agent\'s folders (a
   session.emit('session.idle');
   await settle();
 });
+
+// ── vault-skills: the `/` menu's skills ──
+test('wiring: the menu lists the shown conversation agent\'s skills, follows changes and an agent switch; one is sent as typed', async () => {
+  const listeners = new Set();
+  const skillOf = (name) => ({ status: 'valid', path: `Kinetic/skills/${name}.md`, title: name, name, displayTitle: name, description: name, userInvocable: true, disableModelInvocation: false, warnings: [] });
+  const registry = {
+    names: ['lint-links', 'wiki-ingest'],
+    snapshot() { return { valid: this.names.map(skillOf) }; },
+    read: async () => null,
+    settled: async () => {},
+    onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+  };
+  const curator = { status: 'valid', path: 'Kinetic/agents/curator.md', title: 'Curator', skills: ['wiki-ingest'], definition: { name: 'curator', displayName: 'Curator', description: 'd', prompt: 'p', tools: [] }, dropped: [], warnings: [] };
+  const agents = { snapshot: () => ({ all: [curator], valid: [curator], invalid: [] }), onChange: () => () => {}, settled: async () => ({ invalid: 0 }) };
+  const ui = await openView({ hostValues: { skills: registry, customAgents: agents } });
+  const menu = ui.input.options.commands;
+  const listed = () => menu.registry.list().filter((c) => c.source === 'skills').map((c) => c.name);
+  assert.deepEqual(listed(), ['lint-links', 'wiki-ingest']);
+  registry.names = ['added', 'lint-links', 'wiki-ingest'];
+  for (const listener of [...listeners]) listener();
+  assert.deepEqual(listed(), ['added', 'lint-links', 'wiki-ingest']);
+  ui.type('/agent Curator');
+  ui.enter();
+  await settle();
+  assert.deepEqual(listed(), ['wiki-ingest']);
+  ui.type('/wiki-ingest now');
+  ui.enter();
+  await settle();
+  assert.equal(ui.view.conversations.current().messages.filter((m) => m.role === 'user').at(-1).content, '/wiki-ingest now');
+  ui.type('/agent Chat');
+  await ui.finish();
+  ui.enter();
+  await settle();
+  assert.deepEqual(listed(), ['added', 'lint-links', 'wiki-ingest']);
+  await ui.view.onClose();
+});

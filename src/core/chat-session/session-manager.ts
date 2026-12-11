@@ -15,7 +15,7 @@ import { agentModel, resolveSelection, type FallbackReason, type SelectionSnapsh
 import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
 import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
-import type { CopilotSession, TodoItem } from '../ports/copilot-session';
+import type { CopilotSession, SkillInvocation, TodoItem } from '../ports/copilot-session';
 import type { AgentDefinition, PluginTool, SessionOptions, SessionSkillSource } from '../ports/copilot-runtime';
 import type { SkillRegistry } from '../skills/registry';
 import { sessionSkills, skillsFor } from '../skills/session-skills';
@@ -34,7 +34,7 @@ import { TodoTracker } from './todos';
  * note. `notes` are the notes the prompt sends in full; they are recorded
  * when the CLI confirms the prompt.
  */
-export type PromptBuilder = (session: { id: string; sent: SentNotesView }) => { text: string; notes: readonly SentNote[] };
+export type PromptBuilder = (session: { id: string; sent: SentNotesView }) => { text: string; notes: readonly SentNote[]; skill?: SkillInvocation };
 
 /** Tells the agent that notes are Obsidian Flavored Markdown (obsidian-markdown-guidance); goes before the link sentence in both chat system messages. */
 export const CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION =
@@ -615,13 +615,14 @@ export class ChatSessionManager {
       if (block) this.staged.set(thread.id, block);
       let turnKey = `local-${++this.localTurns}`;
       // The prompt is built now that the session is known: what it holds decides what the context carries.
-      const built = typeof content === 'string' ? { text: content, notes: [] } : content({ id: session.id, sent: this.sentNotes });
+      const built: ReturnType<PromptBuilder> = typeof content === 'string' ? { text: content, notes: [] } : content({ id: session.id, sent: this.sentNotes });
 
       const result = await runTurn(session, built.text, {
         inactivityMs: this.options.inactivityMs,
         abortConfirmMs: this.options.abortConfirmMs,
         timers: this.options.timers,
         signal,
+        ...(built.skill ? { skill: built.skill } : {}),
         onEvent: (event) => {
           stats.count(event, this.log);
           if ((event.type === 'tool-start' || event.type === 'permission-request') && event.toolCallId) turnNotes?.bind(event.toolCallId, thread.id, turnKey);

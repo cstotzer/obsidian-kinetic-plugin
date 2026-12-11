@@ -8,7 +8,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 const { itemsFrom, labelOf } = loadSource('core/vault-context/items.ts');
 const { contextBudget, planDelivery, FALLBACK_BUDGET_CHARS } = loadSource('core/vault-context/budget.ts');
-const { buildPrompt, FRAMING_LINE, approximateChars } = loadSource('core/vault-context/prompt.ts');
+const { buildPrompt, buildCommandPrompt, contextPart, FRAMING_LINE, approximateChars } = loadSource('core/vault-context/prompt.ts');
 
 /** The fake link text: the note's name, as when no other note shares it. */
 const { fingerprint } = loadSource('core/vault-context/fingerprint.ts');
@@ -370,4 +370,25 @@ test('prepare: the built prompt names the note by its full-folder link', () => {
   const built = context.build('Q', session());
   assert.ok(built.text.includes('[Note 1] [[Projects/Plan]]\n'));
   assert.ok(!built.text.includes('.md'));
+});
+
+// ── command first (vault-skills 5.2) ──
+test('command prompt: without items the text alone; with a note and a selection the text, the framing line and the blocks', () => {
+  assert.equal(buildCommandPrompt([], '/wiki-ingest a'), '/wiki-ingest a');
+  assert.equal(contextPart([]), '');
+  const items = itemsFrom(source({ pinned: pinned() }));
+  assert.equal(items.length, 2);
+  const prompt = buildCommandPrompt(items, '/wiki-ingest a');
+  assert.ok(prompt.startsWith(`/wiki-ingest a\n\n${FRAMING_LINE}\n\n`));
+  assert.ok(!prompt.includes('User question:'));
+  assert.ok(prompt.indexOf('[Note') < prompt.indexOf('[Selection') || prompt.indexOf('[Selection') < prompt.indexOf('[Note'));
+  assert.equal(buildPrompt(items, 'q'), `${contextPart(items)}\n\nUser question: q`);
+});
+
+test('prepare: commandFirst puts the text first and gives the context part; the items and records do not change', () => {
+  const plain = prepared().context.build('/wiki-ingest a', session());
+  const built = prepared().context.build('/wiki-ingest a', session(), { commandFirst: true });
+  assert.ok(built.text.startsWith('/wiki-ingest a\n\n') && built.text.endsWith(built.context));
+  assert.equal(plain.text, `${built.context}\n\nUser question: /wiki-ingest a`);
+  assert.deepEqual([built.labels, built.notes], [plain.labels, plain.notes]);
 });

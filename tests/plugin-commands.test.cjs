@@ -79,7 +79,7 @@ test('help: while a turn runs, a command that waits for the reply is left out (s
   const { registry } = setup();
   registry.register({
     id: 'cli',
-    commands: () => [{ name: 'compact', aliases: [], description: 'Compact', input: 'none', source: 'cli', whileBusy: 'queue', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) }],
+    commands: () => [{ name: 'compact', aliases: [], description: 'Compact', input: 'none', source: 'cli', whileBusy: 'unavailable', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) }],
   });
   assert.ok(!helpMarkdown(registry, { ...state, busy: true }).includes('/compact'));
   assert.ok(helpMarkdown(registry, { ...state, busy: true }).includes('/new'));

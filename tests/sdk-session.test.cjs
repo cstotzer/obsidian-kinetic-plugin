@@ -285,3 +285,47 @@ test('session.error: an empty or non-string errorType and errorCode are left out
   const event = mapSessionEvent({ type: 'session.error', data: { errorType: '', errorCode: 7 } }, () => 0);
   assert.deepEqual(event, { type: 'error', at: 0, message: 'Unknown error' });
 });
+
+// ── vault-skills: a message that runs a skill, and reload ──
+function skillSdk(answer) {
+  const world = { sent: [], invoked: [], reloads: 0, aborted: 0 };
+  world.sdk = {
+    on: () => () => {}, send: async (options) => { world.sent.push(options); return 'id'; }, abort: async () => { world.aborted++; }, disconnect: async () => {},
+    rpc: { plan: {}, history: {}, skills: { reload: async () => { world.reloads++; } }, commands: { invoke: async (params) => { world.invoked.push(params); return answer(); } } },
+  };
+  const { logger, entries } = recordingLogger();
+  return { ...world, world, entries, session: new SdkSession(world.sdk, logger.forSource('chat-session')) };
+}
+const INVOCATION = { name: 'wiki-ingest', input: 'SECRET input', context: 'CONTEXT' };
+
+test('send with a skill: invokes the command and sends its prompt followed by the context part', async () => {
+  const { session, world } = skillSdk(() => ({ kind: 'agent-prompt', prompt: 'SECRET expanded' }));
+  await session.send({ prompt: '/wiki-ingest SECRET input', skill: INVOCATION });
+  await session.send({ prompt: 'x', skill: { ...INVOCATION, context: '' } });
+  assert.deepEqual(world.invoked[0], { name: 'wiki-ingest', input: 'SECRET input' });
+  assert.deepEqual(world.sent, [{ prompt: 'SECRET expanded\n\nCONTEXT' }, { prompt: 'SECRET expanded' }]);
+});
+
+test('send with a skill: another result or a rejection fails with one error line without input or prompt', async () => {
+  for (const [answer, kind] of [[() => ({ kind: 'text', text: 'SECRET' }), 'text'], [() => { throw new Error('nope'); }, 'rejected']]) {
+    const { session, world, entries } = skillSdk(answer);
+    await assert.rejects(session.send({ prompt: 'p', skill: INVOCATION }), /^Error: Copilot could not run the skill \/wiki-ingest\.$/);
+    assert.deepEqual(world.sent, []);
+    const errors = entries.filter((e) => e.level === 'error');
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].text.startsWith(`Skill command failed {"name":"wiki-ingest","kind":"${kind}"}`), errors[0].text);
+    assert.ok(!errors[0].text.includes('SECRET'));
+  }
+});
+
+test('send with a skill: stopped while the command runs, nothing is sent; reloadSkills calls the reload', async () => {
+  let release;
+  const { session, world } = skillSdk(() => new Promise((resolve) => { release = resolve; }));
+  const sending = session.send({ prompt: 'p', skill: INVOCATION });
+  await session.abort();
+  release({ kind: 'agent-prompt', prompt: 'x' });
+  await sending;
+  assert.deepEqual(world.sent, []);
+  await session.reloadSkills();
+  assert.equal(world.reloads, 1);
+});

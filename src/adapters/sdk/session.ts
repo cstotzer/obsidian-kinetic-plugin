@@ -15,7 +15,7 @@ import type { Log } from '../../core/diagnostics/logger';
 import type { PermissionBroker, PermissionCovered, PermissionEnded, PermissionOpened, PermissionResolved } from '../../core/permissions/broker';
 import { toCardData } from '../../core/permissions/card';
 import type { DenyOpenReason, PermissionAnswer } from '../../core/permissions/types';
-import { TodosUnavailable, type CopilotSession, type RewindAnswer, type TodoItem } from '../../core/ports/copilot-session';
+import { TodosUnavailable, type CopilotSession, type RewindAnswer, type TodoItem , type SkillInvocation } from '../../core/ports/copilot-session';
 import type { TurnEvent, TurnEventBody } from '../../core/turn/events';
 import type { EndingsSink, PluginToolEnding } from './plugin-tools';
 
@@ -188,6 +188,8 @@ export type SdkSessionLike = Pick<SdkCopilotSession, 'sessionId' | 'send' | 'on'
     history: { rewind(params: { eventId: string; mode: 'conversation' }): Promise<unknown> };
     /** Experimental (vault-skills): lists the provider's skills again. */
     skills: { reload(): Promise<unknown> };
+    /** Experimental (vault-skills): runs a `/` command; for a skill it gives the prompt that runs it. */
+    commands: { invoke(params: { name: string; input?: string }): Promise<unknown> };
   };
 };
 
@@ -230,8 +232,34 @@ export class SdkSession implements CopilotSession {
     return this.sdk.sessionId;
   }
 
-  send(options: { prompt: string }): Promise<unknown> {
-    return this.sdk.send(options);
+  /** Counts aborts: a turn stopped while the CLI was still making a skill's prompt sends nothing. */
+  private aborts = 0;
+
+  send(options: { prompt: string; skill?: SkillInvocation }): Promise<unknown> {
+    return options.skill ? this.sendSkill(options.skill) : this.sdk.send({ prompt: options.prompt });
+  }
+
+  /**
+   * A plain send of `/name input` does not run a skill (vault-skills, design.md D10): the CLI's command gives
+   * the prompt, and the message's context blocks follow it.
+   */
+  private async sendSkill({ name, input, context }: SkillInvocation): Promise<unknown> {
+    const aborts = this.aborts;
+    const failed = new Error(`Copilot could not run the skill /${name}.`);
+    let result: Record<string, unknown>;
+    try {
+      result = obj(await this.sdk.rpc.commands.invoke({ name, input }));
+    } catch (error) {
+      this.log.error('Skill command failed', { name, kind: 'rejected' }, error);
+      throw failed;
+    }
+    const prompt = str(result.prompt);
+    if (result.kind !== 'agent-prompt' || prompt === undefined) {
+      this.log.error('Skill command failed', { name, kind: str(result.kind) ?? 'unknown' });
+      throw failed;
+    }
+    if (aborts !== this.aborts) return undefined;
+    return this.sdk.send({ prompt: context === '' ? prompt : `${prompt}\n\n${context}` });
   }
 
   on(handler: (event: TurnEvent) => void): () => void {
@@ -330,6 +358,7 @@ export class SdkSession implements CopilotSession {
   }
 
   abort(): Promise<void> {
+    this.aborts++;
     return this.sdk.abort();
   }
 

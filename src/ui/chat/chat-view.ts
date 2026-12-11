@@ -31,6 +31,10 @@ import { confirmDialog } from '../settings/confirm-modal';
 import { CommandRunner } from './command-runner';
 import { CommandRegistry } from '../../core/commands/registry';
 import { pluginCommandSource } from '../../core/commands/plugin-commands';
+import { skillCommandSource } from '../../core/commands/skill-commands';
+import { parseCommandLine } from '../../core/commands/parse';
+import { skillsFor } from '../../core/skills/session-skills';
+import type { ChatThread } from '../../core/chat/types';
 import type { CommandMenuDeps } from './command-menu';
 import { AgentPicker } from './agent-picker';
 import { CHAT_AGENT_NAME, agentModel, resolveSelection } from '../../core/custom-agents/selection';
@@ -234,6 +238,7 @@ export class CopilotChatView extends ItemView {
       recordContextUse: (id, use) => { this.contextUse.set(id, use); },
       confirm: (options) => confirmDialog(this.app, options),
       commandRunner: () => this.commandRunner,
+      skillOf: (text, thread) => this.skillOf(text, thread),
     });
     // The commands: the plugin's own, over this view's conversations (chat-commands, slash-menu Decision 1).
     this.commandRegistry = new CommandRegistry(host.log('chat-commands'));
@@ -249,6 +254,17 @@ export class CopilotChatView extends ItemView {
       openAgentMenu: () => this.agentPicker?.openMenuAtButton(),
       agentChoices: () => this.agentPicker?.pickable() ?? [],
     }, () => this.commandRegistry));
+    // The skills of the shown conversation's agent (vault-skills, D9); rebuilt when the skill or agent notes change.
+    const skills = host.skills();
+    if (skills) {
+      this.commandRegistry.register(skillCommandSource({
+        skills: () => this.skillsOf(this.conversations.current()),
+        onChange: (listener) => {
+          const stops = [skills.onChange(listener), host.customAgents()?.onChange(listener)];
+          return () => stops.forEach((stop) => stop?.());
+        },
+      }));
+    }
     this.commandRunner = new CommandRunner({
       registry: this.commandRegistry,
       state: () => this.commandState(),
@@ -264,6 +280,24 @@ export class CopilotChatView extends ItemView {
       log: host.log('chat-commands'),
     });
     this.run.onChange((change) => this.renderRunState(change));
+  }
+
+  /** The skills a conversation's session gets: all valid ones, or those its selected agent names (vault-skills). */
+  private skillsOf(thread: ChatThread | null) {
+    const registry = this.host.skills();
+    if (!registry) return [];
+    const agents = this.host.customAgents();
+    const agent = agents ? resolveSelection(thread?.agent, agents.snapshot()).agent : {};
+    return skillsFor(agent, registry.snapshot().valid).skills;
+  }
+
+  /** The skill the first line of `text` runs in `thread`: one its `/` menu lists. */
+  private skillOf(text: string, thread: ChatThread): { name: string; input: string } | null {
+    const parsed = parseCommandLine(text);
+    if (!parsed) return null;
+    const wanted = parsed.name.toLowerCase();
+    const skill = this.skillsOf(thread).find((candidate) => candidate.userInvocable && candidate.name === wanted);
+    return skill ? { name: skill.name, input: parsed.input } : null;
   }
 
   /** What decides whether a command can run now. */
@@ -381,6 +415,7 @@ export class CopilotChatView extends ItemView {
     // (at most CLOSE_WAIT_MS) and close the sessions (gap-cleanup-2, Decisions 3 and 11).
     await this.endSessions('close');
 
+    this.commandRegistry.destroy();
     this.messageList.destroy();
     this.statusLine?.destroy();
     this.statusLine = null;
@@ -704,6 +739,8 @@ export class CopilotChatView extends ItemView {
   }
 
   private updateModelSelectValue(): void {
+    // The conversation or its agent may be another: so may its skills (vault-skills).
+    this.commandRegistry.rebuild();
     if (!this.modelSelect) return;
     this.agentPicker?.refresh();
     this.updateModelLock();
