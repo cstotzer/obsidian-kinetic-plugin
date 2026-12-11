@@ -2136,6 +2136,32 @@ test('agent folders: an edited note\'s entries reach the next session only', asy
   assert.equal((await reading(runtime.created[1], 'Projects/Plan.md')).ok, true);
 });
 
+// ── baseline before agent-folders-hint (1.1) ─────────────────────────────────
+test('baseline: a selected agent without folders and every other agent get their prompt unchanged on create, resume and a rewind resume', async () => {
+  const { manager, sessions, runtime, notes } = folderSetup();
+  const prompts = Object.fromEntries([NOTES_EXPLORER, ...notes.map((note) => note.definition)].map((a) => [a.name, a.prompt]));
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'helper'), 'hi');
+  await sendAndIdle(manager, sessions, withAgent(recorded('b', ['s-old']), 'helper'), 'hi');
+  await manager.rewind(withAgent(recorded('c', ['s-c']), 'helper'), 'e-1');
+  await sendAndIdle(manager, sessions, recorded('d', []), 'hi');
+  await sendAndIdle(manager, sessions, withAgent(recorded('e', []), 'curator'), 'hi');
+  const options = [...runtime.created, ...runtime.resumed.map(([, o]) => o)];
+  assert.equal(options.length, 5);
+  for (const { agents, selectedAgent } of options) {
+    for (const agent of agents) {
+      if (agent.name === 'curator' && selectedAgent === 'curator') continue;
+      assert.equal(agent.prompt, prompts[agent.name], agent.name);
+    }
+  }
+});
+
+test('baseline: the system message of a session with a selected agent with folders equals the one without', async () => {
+  const { manager, sessions, runtime } = folderSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
+  await sendAndIdle(manager, sessions, withAgent(recorded('b', []), 'helper'), 'hi');
+  assert.equal(runtime.created[0].systemMessage, runtime.created[1].systemMessage);
+});
+
 // ── baseline before vault-skills (1.2) ───────────────────────────────────────
 test('baseline: create and resume options carry agents and instructions and no skills key', async () => {
   const { manager, sessions, runtime } = setup({ agents: () => [explorerAgent], instructions: async () => ({ text: 'Be brief.', notes: [] }) });
