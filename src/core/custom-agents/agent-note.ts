@@ -3,6 +3,7 @@
 // type checks, the body and the prompt. Pure: no Obsidian, no log; the warnings are data the registry logs.
 
 import { CHAT_NOTE_LINKS_INSTRUCTION } from '../chat-session/session-manager';
+import { nameListField, stringField, topLevelLines, unquote } from '../kinetic-folder/note-fields';
 import type { VaultPort } from '../ports/vault';
 import { agentTitleOf } from './paths';
 
@@ -58,11 +59,6 @@ export type ParsedAgentNote = ReadableAgentNote | UnreadableAgentNote;
 
 const KNOWN_FIELDS: ReadonlySet<string> = new Set(['name', 'description', 'tools', 'model', 'infer', 'kinetic-read', 'kinetic-write']);
 
-const unquote = (value: string): string => {
-  const v = value.trim();
-  return v.length >= 2 && ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) ? v.slice(1, -1) : v;
-};
-
 /** `[a, b]`, `a, b` or one name to a list of trimmed, unquoted, non-empty names. */
 function splitTools(value: string): string[] {
   const v = value.trim();
@@ -78,12 +74,7 @@ function splitTools(value: string): string[] {
  */
 function flatLines(raw: string): Record<string, unknown> | null {
   const data: Record<string, unknown> = {};
-  for (const line of raw.split(/\r?\n/)) {
-    if (/^\s/.test(line)) continue;
-    const pair = /^([^:\s][^:]*):(?:\s+(.*)|\s*)$/.exec(line);
-    if (!pair) continue;
-    const key = pair[1]!.trim();
-    const value = pair[2] ?? '';
+  for (const [key, value] of topLevelLines(raw, null)) {
     if (key.startsWith('kinetic-')) return null;
     if (value.trim() === '') continue;
     if (key === 'tools') data[key] = splitTools(value);
@@ -91,18 +82,6 @@ function flatLines(raw: string): Record<string, unknown> | null {
     else data[key] = unquote(value);
   }
   return ['name', 'description', 'tools'].some((key) => key in data) ? data : null;
-}
-
-/** A non-empty string field, null when absent or empty; a value of another type warns and counts as absent. */
-function stringField(data: Record<string, unknown>, field: string, warnings: AgentNoteWarning[]): string | null {
-  const value = data[field];
-  if (value === undefined || value === null) return null;
-  if (typeof value !== 'string') {
-    warnings.push({ kind: 'field-ignored', field });
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed === '' ? null : trimmed;
 }
 
 /** `tools` as a list of names; a string splits on commas (as Copilot accepts); any other value warns and counts as missing. */
@@ -115,18 +94,6 @@ function toolsField(data: Record<string, unknown>, warnings: AgentNoteWarning[])
   }
   warnings.push({ kind: 'field-ignored', field: 'tools' });
   return null;
-}
-
-/**
- * A Kinetic folder field: null when absent, `[]` for an empty list or a blank string, else the trimmed non-blank
- * folders (a string is one folder, no comma split). `'wrong'` for every other value.
- */
-function folderField(data: Record<string, unknown>, field: KineticFolderField): string[] | null | 'wrong' {
-  const value = data[field];
-  if (value === undefined || value === null) return null;
-  const items = typeof value === 'string' ? [value] : value;
-  if (!Array.isArray(items) || !items.every((item) => typeof item === 'string')) return 'wrong';
-  return (items as string[]).map((item) => item.trim()).filter((item) => item !== '');
 }
 
 /** Parses an agent note's text. Never throws. */
@@ -155,8 +122,8 @@ export function parseAgentNote(text: string, ctx: { path: string; vault: AgentNo
     else warnings.push({ kind: 'field-ignored', field: 'infer' });
   }
   if (description === null) warnings.push({ kind: 'no-description' });
-  const read = folderField(data, 'kinetic-read');
-  const write = folderField(data, 'kinetic-write');
+  const read = nameListField(data, 'kinetic-read');
+  const write = nameListField(data, 'kinetic-write');
   const badFolderField = read === 'wrong' ? 'kinetic-read' : write === 'wrong' ? 'kinetic-write' : null;
 
   const body = ctx.vault.withoutFrontmatter(text).trim();
