@@ -150,7 +150,7 @@ test('the fixed commands, besides one per action, none with a default hotkey (ba
   await plugin.onload();
   const actionIds = new Set(plugin.settingsStore.get('actions').actions.map((a) => 'action-' + a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')));
   assert.deepEqual(registered.commands.filter((id) => !actionIds.has(id)),
-    ['open-chat', 'toggle-chat', 'new-agent', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'delete-current-conversation', 'action-palette', 'inline-edit', 'decline-agent-changes']);
+    ['open-chat', 'toggle-chat', 'new-agent', 'new-skill', 'toggle-verbose-transcript', 'open-conversation-history', 'rename-current-conversation', 'delete-current-conversation', 'action-palette', 'inline-edit', 'decline-agent-changes']);
   assert.ok(registered.commandObjects.every((c) => c.hotkeys === undefined));
   gate.resolve();
   await settle();
@@ -1185,8 +1185,9 @@ test('agent notes: the registry loads at layout ready, the host gives the valid 
   Object.defineProperty(plugin, 'vaultPort', { value: vault });
   await plugin.onload();
   assert.deepEqual(plugin.agents.snapshot().all, [], 'nothing before layout ready');
-  assert.equal(registered.layoutReady.length, 1);
+  assert.equal(registered.layoutReady.length, 2, 'the agent notes and the skill notes');
   assert.ok(watchers.some(({ filter }) => filter('Kinetic/agents/X.md') && !filter('AGENTS.md')), 'a subscriber for the agents folder');
+  assert.ok(watchers.some(({ filter }) => filter('Kinetic/skills/X.md') && !filter('AGENTS.md')), 'a subscriber for the skills folder');
 
   const host = plugin.chatViewHost().customAgents();
   registered.layoutReady[0]();

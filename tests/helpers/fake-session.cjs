@@ -10,7 +10,7 @@ const { mapSessionEvent } = loadSource('adapters/sdk/session.ts');
 
 let nextId = 0;
 
-function fakeSession({ sendError, todos, id, rewind } = {}) {
+function fakeSession({ sendError, todos, id, rewind, reload } = {}) {
   const handlers = new Set();
   const session = {
     id: id ?? `fake-session-${++nextId}`,
@@ -18,6 +18,8 @@ function fakeSession({ sendError, todos, id, rewind } = {}) {
     aborts: 0,
     disconnected: false,
     todoReads: 0,
+    /** reloadSkills calls (vault-skills); `reload` (an option) gives what each one resolves or rejects with. */
+    reloads: 0,
     /** answerPermission calls as [requestId, answer]; denyOpenPermissions reasons, in order. */
     permissionAnswers: [],
     deniedOpen: [],
@@ -58,6 +60,11 @@ function fakeSession({ sendError, todos, id, rewind } = {}) {
       const answer = typeof session.rewindAnswer === 'function' ? session.rewindAnswer(eventId) : session.rewindAnswer;
       if (answer instanceof Error) throw answer;
       return answer;
+    },
+    async reloadSkills() {
+      session.reloads++;
+      session.calls.push('reload');
+      if (reload) await reload(session);
     },
     async readTodos() {
       session.todoReads++;

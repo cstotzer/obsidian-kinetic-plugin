@@ -119,6 +119,11 @@ test('probe: do ~/.copilot agents and skills reach a plugin chat session?', { sk
       t.diagnostic(shown);
       if (process.env.PROBE_OUT) fs.writeFileSync(process.env.PROBE_OUT, `${shown}\n`);
       assert.ok(all.some((a) => a.name === NOTES_EXPLORER.name), 'the Notes Explorer is not listed');
+      // vault-skills: a plugin chat session offers none of the CLI's built-in skills (listed, if at all, as disabled).
+      assert.ok(skills, `the session's skills could not be listed: ${skillsError}`);
+      for (const s of skills.filter((s) => s.source === 'builtin' || ['customize-cloud-agent', 'github-pr-media', 'pr-stack'].includes(s.name))) {
+        assert.equal(s.enabled, false, `built-in skill ${s.name} reaches a plugin chat session`);
+      }
     } finally {
       await session.disconnect().catch(() => {});
     }

@@ -144,6 +144,7 @@ async function openChat(plugin) {
   chat.messageList.updateMessageContent = () => {};
   chat.turns = [];
   chat.sessionManager = {
+    dispose: () => {},
     sendMessage(thread, prompt, onEvent) {
       const onDelta = (delta) => onEvent({ type: 'message-delta', messageId: 'm1', delta, at: 0 });
       return new Promise((resolve) => chat.turns.push({ prompt, onEvent, onDelta, finish: resolve }));

@@ -14,6 +14,7 @@ import type { KineticFolderSettings } from '../../core/kinetic-folder/settings';
 import type { EffectiveKineticFolder } from '../../core/kinetic-folder/folder';
 import type { AgentSnapshot } from '../../core/custom-agents/registry';
 import type { ValidAgentNote } from '../../core/custom-agents/validity';
+import type { SkillSnapshot } from '../../core/skills/registry';
 import type { InstructionNotes } from '../../core/chat-session/instruction-notes';
 import type { Log } from '../../core/diagnostics/logger';
 import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../core/runtime/state';
@@ -109,6 +110,23 @@ export interface SettingsTabContext {
     openNote(path: string): void;
     /** Creates the next free agent note and opens it; null when it could not be created. */
     newAgentNote(): Promise<string | null>;
+  };
+  /** The "Skills" section (vault-skills); the Agents section reads the valid skills too. */
+  skills: {
+    /** Reads the skill notes again; resolves when the pass is done, never rejects. */
+    refresh(): Promise<void>;
+    /** The skills as the last pass left them. */
+    snapshot(): SkillSnapshot;
+    /** Calls `listener` after every pass; returns the way to stop. */
+    onChange(listener: () => void): () => void;
+    /** The Kinetic folder that applies (the skills folder is inside it), no log line. */
+    kineticFolder(): string;
+    /** Whether the skills folder exists. */
+    folderExists(): boolean;
+    /** Opens the note at the vault path. */
+    openNote(path: string): void;
+    /** Creates the next free skill note and opens it; null when it could not be created. */
+    newSkillNote(): Promise<string | null>;
   };
   /** Log for the tab's own diagnostics (diagnostics-logging). */
   log: Log;

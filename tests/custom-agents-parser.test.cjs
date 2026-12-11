@@ -196,7 +196,7 @@ const front = (fields) => note(`description: d\ntools: [read]\n${fields}`);
 test('kinetic folders: a list, a string as one folder, blank items dropped', () => {
   const parsed = parse(front('kinetic-read: [Wiki/test, Archive]\nkinetic-write:\n  - Wiki/test/pages\n  - ""\n  - "  "'));
   assert.deepEqual(parsed.folders, { read: ['Wiki/test', 'Archive'], write: ['Wiki/test/pages'] });
-  assert.equal(parsed.badFolderField, null);
+  assert.equal(parsed.badKineticField, null);
   assert.deepEqual(parse(front('kinetic-read: "Projects, 2026"')).folders.read, ['Projects, 2026'], 'no comma split');
 });
 
@@ -210,10 +210,10 @@ test('kinetic folders: a number, a boolean, a map and a list with a non-string i
   for (const field of ['kinetic-read', 'kinetic-write']) {
     for (const value of ['3', 'true', '{Wiki: true}', '[Wiki, 2]']) {
       const parsed = parse(front(`${field}: ${value}`));
-      assert.equal(parsed.badFolderField, field, `${field}: ${value}`);
+      assert.equal(parsed.badKineticField, field, `${field}: ${value}`);
     }
   }
-  assert.equal(parse(front('kinetic-write: 3\nkinetic-read: 3')).badFolderField, 'kinetic-read');
+  assert.equal(parse(front('kinetic-write: 3\nkinetic-read: 3')).badKineticField, 'kinetic-read');
 });
 
 test('kinetic folders: neither field warns as ignored', () => {
@@ -225,4 +225,34 @@ test('flat lines with a kinetic- key are unreadable, also with the value on bloc
   assert.equal(parse(note(`${broken}\nkinetic-write: Wiki/test/pages`)).readable, false);
   assert.equal(parse(note(`${broken}\nkinetic-write:\n  - Wiki/test/pages`)).readable, false);
   assert.equal(parse(note(broken)).readable, true);
+});
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: Copilot\'s skills field warns field-ignored and the agent stays readable', () => {
+  const parsed = parse(note('description: d\ntools: []\nskills: [x]'));
+  assert.equal(parsed.readable, true);
+  assert.deepEqual(parsed.warnings, [{ kind: 'field-ignored', field: 'skills' }]);
+});
+
+// ── kinetic-skills (vault-skills 3.1) ────────────────────────────────────────
+test('kinetic-skills: a list or one text as one name, kebab-cased; absent, null and [] kept apart; no warning', () => {
+  const skills = (front) => parse(note(`description: d\ntools: []\n${front}`));
+  assert.deepEqual(skills('kinetic-skills: [Wiki Ingest, lint-links]').skills, ['wiki-ingest', 'lint-links']);
+  assert.deepEqual(skills('kinetic-skills: Wiki Ingest').skills, ['wiki-ingest']);
+  assert.equal(skills('color_free: x').skills, null);
+  assert.equal(skills('kinetic-skills:').skills, null);
+  assert.deepEqual(skills('kinetic-skills: []').skills, []);
+  assert.deepEqual(skills('kinetic-skills: [wiki-ingest]').warnings, []);
+});
+
+test('kinetic-skills of the wrong type is a bad Kinetic field; Copilot\'s skills field is still ignored', () => {
+  for (const value of ['3', 'true', '{a: b}', '[a, 2]']) {
+    assert.equal(parse(note(`description: d\ntools: []\nkinetic-skills: ${value}`)).badKineticField, 'kinetic-skills', value);
+  }
+  assert.equal(parse(note('description: d\ntools: []\nkinetic-write: 3\nkinetic-skills: 3')).badKineticField, 'kinetic-write');
+  assert.deepEqual(parse(note('description: d\ntools: []\nskills: [x]')).warnings, [{ kind: 'field-ignored', field: 'skills' }]);
+});
+
+test('kinetic-skills in frontmatter that does not parse makes the note unreadable', () => {
+  assert.equal(parse('---\nname: W\ndescription: d\nbroken: [\nkinetic-skills: wiki\n---\nBody').readable, false);
 });

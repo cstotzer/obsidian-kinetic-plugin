@@ -79,7 +79,7 @@ test('help: while a turn runs, a command that waits for the reply is left out (s
   const { registry } = setup();
   registry.register({
     id: 'cli',
-    commands: () => [{ name: 'compact', aliases: [], description: 'Compact', input: 'none', source: 'cli', whileBusy: 'queue', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) }],
+    commands: () => [{ name: 'compact', aliases: [], description: 'Compact', input: 'none', source: 'cli', whileBusy: 'unavailable', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) }],
   });
   assert.ok(!helpMarkdown(registry, { ...state, busy: true }).includes('/compact'));
   assert.ok(helpMarkdown(registry, { ...state, busy: true }).includes('/new'));
@@ -122,4 +122,12 @@ test('/agent: argument completions are the agents matching what is typed (agent-
   assert.deepEqual(agent.argumentCompletions('curator').map((r) => r.value), ['wiki-curator']);
   assert.deepEqual(agent.argumentCompletions('zzz'), []);
   assert.equal(registry.find('rename').argumentCompletions, undefined, 'a command without completions offers none');
+});
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: /help groups a skills source under "Skills"', () => {
+  const { logger } = recordingLogger();
+  const registry = new CommandRegistry(logger.forSource('chat-commands'));
+  registry.register({ id: 'skills', commands: () => [{ name: 'wiki', aliases: [], description: 'Wiki', input: 'optional', source: 'skills', whileBusy: 'run', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) }] });
+  assert.equal(helpMarkdown(registry, { busy: false, hasConversation: true }), '### Skills\n\n- `/wiki`: Wiki');
 });

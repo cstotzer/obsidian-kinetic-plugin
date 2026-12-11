@@ -152,7 +152,7 @@ test('the name of "Chat": a note named Chat is invalid with a reserved reason, a
   assert.deepEqual(reasonsOf(named)['Kinetic/agents/Talk.md'], { kind: 'reserved', name: 'chat' });
 });
 
-// ── bad-folder-field (agent-scopes 1.3) ──────────────────────────────────────
+// ── bad-kinetic-field (agent-scopes 1.3) ──────────────────────────────────────
 
 test('a Kinetic field of the wrong type: invalid with the field, checked before tools, never offered', () => {
   const resolved = resolve({
@@ -163,10 +163,10 @@ test('a Kinetic field of the wrong type: invalid with the field, checked before 
   });
   assert.deepEqual(resolved.valid, []);
   assert.deepEqual(reasonsOf(resolved), {
-    'Kinetic/agents/A.md': { kind: 'bad-folder-field', field: 'kinetic-write' },
-    'Kinetic/agents/B.md': { kind: 'bad-folder-field', field: 'kinetic-read' },
-    'Kinetic/agents/C.md': { kind: 'bad-folder-field', field: 'kinetic-read' },
-    'Kinetic/agents/D.md': { kind: 'bad-folder-field', field: 'kinetic-write' },
+    'Kinetic/agents/A.md': { kind: 'bad-kinetic-field', field: 'kinetic-write' },
+    'Kinetic/agents/B.md': { kind: 'bad-kinetic-field', field: 'kinetic-read' },
+    'Kinetic/agents/C.md': { kind: 'bad-kinetic-field', field: 'kinetic-read' },
+    'Kinetic/agents/D.md': { kind: 'bad-kinetic-field', field: 'kinetic-write' },
   });
 });
 
@@ -174,4 +174,23 @@ test('the folders are on the valid note and never on the definition Copilot gets
   const [valid] = resolve({ 'Kinetic/agents/W.md': note(`${GOOD}\nkinetic-read: [Wiki/test]\nkinetic-write: Wiki/test/pages`) }).valid;
   assert.deepEqual(valid.folders, { read: ['Wiki/test'], write: ['Wiki/test/pages'] });
   assert.deepEqual(Object.keys(valid.definition).filter((key) => key.startsWith('kinetic') || key === 'folders'), []);
+});
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: the reason text of a wrong Kinetic folder field', () => {
+  const { reasonText } = loadSource('core/custom-agents/settings.ts');
+  assert.deepEqual(reasonText({ kind: 'bad-kinetic-field', field: 'kinetic-write' }), { text: '`kinetic-write` is not a list of folders' });
+});
+
+// ── kinetic-skills (vault-skills 3.1) ────────────────────────────────────────
+test('kinetic-skills of the wrong type makes the agent invalid with its reason; a valid agent carries the names, not the definition', () => {
+  const { reasonText } = loadSource('core/custom-agents/settings.ts');
+  const { all, valid } = resolve({
+    'Kinetic/agents/A.md': note(`${GOOD}\nkinetic-skills: 3`),
+    'Kinetic/agents/B.md': note(`${GOOD}\nkinetic-skills: [wiki-ingest]`),
+  });
+  assert.deepEqual(all[0].reason, { kind: 'bad-kinetic-field', field: 'kinetic-skills' });
+  assert.deepEqual(reasonText(all[0].reason), { text: 'the `kinetic-skills` field is not a list of skill names' });
+  assert.deepEqual(valid[0].skills, ['wiki-ingest']);
+  assert.equal('skills' in valid[0].definition, false);
 });

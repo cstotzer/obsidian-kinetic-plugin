@@ -21,6 +21,9 @@ import {
   toolsText,
 } from '../../core/custom-agents/settings';
 import type { ResolvedAgentNote } from '../../core/custom-agents/validity';
+import { skillsFor } from '../../core/skills/session-skills';
+import { agentSkillsText, unknownSkillsText } from '../../core/skills/settings';
+import type { ValidSkill } from '../../core/skills/validity';
 import type { SettingsTabContext, SettingsTabSection } from './context';
 import { appendInlineCode } from './inline-code';
 
@@ -35,7 +38,7 @@ function appendNoteLink(parent: HTMLElement, agents: Agents, path: string): void
   });
 }
 
-function drawNote(list: HTMLElement, agents: Agents, note: ResolvedAgentNote): void {
+function drawNote(list: HTMLElement, agents: Agents, note: ResolvedAgentNote, validSkills: readonly ValidSkill[]): void {
   if (note.status === 'invalid') {
     const item = list.createDiv({ cls: 'kinetic-agent-item kinetic-agent-invalid' });
     appendNoteLink(item, agents, note.path);
@@ -53,9 +56,17 @@ function drawNote(list: HTMLElement, agents: Agents, note: ResolvedAgentNote): v
   item.createSpan({ text: ` ${toolsText(note.definition.tools)}` });
   const model = modelText(note.definition.model, agents.models());
   if (model !== null) item.createSpan({ text: ` ${model}` });
+  drawSkills(item, note.skills, validSkills);
   drawFolders(item, agents.folders(note));
   const ignored = ignoredText(note);
   if (ignored !== null) item.createDiv({ cls: 'kinetic-agent-ignored', text: ignored });
+}
+
+/** The skills the agent's conversation gets, and the names it lists that no valid skill has (vault-skills). */
+function drawSkills(item: HTMLElement, listed: readonly string[] | null | undefined, validSkills: readonly ValidSkill[]): void {
+  const { skills, unknown } = skillsFor({ skills: listed ? [...listed] : null }, validSkills);
+  item.createDiv({ cls: 'kinetic-agent-skills', text: agentSkillsText(listed, skills.map((skill) => skill.name)) });
+  if (unknown.length > 0) item.createDiv({ cls: 'mod-warning', text: unknownSkillsText(unknown) });
 }
 
 /** The agent's folders as the live scopes leave them, the ignored entries and the all-ignored warnings (agent-scopes). */
@@ -77,13 +88,15 @@ export const agentsSettingsSection: SettingsTabSection = {
     const draw = () => {
       list.empty();
       const all = agents.snapshot().all;
-      for (const note of all) drawNote(list, agents, note);
+      const validSkills = context.skills.snapshot().valid;
+      for (const note of all) drawNote(list, agents, note, validSkills);
       if (!agents.folderExists()) appendInlineCode(list.createDiv(), missingAgentsFolderText(agents.kineticFolder()));
       else if (all.length === 0) list.createDiv({ text: NO_AGENT_NOTES_TEXT });
     };
     // Read again now, drawn when the pass is done; later passes (a note edited while the tab is open) draw again.
     void agents.refresh().then(draw).catch((error: unknown) => context.log.error('The agent notes could not be listed', error));
     tab.onCleanup(agents.onChange(draw));
+    tab.onCleanup(context.skills.onChange(draw));
 
     new Setting(containerEl)
       .setName('New agent')

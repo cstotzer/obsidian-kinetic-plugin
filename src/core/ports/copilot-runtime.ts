@@ -65,6 +65,21 @@ export interface AgentDefinition {
   infer?: boolean;
 }
 
+/** One skill as the catalog lists it: plain data, no path. */
+export interface SessionSkill {
+  name: string;
+  description: string;
+  argumentHint?: string;
+  userInvocable: boolean;
+  disableModelInvocation: boolean;
+}
+
+/** The host's side of a session's skills: the list as it is now, and one skill's instructions (null when gone). */
+export interface SessionSkillSource {
+  list(): readonly SessionSkill[];
+  read(name: string): Promise<string | null>;
+}
+
 export interface SessionOptions {
   /** Chat, or an editor action / inline edit: sets the tool filter and the permission policy (tool-permissions). */
   kind: SessionKind;
@@ -79,6 +94,11 @@ export interface SessionOptions {
   tools?: readonly PluginTool[];
   /** Sub-agents for a chat session (ADR 0024); an action session ignores them. */
   agents?: readonly AgentDefinition[];
+  /**
+   * The session's skills (vault-skills, ADR 0047), passed to the CLI through its skill provider on create and
+   * resume, never as folders. Chat sessions only; an action session ignores it.
+   */
+  skills?: SessionSkillSource;
   /** Built-in sub-agents to hide in a chat session; an action session ignores them. */
   hiddenBuiltinAgents?: readonly string[];
   /**

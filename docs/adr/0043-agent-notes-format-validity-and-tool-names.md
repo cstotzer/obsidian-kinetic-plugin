@@ -1,6 +1,6 @@
 # 0043. Agent notes: format, validity and tool names
 
-- Status: Accepted (Christoph, gate P, 2026-12-09). Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md)
+- Status: Accepted (Christoph, gate P, 2026-12-09). Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md). Amended by [0047](0047-skill-notes-reach-sessions-through-the-provider-filtered-by-the-selected-agent.md)
 - Date: 2026-12-09
 - Capabilities: custom-agents, chat-session, plugin-settings, tool-permissions; later A2 `vault-skills`, A4 `agent-picker`, A5, A9 `agent-scopes`
 - Extends: [ADR 0024](0024-agents-skills-and-instructions-reach-the-cli-as-data.md) (agents reach the CLI as data, tool ceiling, never "all tools") and [ADR 0042](0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md) (the Kinetic folder). Change: `vault-agents`.

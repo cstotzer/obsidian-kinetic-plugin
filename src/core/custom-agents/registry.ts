@@ -216,7 +216,7 @@ function reasonDetails(reason: InvalidReason): Record<string, unknown> {
     case 'name-taken': return { name: reason.name, winner: reason.winner };
     case 'reserved': return { name: reason.name };
     case 'all-tools-dropped': return { dropped: reason.dropped };
-    case 'bad-folder-field': return { field: reason.field };
+    case 'bad-kinetic-field': return { field: reason.field };
     default: return {};
   }
 }

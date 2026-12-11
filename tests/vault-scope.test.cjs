@@ -403,3 +403,8 @@ test('isOnTheWay with a selected agent\'s read folders', () => {
   assert.equal(isOnTheWay('Projects', allowed, scope.agent), false);
   assert.equal(isOnTheWay('Wiki', allowed, scope.agent), true);
 });
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: a skill note in the Kinetic folder is refused by the kinetic folder rule', () => {
+  assert.equal(checkPath('Kinetic/skills/A.md', 'note', ctx([])).rule, 'kinetic folder');
+});

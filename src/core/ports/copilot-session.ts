@@ -20,17 +20,33 @@ export interface RewindAnswer {
   error?: string;
 }
 
+/** A message that runs a skill (vault-skills, design.md D10): the command, and the context part that follows it. */
+export interface SkillInvocation {
+  name: string;
+  input: string;
+  /** The context blocks of the message, empty without any. */
+  context: string;
+}
+
 export interface CopilotSession {
   /** The session's id on the CLI; saved with its conversation (conversation-store, Decision 8). */
   readonly id: string;
-  /** Sends a prompt; the reply arrives as events. */
-  send(options: { prompt: string }): Promise<unknown>;
+  /**
+   * Sends a prompt; the reply arrives as events. With `skill` the CLI's command for that skill makes the
+   * prompt that is sent (experimental in the SDK); rejects when it cannot run the skill.
+   */
+  send(options: { prompt: string; skill?: SkillInvocation }): Promise<unknown>;
   /** Adds a listener for every event of this session; the returned function removes it. */
   on(handler: (event: TurnEvent) => void): () => void;
   /** Asks the CLI to stop the running turn. */
   abort(): Promise<void>;
   /** Closes the session on the CLI. */
   disconnect(): Promise<void>;
+  /**
+   * Has the CLI list the session's skills again (vault-skills; experimental in the SDK). Rejects when the call
+   * fails, which leaves the session's list as it was.
+   */
+  reloadSkills(): Promise<void>;
   /**
    * Reads the agent's todo list (experimental in the SDK). Rejects with
    * TodosUnavailable when the CLI cannot read it or answers in a shape the

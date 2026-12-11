@@ -92,6 +92,7 @@ async function openChat(plugin) {
   chat.messageList.updateMessageContent = () => {};
   chat.turns = [];
   chat.sessionManager = {
+    dispose: () => {},
     sendMessage(thread, prompt, onEvent) {
       return new Promise((resolve) => chat.turns.push({ prompt, onEvent, finish: resolve }));
     },

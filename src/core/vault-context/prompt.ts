@@ -52,9 +52,20 @@ function block(item: ContextItem, number: number): string {
   }
 }
 
+/** The framing line and the items' blocks; empty without items. */
+export function contextPart(items: readonly ContextItem[]): string {
+  if (items.length === 0) return '';
+  const blocks = items.map((item, index) => block(item, index + 1));
+  return `${FRAMING_LINE}\n\n${blocks.join('\n\n')}`;
+}
+
+/** The prompt of a message that runs a skill (vault-skills, D10): the text as typed first, then the context. */
+export function buildCommandPrompt(items: readonly ContextItem[], userText: string): string {
+  return items.length === 0 ? userText : `${userText}\n\n${contextPart(items)}`;
+}
+
 /** The prompt for `items` (with their delivery decided) and the user's text as typed. */
 export function buildPrompt(items: readonly ContextItem[], userText: string): string {
   if (items.length === 0) return userText;
-  const blocks = items.map((item, index) => block(item, index + 1));
-  return `${FRAMING_LINE}\n\n${blocks.join('\n\n')}\n\nUser question: ${userText}`;
+  return `${contextPart(items)}\n\nUser question: ${userText}`;
 }

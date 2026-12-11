@@ -7,7 +7,7 @@ import type { ActiveNotePort, ActiveNoteSnapshot } from '../ports/active-note';
 import { contextBudget, planDelivery, type ContextBudget } from './budget';
 import { fingerprint } from './fingerprint';
 import { itemsFrom, labelOf, type ContextItem, type ContextLabel, type ContextSource, type PinnedSelection } from './items';
-import { buildPrompt } from './prompt';
+import { buildCommandPrompt, buildPrompt, contextPart } from './prompt';
 import type { SentNote, SentNotesView } from './sent-notes';
 
 /** The items the next message would carry and how each goes: what the chips show. */
@@ -27,6 +27,8 @@ export interface PrepareInput {
 }
 
 export interface BuiltPrompt {
+  /** The framing line and the blocks alone, empty without any (vault-skills: it follows a skill's prompt). */
+  context: string;
   text: string;
   /** The notes this prompt sent in full; recorded once the CLI holds the prompt. */
   notes: SentNote[];
@@ -37,7 +39,7 @@ export interface PreparedContext {
   /** The items with their delivery, without what the session already holds. */
   items: ContextItem[];
   /** Builds the prompt once the Copilot session is known: its id and what it holds. */
-  build(userText: string, session: { id: string; sent: SentNotesView }): BuiltPrompt;
+  build(userText: string, session: { id: string; sent: SentNotesView }, order?: { commandFirst?: boolean }): BuiltPrompt;
 }
 
 /**
@@ -56,13 +58,14 @@ export function prepareContext(input: PrepareInput): PreparedContext {
   const budget = contextBudget(input.maxPromptTokens);
   return {
     items: planDelivery(raw, budget, input.canRead),
-    build(userText, session) {
+    build(userText, session, order) {
       const items = deliver(raw, budget, input.canRead, session);
       logContext(log, items, budget);
       const notes = items
         .filter((item) => item.kind === 'note' && item.delivery === 'inline')
         .map((item) => ({ path: item.path, fingerprint: fingerprint(item.text) }));
-      return { text: buildPrompt(items, userText), notes, labels: items.map(labelOf) };
+      const text = order?.commandFirst ? buildCommandPrompt(items, userText) : buildPrompt(items, userText);
+      return { text, notes, labels: items.map(labelOf), context: contextPart(items) };
     },
   };
 }

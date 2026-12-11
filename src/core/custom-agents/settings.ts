@@ -11,7 +11,8 @@ export const customAgentsTabSection: TabSectionInfo = { id: 'custom-agents', hea
 
 export const AGENTS_DESCRIPTION =
   'Sub-agents defined as notes in `<folder>/agents/`. A new or continued conversation gets the valid ones; starting one always asks. '
-  + 'An agent\'s `kinetic-read` and `kinetic-write` folders apply while it is the conversation\'s selected agent, and it then gets exactly the tools it lists.';
+  + 'An agent\'s `kinetic-read` and `kinetic-write` folders apply while it is the conversation\'s selected agent, and it then gets exactly the tools it lists. '
+  + 'A selected agent\'s conversation gets only its skills.';
 
 export const NO_AGENT_NOTES_TEXT = 'No agent notes yet.';
 
@@ -57,7 +58,8 @@ export function allIgnoredWarnings(folders: Pick<AgentFolders, 'read' | 'write'>
 export function reasonText(reason: InvalidReason): { text: string; link?: string } {
   switch (reason.kind) {
     case 'unreadable-frontmatter': return { text: 'the frontmatter could not be read' };
-    case 'bad-folder-field': return { text: `\`${reason.field}\` is not a list of folders` };
+    case 'bad-kinetic-field':
+      return { text: reason.field === 'kinetic-skills' ? 'the `kinetic-skills` field is not a list of skill names' : `\`${reason.field}\` is not a list of folders` };
     case 'no-tools': return { text: 'no `tools` list' };
     case 'all-tools-dropped': return { text: `none of its tools can run in chat (${reason.dropped.join(', ')})` };
     case 'no-prompt': return { text: 'no prompt: the note has no text below its properties' };

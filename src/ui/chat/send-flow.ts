@@ -61,6 +61,8 @@ export interface SendFlowDeps {
   idleStatus(): [model: string, context: ContextUse | undefined];
   recordContextUse(id: string, use: ContextUse): void;
   confirm(options: { title: string; message: string; confirmText: string }): Promise<boolean>;
+  /** The skill a message's first line runs in this conversation, or null (vault-skills); absent: none. */
+  skillOf?(text: string, thread: ChatThread): { name: string; input: string } | null;
   /** Runs `/name input` instead of sending it (chat-commands); absent: every text is a message. */
   commandRunner?(): CommandRunner | null;
 }
@@ -98,10 +100,8 @@ export class SendFlow {
     // conversation check and the queue (chat-commands, slash-menu Decision 3).
     const parsed = parseCommandLine(input.text);
     const runner = parsed ? this.deps.commandRunner?.() : null;
-    if (parsed && runner) {
-      await runner.run(parsed, input.text);
-      return;
-    }
+    // A skill's command is a message: it goes on like any text (vault-skills, D10).
+    if (parsed && runner && (await runner.run(parsed, input.text)) !== 'message') return;
 
     const content = input.text.trim();
     if (!content) return;
@@ -259,13 +259,15 @@ export class SendFlow {
       result = await this.deps.sessions().sendMessage(
         currentThread,
         (session) => {
-          const built = prepared.build(content, session);
+          // A skill message starts with its command; read from the text now, so a queued, regenerated or edited one is the same.
+          const skill = this.deps.skillOf?.(content, currentThread) ?? null;
+          const built = prepared.build(content, session, { commandFirst: skill !== null });
           // The labels go with the message once the context is prepared; a turn that fails before keeps none.
           if (built.labels.length > 0) {
             userMessage.context = built.labels;
             this.deps.setContextLabels(userMessage.id, built.labels);
           }
-          return { text: built.text, notes: built.notes };
+          return { text: built.text, notes: built.notes, ...(skill ? { skill: { ...skill, context: built.context } } : {}) };
         },
         (event) => {
           if (turnEnded) return;

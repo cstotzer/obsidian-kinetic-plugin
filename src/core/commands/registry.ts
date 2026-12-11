@@ -11,7 +11,7 @@ export const SOURCE_ORDER: readonly CommandSourceId[] = ['plugin', 'skills', 'cl
 /** Whether a command takes text after its name. */
 export type CommandInput = 'none' | 'optional' | 'required';
 
-/** What a command does while a turn runs: runs at once, waits in the queue (not built yet), or cannot run. */
+/** What a command does while a turn runs: runs at once, waits in the message queue, or cannot run. */
 export type WhileBusy = 'run' | 'queue' | 'unavailable';
 
 /** What decides whether a command can run now. */
@@ -52,6 +52,8 @@ export interface Command {
   input: CommandInput;
   source: CommandSourceId;
   whileBusy: WhileBusy;
+  /** The command's run is a message: the typed text is sent as it is, and `run` is not called (vault-skills, D10). */
+  sendsAsMessage?: boolean;
   available(state: CommandState): Availability;
   /** A notice for input the command cannot take; the runner then shows it and leaves the typed text (agent-picker). Null: fine. */
   refuse?(input: string): string | null;
@@ -63,16 +65,16 @@ export interface Command {
   run(input: string, ctx: CommandContext): Promise<CommandResult>;
 }
 
-/** The reason a command that waits for, or cannot run during, a turn gives while one runs. */
+/** The reason a command that cannot run during a turn gives while one runs. */
 export const AFTER_THE_REPLY = 'after the reply';
 
 /**
- * Whether `command` can run now: none whose `whileBusy` is not 'run' while a turn runs
- * (queueing is not built yet, Decision 7), else the source's own answer. The menu, the
+ * Whether `command` can run now: none whose `whileBusy` is 'unavailable' while a turn runs
+ * (a 'queue' command's message waits in the queue), else the source's own answer. The menu, the
  * send path and /help all read this, so a dimmed row and the notice always agree.
  */
 export function commandAvailability(command: Command, state: CommandState): Availability {
-  if (state.busy && command.whileBusy !== 'run') return { ok: false, reason: AFTER_THE_REPLY };
+  if (state.busy && command.whileBusy === 'unavailable') return { ok: false, reason: AFTER_THE_REPLY };
   return command.available(state);
 }
 
@@ -116,7 +118,8 @@ export class CommandRegistry {
     return this.commandList.find((command) => command.name.toLowerCase() === wanted || command.aliases.some((alias) => alias.toLowerCase() === wanted));
   }
 
-  private rebuild(): void {
+  /** Rebuilds the list: for a change no source reports itself (the view shows another conversation or agent). */
+  rebuild(): void {
     const taken = new Set<string>();
     const list: Command[] = [];
     const counts: Record<string, number> = {};

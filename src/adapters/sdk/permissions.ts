@@ -48,6 +48,14 @@ export const CHAT_AVAILABLE_TOOLS: readonly string[] = Object.freeze([
 export const CHAT_EXCLUDED_TOOLS: readonly string[] = Object.freeze(['builtin:lexical_code_search']);
 
 /**
+ * The Copilot CLI's built-in skills (CLI 1.0.124), turned off in chat sessions (vault-skills, design.md D7 fallback,
+ * ADR 0047): a disabled skill is not a `/` command and not offered. `includedBuiltinSkills: []` hides them too, but a
+ * session created with it and closed without a turn makes every later turn of that CLI process hang. Re-check after
+ * every CLI update with tests-integration/vault-skills.test.cjs: a new built-in skill is offered until it is listed here.
+ */
+export const CLI_BUILTIN_SKILL_NAMES: readonly string[] = Object.freeze(['customize-cloud-agent', 'github-pr-media', 'pr-stack']);
+
+/**
  * The managed `ask` rules a chat session gets (github-mcp-asks, design.md
  * Decisions 1 and 2). In `manual` mode the CLI auto-approves the read-only
  * tools of its built-in MCP servers (the GitHub server's `get_file_contents`,

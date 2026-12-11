@@ -18,7 +18,7 @@ const { RuntimeNotRunning } = loadSource('core/runtime/state.ts');
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const SEL = { text: 'chip', sourceFile: 'N', path: 'N.md', fromLine: 1, toLine: 1 };
 
-function setup({ runtime = { waiting: false }, conversation = true, commands = null } = {}) {
+function setup({ runtime = { waiting: false }, conversation = true, commands = null, skillOf = null, build = null } = {}) {
   const { logger, entries } = recordingLogger();
   const thread = { id: 't1', model: 'auto', messages: [], created: 0, updated: 0 };
   const run = new ChatRunState();
@@ -31,7 +31,7 @@ function setup({ runtime = { waiting: false }, conversation = true, commands = n
     sendMessage(t, prompt, onEvent, signal) {
       return new Promise((resolve, reject) => {
         const built = typeof prompt === 'function' ? prompt({ id: 's1' }) : { text: prompt };
-        turns.push({ prompt: built.text, onEvent, signal, finish: resolve, fail: reject });
+        turns.push({ prompt: built.text, skill: built.skill, onEvent, signal, finish: resolve, fail: reject });
       });
     },
     forgetAllSessions: () => log.push('forget'),
@@ -47,7 +47,8 @@ function setup({ runtime = { waiting: false }, conversation = true, commands = n
     currentThread: () => (conversation ? thread : null),
     takeSelection: () => { const s = state.selection; state.selection = null; return s; },
     restoreSelection: (s) => { if (!state.selection) state.selection = s; },
-    prepareContext: () => ({ build: (content) => ({ text: content, notes: [], labels: [] }) }),
+    prepareContext: () => ({ build: build ?? ((content) => ({ text: content, notes: [], labels: [], context: '' })) }),
+    ...(skillOf ? { skillOf } : {}),
     endWalk: () => log.push('endWalk'),
     recordPrompt: (text) => log.push(['record', text]),
     put: (text) => input.setText(text),
@@ -395,11 +396,11 @@ test('send flow: a command that throws logs one error and shows the failed notic
   assert.match(errors[0].text, /boom/);
 });
 
-test('send flow: a command that cannot run now gives its reason and keeps the text; a queue-only command waits for the reply', async () => {
+test('send flow: a command that cannot run now gives its reason and keeps the text; a command that cannot run during a turn waits for the reply', async () => {
   notices.length = 0;
   const gated = { id: 'skills', commands: () => [
     { name: 'later', aliases: [], description: 'x', input: 'none', source: 'skills', whileBusy: 'run', available: () => ({ ok: false, reason: 'needs a conversation' }), run: async () => ({ kind: 'none' }) },
-    { name: 'compact', aliases: [], description: 'x', input: 'none', source: 'cli', whileBusy: 'queue', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) },
+    { name: 'compact', aliases: [], description: 'x', input: 'none', source: 'cli', whileBusy: 'unavailable', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) },
   ] };
   let busy = false;
   const wired = withCommands({ extra: [gated], busy: () => busy });
@@ -424,4 +425,58 @@ test('send flow: an alias runs its command', async () => {
   input.setText('/ls');
   await flow.sendInput();
   assert.equal(aliasRan.length, 1);
+});
+
+// ── a message that runs a skill (vault-skills 5.2) ───────────────────────────
+const wikiSource = { id: 'skills', commands: () => [{ name: 'wiki-ingest', aliases: [], description: 'x', input: 'optional', source: 'skills', whileBusy: 'queue', sendsAsMessage: true, available: () => ({ ok: true }), run: async () => { throw new Error('not called'); } }] };
+const wikiOf = (text) => {
+  const match = /^\/wiki-ingest(?:\s+([\s\S]*))?$/.exec(text);
+  return match ? { name: 'wiki-ingest', input: match[1] ?? '' } : null;
+};
+
+function skillSetup(extra = {}) {
+  const wired = withCommands({ extra: [wikiSource], ...extra });
+  const orders = [];
+  const build = (content, session, order) => { orders.push(order?.commandFirst === true); return { text: content, notes: [], labels: [], context: 'CONTEXT' }; };
+  return { ...setup({ commands: wired.commands, skillOf: wikiOf, build }), wired, orders };
+}
+
+test('send flow: a skill command is sent as typed, with its chip, command first; the info line holds no input', async () => {
+  const { flow, input, turns, thread, state, orders, wired } = skillSetup();
+  state.selection = SEL;
+  input.setText('/wiki-ingest [[Raw/Kafka talk]]');
+  const pending = flow.sendInput();
+  await flush();
+  assert.equal(state.selection, null);
+  assert.equal(input.text, '');
+  assert.equal(thread.messages[0].content, '/wiki-ingest [[Raw/Kafka talk]]');
+  assert.equal(turns[0].prompt, '/wiki-ingest [[Raw/Kafka talk]]');
+  assert.deepEqual(turns[0].skill, { name: 'wiki-ingest', input: '[[Raw/Kafka talk]]', context: 'CONTEXT' });
+  assert.deepEqual(orders, [true]);
+  turns[0].finish({ status: 'completed', text: 'ok' });
+  await pending;
+  const info = wired.entries.filter((e) => e.level === 'info' && /Command run/.test(e.text));
+  assert.equal(info.length, 1);
+  assert.match(info[0].text, /"name":"wiki-ingest","source":"skills","result":"message","durationMs":0/);
+  assert.equal(wired.entries.some((e) => e.level !== 'debug' && e.text.includes('Kafka')), false);
+});
+
+test('send flow: a skill command queues while a turn runs and is built command first when sent; a plain message is not', async () => {
+  let busy = false;
+  const { flow, input, turns, orders } = skillSetup({ busy: () => busy });
+  input.setText('hello');
+  const pending = flow.sendInput();
+  await flush();
+  busy = true;
+  input.setText('/wiki-ingest a');
+  await flow.sendInput();
+  assert.deepEqual(flow.queue.items.map((m) => m.text), ['/wiki-ingest a']);
+  turns[0].finish({ status: 'completed', text: 'ok' });
+  await flush();
+  assert.equal(turns[1].prompt, '/wiki-ingest a');
+  assert.equal(turns[1].skill.input, 'a');
+  assert.equal(turns[0].skill, undefined);
+  assert.deepEqual(orders, [false, true]);
+  turns[1].finish({ status: 'completed', text: 'ok' });
+  await pending;
 });

@@ -6,7 +6,7 @@
 // tool-permissions (design.md Decision 7): the inactivity limit pauses while an
 // approval card waits, and a turn that ends denies the cards still open.
 
-import type { CopilotSession } from '../ports/copilot-session';
+import type { CopilotSession, SkillInvocation } from '../ports/copilot-session';
 import type { TurnEvent } from './events';
 
 /** The part of a CopilotSession a turn needs; tests pass a fake. */
@@ -73,6 +73,8 @@ export interface RunTurnOptions {
   inactivityMs?: number;
   abortConfirmMs?: number;
   timers?: TurnTimers;
+  /** The prompt runs this skill (vault-skills). */
+  skill?: SkillInvocation;
 }
 
 /** A turn ends when the CLI sends no event for this long. */
@@ -81,7 +83,7 @@ export const INACTIVITY_LIMIT_MS = 5 * 60_000;
 export const ABORT_CONFIRM_MS = 10_000;
 export const INACTIVITY_MESSAGE = 'Copilot did not respond for 5 minutes.';
 
-const defaultTimers: TurnTimers = {
+export const defaultTimers: TurnTimers = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };
@@ -264,7 +266,7 @@ export function runTurn(session: TurnSession, prompt: string, options: RunTurnOp
     signal?.addEventListener('abort', onAbort);
     armInactivity();
 
-    session.send({ prompt }).catch((error: unknown) => {
+    session.send({ prompt, ...(options.skill ? { skill: options.skill } : {}) }).catch((error: unknown) => {
       if (phase !== 'running') return;
       finish({ status: 'failed', text, error: error instanceof Error ? error.message : String(error) });
     });

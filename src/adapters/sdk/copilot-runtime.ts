@@ -29,6 +29,7 @@ import {
   type ModelInfo,
   type RuntimeConnectionStatus,
   type SessionOptions,
+  type SessionSkill,
 } from '../../core/ports/copilot-runtime';
 import type { AuthKind, AuthStatus } from '../../core/runtime/auth';
 import type { CopilotSession } from '../../core/ports/copilot-session';
@@ -42,6 +43,7 @@ import {
   chatStaticToolNames,
   excludedToolsFor,
   CHAT_MANAGED_ASK_RULES,
+  CLI_BUILTIN_SKILL_NAMES,
   createPermissionHandler,
   createPreToolUseHook,
   managedPolicyFor,
@@ -577,6 +579,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
           }
         : {}),
       ...agentsConfig(options),
+      ...skillsConfig(options, this.log),
       ...(policy ? { policy } : {}),
       permissions: {
         onRequest: createPermissionHandler(broker, this.permissionLog),
@@ -624,6 +627,55 @@ function agentsConfig(options: SessionOptions): Pick<CreateSessionOptions, 'agen
       ...(selected !== undefined ? { selected } : {}),
       ...(hidden.length > 0 ? { excludedBuiltinAgents: hidden } : {}),
     },
+  };
+}
+
+/**
+ * The session's skills (vault-skills, ADR 0047): chat sessions only, on create and on resume (the provider is not
+ * persisted). The CLI's built-in skills are turned off by name (`disabledSkills`, not `includedBuiltinSkills: []`,
+ * which leaves the CLI hanging after a session closed without a turn); skills reach it only through the provider,
+ * as data, with no folder. Experimental in the SDK. A callback that throws gives no skill: nothing of ours may reach the CLI.
+ */
+function skillsConfig(options: SessionOptions, log: Log): Pick<CreateSessionOptions, 'skills'> {
+  if (options.kind !== 'chat') return {};
+  const source = options.skills;
+  return {
+    skills: {
+      disabledSkills: [...CLI_BUILTIN_SKILL_NAMES],
+      ...(source
+        ? {
+            provider: {
+              listSkills: () => {
+                try {
+                  return source.list().map(toSkillDescriptor);
+                } catch (error) {
+                  log.error('Skill provider callback threw', { call: 'listSkills' }, error);
+                  return [];
+                }
+              },
+              readSkill: async (name: string) => {
+                try {
+                  return await source.read(name);
+                } catch (error) {
+                  log.error('Skill provider callback threw', { call: 'readSkill' }, error);
+                  return null;
+                }
+              },
+            },
+          }
+        : {}),
+    },
+  };
+}
+
+/** One catalog entry; never a `directory`. */
+function toSkillDescriptor(skill: SessionSkill) {
+  return {
+    name: skill.name,
+    description: skill.description,
+    userInvocable: skill.userInvocable,
+    disableModelInvocation: skill.disableModelInvocation,
+    ...(skill.argumentHint !== undefined ? { argumentHint: skill.argumentHint } : {}),
   };
 }
 

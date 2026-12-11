@@ -285,6 +285,6 @@ test('a wrong Kinetic field: one warn line per version with path, reason and fie
   ctx.watch.deliver([{ event: 'modify', path: 'Kinetic/agents/W.md' }]);
   await ctx.registry.settled();
   assert.deepEqual(ctx.registry.agents(), []);
-  assert.deepEqual(ctx.lines('warn'), ['Agent note is invalid {"path":"Kinetic/agents/W.md","reason":"bad-folder-field","field":"kinetic-write"}']);
+  assert.deepEqual(ctx.lines('warn'), ['Agent note is invalid {"path":"Kinetic/agents/W.md","reason":"bad-kinetic-field","field":"kinetic-write"}']);
   assert.ok(ctx.entries.filter((e) => e.level === 'warn').every((e) => e.source === 'custom-agents'));
 });
