@@ -2132,3 +2132,15 @@ test('agent folders: an edited note\'s entries reach the next session only', asy
   await sendAndIdle(manager, sessions, withAgent(recorded('b', []), 'curator'), 'hi');
   assert.equal((await reading(runtime.created[1], 'Projects/Plan.md')).ok, true);
 });
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: create and resume options carry agents and instructions and no skills key', async () => {
+  const { manager, sessions, runtime } = setup({ agents: () => [explorerAgent], instructions: async () => ({ text: 'Be brief.', notes: [] }) });
+  await sendAndIdle(manager, sessions, thread('sk1'), 'hello');
+  await sendAndIdle(manager, sessions, recorded('sk2', ['s-5']), 'hello');
+  for (const options of [runtime.created[0], runtime.resumed[0][1]]) {
+    assert.equal(options.instructions, 'Be brief.');
+    assert.deepEqual(options.agents.map((a) => a.name), ['notes-explorer']);
+    assert.equal('skills' in options, false);
+  }
+});

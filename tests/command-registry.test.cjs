@@ -58,3 +58,11 @@ test('registry: a source change rebuilds the list and logs one debug line with t
   registry.destroy();
   assert.equal(listener, null);
 });
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: a command with whileBusy "queue" cannot run while a turn runs', () => {
+  const { commandAvailability, AFTER_THE_REPLY } = loadSource('core/commands/registry.ts');
+  const queued = command('wiki', 'skills', { whileBusy: 'queue' });
+  assert.deepEqual(commandAvailability(queued, { busy: true, hasConversation: true }), { ok: false, reason: AFTER_THE_REPLY });
+  assert.deepEqual(commandAvailability(queued, { busy: false, hasConversation: true }), { ok: true });
+});

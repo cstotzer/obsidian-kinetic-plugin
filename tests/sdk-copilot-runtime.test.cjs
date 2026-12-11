@@ -1281,3 +1281,20 @@ test('the selected agent\'s list limits the hook of its session; "Chat" has no l
   assert.equal((await run({ selectedAgent: 'curator' })).permissionDecision, 'deny');
   assert.equal((await run({})).permissionDecision, 'allow');
 });
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: chat sessions carry agents and instructions on create and resume and no skills key; an action session has none', async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  const agents = [{ name: 'a', displayName: 'A', description: 'd', prompt: 'p', tools: [] }];
+  const chat = { kind: 'chat', model: 'auto', systemMessage: 'sys', instructions: 'Be brief.', agents };
+  for (const session of [await runtime.createSession(chat), await runtime.resumeSession('s-1', chat)]) {
+    assert.ok(session.sdk.config.agents);
+    assert.ok(session.sdk.config.instructions);
+    assert.equal('skills' in session.sdk.config, false);
+  }
+  for (const session of [await runtime.createSession({ ...chat, kind: 'action' }), await runtime.resumeSession('s-2', { ...chat, kind: 'action' })]) {
+    for (const key of ['agents', 'instructions', 'skills']) assert.equal(key in session.sdk.config, false, key);
+  }
+});

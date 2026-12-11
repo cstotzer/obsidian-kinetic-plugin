@@ -123,3 +123,11 @@ test('/agent: argument completions are the agents matching what is typed (agent-
   assert.deepEqual(agent.argumentCompletions('zzz'), []);
   assert.equal(registry.find('rename').argumentCompletions, undefined, 'a command without completions offers none');
 });
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: /help groups a skills source under "Skills"', () => {
+  const { logger } = recordingLogger();
+  const registry = new CommandRegistry(logger.forSource('chat-commands'));
+  registry.register({ id: 'skills', commands: () => [{ name: 'wiki', aliases: [], description: 'Wiki', input: 'optional', source: 'skills', whileBusy: 'run', available: () => ({ ok: true }), run: async () => ({ kind: 'none' }) }] });
+  assert.equal(helpMarkdown(registry, { busy: false, hasConversation: true }), '### Skills\n\n- `/wiki`: Wiki');
+});

@@ -226,3 +226,10 @@ test('flat lines with a kinetic- key are unreadable, also with the value on bloc
   assert.equal(parse(note(`${broken}\nkinetic-write:\n  - Wiki/test/pages`)).readable, false);
   assert.equal(parse(note(broken)).readable, true);
 });
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: Copilot\'s skills field warns field-ignored and the agent stays readable', () => {
+  const parsed = parse(note('description: d\ntools: []\nskills: [x]'));
+  assert.equal(parsed.readable, true);
+  assert.deepEqual(parsed.warnings, [{ kind: 'field-ignored', field: 'skills' }]);
+});

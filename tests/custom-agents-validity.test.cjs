@@ -175,3 +175,9 @@ test('the folders are on the valid note and never on the definition Copilot gets
   assert.deepEqual(valid.folders, { read: ['Wiki/test'], write: ['Wiki/test/pages'] });
   assert.deepEqual(Object.keys(valid.definition).filter((key) => key.startsWith('kinetic') || key === 'folders'), []);
 });
+
+// ── baseline before vault-skills (1.2) ───────────────────────────────────────
+test('baseline: the reason text of a wrong Kinetic folder field', () => {
+  const { reasonText } = loadSource('core/custom-agents/settings.ts');
+  assert.deepEqual(reasonText({ kind: 'bad-folder-field', field: 'kinetic-write' }), { text: '`kinetic-write` is not a list of folders' });
+});
