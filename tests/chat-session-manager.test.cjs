@@ -39,7 +39,7 @@ function setup(options = {}) {
   };
   let now = 1000;
   const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
-    timers: fakeTimers(),
+    timers: options.timers ?? fakeTimers(),
     now: () => now,
     onTodos: options.onTodos,
     ...(options.systemMessage ? { systemMessage: options.systemMessage } : {}),
@@ -55,6 +55,9 @@ function setup(options = {}) {
     ...(options.instructionChanges ? { instructionChanges: options.instructionChanges } : {}),
     ...(options.onInstructionNotes ? { onInstructionNotes: options.onInstructionNotes } : {}),
     ...(options.agentSnapshot ? { agentSnapshot: options.agentSnapshot } : {}),
+    ...(options.skills ? { skills: options.skills } : {}),
+    ...(options.skillsChanged ? { skillsChanged: options.skillsChanged } : {}),
+    ...(options.agentLog ? { agentLog: options.agentLog } : {}),
     ...(options.models ? { models: options.models } : {}),
     ...(options.onAgentFallback ? { onAgentFallback: options.onAgentFallback } : {}),
     ...(options.onThreadChanged ? { onThreadChanged: options.onThreadChanged } : {}),
@@ -2143,4 +2146,158 @@ test('baseline: create and resume options carry agents and instructions and no s
     assert.deepEqual(options.agents.map((a) => a.name), ['notes-explorer']);
     assert.equal('skills' in options, false);
   }
+});
+
+// ── the session's skills (vault-skills 4.1) ──────────────────────────────────
+const skillOf = (name) => ({ status: 'valid', path: `Kinetic/skills/${name}.md`, title: name, name, displayTitle: name, description: `SECRET ${name}`, userInvocable: true, disableModelInvocation: false, warnings: [] });
+
+function skillRegistry(names) {
+  const state = { names, reads: [], settled: 0 };
+  return {
+    state,
+    snapshot: () => ({ valid: state.names.map(skillOf) }),
+    read: async (name) => { state.reads.push(name); return `SECRET body ${name}`; },
+    settled: async () => { state.settled++; },
+  };
+}
+
+const skilledAgent = (skills) => ({ ...validNote(noteAgent('wiki-curator', [])), skills });
+const withSkillAgent = (skills) => ({ agentSnapshot: () => ({ all: [skilledAgent(skills)], valid: [skilledAgent(skills)], invalid: [] }) });
+const listOf = (options) => options.skills.list().map((s) => s.name);
+
+test('skills: "Chat" gets every valid skill on create and resume; the registry is awaited', async () => {
+  const registry = skillRegistry(['lint-links', 'wiki-ingest']);
+  const { manager, sessions, runtime } = setup({ skills: registry });
+  await sendAndIdle(manager, sessions, thread('k1'), 'hello');
+  await sendAndIdle(manager, sessions, recorded('k2', ['s-5']), 'hello');
+  assert.deepEqual(listOf(runtime.created[0]), ['lint-links', 'wiki-ingest']);
+  assert.deepEqual(listOf(runtime.resumed[0][1]), ['lint-links', 'wiki-ingest']);
+  assert.equal(registry.state.settled, 2);
+  assert.equal('directory' in runtime.created[0].skills.list()[0], false);
+});
+
+test('skills: a selected agent with kinetic-skills gets only those; a skill added later is in the next list; read refuses others', async () => {
+  const registry = skillRegistry(['lint-links', 'wiki-ingest']);
+  const { manager, runtime } = setup({ skills: registry, ...withSkillAgent(['wiki-ingest', 'nope', 'later']) });
+  await manager.getOrCreateSession({ ...thread('k3'), agent: 'wiki-curator' });
+  const source = runtime.created[0].skills;
+  assert.deepEqual(listOf(runtime.created[0]), ['wiki-ingest']);
+  registry.state.names = ['later', 'lint-links', 'wiki-ingest'];
+  assert.deepEqual(listOf(runtime.created[0]), ['later', 'wiki-ingest']);
+  assert.equal(await source.read('lint-links'), null);
+  assert.equal(await source.read('wiki-ingest'), 'SECRET body wiki-ingest');
+  assert.deepEqual(registry.state.reads, ['wiki-ingest']);
+});
+
+test('skills: log lines hold names and counts only; one warn per unknown name at each open', async () => {
+  const registry = skillRegistry(['lint-links', 'wiki-ingest']);
+  const { logger: agentLog, entries: agentEntries } = recordingLogger();
+  const { manager, sessions, entries } = setup({ skills: registry, agentLog: agentLog.forSource('custom-agents'), ...withSkillAgent(['wiki-ingest', 'nope']) });
+  await sendAndIdle(manager, sessions, { ...thread('k4'), agent: 'wiki-curator' }, 'hello');
+  await sendAndIdle(manager, sessions, { ...recorded('k5', ['s-5']), agent: 'wiki-curator' }, 'hello');
+  assert.deepEqual(agentEntries.filter((e) => e.text.startsWith('Agent skill not found')).map((e) => [e.level, e.text]), [
+    ['warn', 'Agent skill not found {"agent":"wiki-curator","skill":"nope"}'],
+    ['warn', 'Agent skill not found {"agent":"wiki-curator","skill":"nope"}'],
+  ]);
+  const created = entries.find((e) => e.text.startsWith('Session created'));
+  assert.match(created.text, /"skills":\["wiki-ingest"\]/);
+  const resumed = entries.find((e) => e.text.startsWith('Session resumed'));
+  assert.match(resumed.text, /"skills":1/);
+  assert.equal(entries.concat(agentEntries).some((e) => e.text.includes('SECRET')), false);
+});
+
+test('skills: without a skill registry the options carry no skills', async () => {
+  const { manager, sessions, runtime } = setup();
+  await sendAndIdle(manager, sessions, thread('k6'), 'hello');
+  assert.equal('skills' in runtime.created[0], false);
+});
+
+// ── reloading skills in open sessions (vault-skills 4.2) ─────────────────────
+function reloadSetup({ session, ...options } = {}) {
+  const listeners = new Set();
+  const timers = fakeTimers();
+  const world = setup({
+    session, timers,
+    skills: skillRegistry(['wiki-ingest']),
+    skillsChanged: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    ...options,
+  });
+  const change = () => { for (const listener of [...listeners]) listener(); };
+  return { ...world, timers, change, listeners };
+}
+const reloadLines = (entries) => entries.filter((e) => /^Skills reload/.test(e.text)).map((e) => [e.level, e.text.split(' Error:')[0]]);
+
+test('reload: three changes within 500 ms give one reload per open session; a closed session gets none', async () => {
+  const { manager, sessions, runtime, timers, change, entries } = reloadSetup();
+  for (const id of ['r1', 'r2', 'r3']) await manager.getOrCreateSession(thread(id));
+  await manager.closeSession('r3');
+  change(); timers.advance(200); change(); timers.advance(200); change();
+  timers.advance(499);
+  assert.deepEqual(sessions.map((s) => s.reloads), [0, 0, 0]);
+  timers.advance(1);
+  await flush();
+  assert.deepEqual(sessions.map((s) => s.reloads), [1, 1, 0]);
+  assert.equal(runtime.created.length, 3);
+  assert.deepEqual(reloadLines(entries), [['debug', 'Skills reloaded in sessions {"sessions":2,"cause":"skill notes changed"}']]);
+});
+
+test('reload: a session with a running turn reloads after the turn; the next message waits for the reload', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { manager, sessions, timers, change } = reloadSetup({ session: { reload: () => gate } });
+  const t = thread('r4');
+  const first = manager.sendMessage(t, 'one', () => {});
+  await flush();
+  change();
+  timers.advance(500);
+  assert.equal(sessions[0].reloads, 0);
+  sessions[0].emit('session.idle');
+  await first;
+  await flush();
+  assert.equal(sessions[0].reloads, 1);
+  const second = manager.sendMessage(t, 'two', () => {});
+  await flush();
+  assert.deepEqual(sessions[0].sent, ['one'], 'sent before the reload resolved');
+  release();
+  await flush();
+  assert.deepEqual(sessions[0].sent, ['one', 'two']);
+  sessions[0].emit('session.idle');
+  await second;
+});
+
+test('reload: a change still being debounced reaches the session before the next message', async () => {
+  const { manager, sessions, change } = reloadSetup();
+  await sendAndIdle(manager, sessions, thread('r5'), 'one');
+  change();
+  await sendAndIdle(manager, sessions, thread('r5'), 'two');
+  assert.equal(sessions[0].reloads, 1);
+});
+
+test('reload: a rejected reload logs one warning, lets the next message send, and the next change reloads again', async () => {
+  const { manager, sessions, timers, change, entries } = reloadSetup({ session: { reload: () => Promise.reject(new Error('no rpc')) } });
+  const t = thread('r6');
+  const first = manager.sendMessage(t, 'one', () => {});
+  await flush();
+  change();
+  timers.advance(500);
+  sessions[0].emit('session.idle');
+  await first;
+  await sendAndIdle(manager, sessions, t, 'two');
+  assert.deepEqual(sessions[0].sent, ['one', 'two']);
+  assert.deepEqual(reloadLines(entries).filter(([level]) => level === 'warn'), [['warn', `Skills reload failed {"conversation":"r6","session":"${sessions[0].id}"}`]]);
+  change();
+  timers.advance(500);
+  await flush();
+  assert.equal(sessions[0].reloads, 2);
+});
+
+test('reload: after dispose nothing reloads', async () => {
+  const { manager, sessions, timers, change, listeners } = reloadSetup();
+  await manager.getOrCreateSession(thread('r7'));
+  change();
+  manager.dispose();
+  assert.equal(listeners.size, 0);
+  timers.advance(500);
+  await flush();
+  assert.equal(sessions[0].reloads, 0);
 });

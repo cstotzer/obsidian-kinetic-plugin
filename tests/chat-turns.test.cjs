@@ -268,6 +268,7 @@ function createChat({ threads = [], statusLine = false } = {}) {
     },
     denyAllOpenPermissions(reason) { chat.deniedAll.push(reason); },
     async closeAll() { chat.closedAll++; },
+    dispose() {},
     resetSession(id) { chat.resets.push(id); chat.openSessions.delete(id); chat.sentNotes.forgetSession(chat.sessionId); },
     hasSession: (id) => chat.openSessions.has(id),
     todos: () => [],

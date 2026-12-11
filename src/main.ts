@@ -391,6 +391,7 @@ export default class CopilotPlugin extends Plugin {
       instructionNotes: () => this.instructionNotes(),
       previewInstructionNotes: () => this.previewInstructionNotes(),
       instructionChanges: () => this.instructionChanges,
+      skills: () => this.skills,
       customAgents: () => ({
         agents: () => this.agents.agents(),
         // The notes are read as they are now before a session opens; the count is read after the wait.

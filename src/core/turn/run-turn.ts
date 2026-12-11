@@ -81,7 +81,7 @@ export const INACTIVITY_LIMIT_MS = 5 * 60_000;
 export const ABORT_CONFIRM_MS = 10_000;
 export const INACTIVITY_MESSAGE = 'Copilot did not respond for 5 minutes.';
 
-const defaultTimers: TurnTimers = {
+export const defaultTimers: TurnTimers = {
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 };

@@ -105,6 +105,7 @@ function createPlugin() {
   };
   chat.destroyedSessions = [];
   chat.sessionManager = {
+    dispose: () => {},
     closeSession: async (threadId) => { chat.destroyedSessions.push(threadId); },
     closeAll: async () => { chat.destroyedSessions.push("*"); },
     denyAllOpenPermissions: () => {},

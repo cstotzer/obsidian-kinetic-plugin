@@ -11,6 +11,7 @@ import type { CopilotSession } from '../../core/ports/copilot-session';
 import type { NoteNameIndex } from '../../core/notes/note-identity';
 import type { NotePicker } from '../../core/notes/note-picker';
 import type { RuntimeManager } from '../../core/runtime/manager';
+import type { SkillRegistry } from '../../core/skills/registry';
 import type { VaultTools } from '../../core/vault-tools/service';
 
 /** The agent notes as the selection reads them (agent-picker). */
@@ -37,6 +38,8 @@ export interface ChatViewHost {
    * number of invalid notes (never rejects), the built-in tool names the chat filter offers, and (agent-picker) the
    * snapshot of valid and invalid notes with its change events, for the agent menu and the selection. Null without them.
    */
+  /** The skill notes (vault-skills); null before the plugin has them. */
+  skills(): Pick<SkillRegistry, 'snapshot' | 'read' | 'settled' | 'onChange'> | null;
   customAgents(): {
     agents(): readonly AgentDefinition[];
     settled(): Promise<{ invalid: number }>;

@@ -186,6 +186,8 @@ export type SdkSessionLike = Pick<SdkCopilotSession, 'sessionId' | 'send' | 'on'
     plan: { readSqlTodosWithDependencies(): Promise<unknown> };
     /** Experimental (message-edit): conversation mode only. */
     history: { rewind(params: { eventId: string; mode: 'conversation' }): Promise<unknown> };
+    /** Experimental (vault-skills): lists the provider's skills again. */
+    skills: { reload(): Promise<unknown> };
   };
 };
 
@@ -343,6 +345,10 @@ export class SdkSession implements CopilotSession {
       ...optional('eventsRemoved', num(answer.eventsRemoved)),
       ...optional('error', str(answer.error)),
     };
+  }
+
+  async reloadSkills(): Promise<void> {
+    await this.sdk.rpc.skills.reload();
   }
 
   async readTodos(): Promise<TodoItem[]> {

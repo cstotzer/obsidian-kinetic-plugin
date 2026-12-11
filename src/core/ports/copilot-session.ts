@@ -32,6 +32,11 @@ export interface CopilotSession {
   /** Closes the session on the CLI. */
   disconnect(): Promise<void>;
   /**
+   * Has the CLI list the session's skills again (vault-skills; experimental in the SDK). Rejects when the call
+   * fails, which leaves the session's list as it was.
+   */
+  reloadSkills(): Promise<void>;
+  /**
    * Reads the agent's todo list (experimental in the SDK). Rejects with
    * TodosUnavailable when the CLI cannot read it or answers in a shape the
    * plugin does not know.

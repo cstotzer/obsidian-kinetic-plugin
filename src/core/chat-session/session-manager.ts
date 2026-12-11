@@ -16,10 +16,12 @@ import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_OUTPUT_TOOLS, SUBAGENT_PROMPT_TOOLS, subagentArguments, subagentOutputLength } from '../diagnostics/subagent-log';
 import type { DenyOpenReason, PermissionAnswer } from '../permissions/types';
 import type { CopilotSession, TodoItem } from '../ports/copilot-session';
-import type { AgentDefinition, PluginTool, SessionOptions } from '../ports/copilot-runtime';
+import type { AgentDefinition, PluginTool, SessionOptions, SessionSkillSource } from '../ports/copilot-runtime';
+import type { SkillRegistry } from '../skills/registry';
+import { sessionSkills, skillsFor } from '../skills/session-skills';
 import { RuntimeNotRunning, abortError, isRuntimeNotRunning } from '../runtime/state';
 import type { TurnEvent } from '../turn/events';
-import { runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
+import { defaultTimers, runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
 import { SentNotes, type SentNote, type SentNotesView } from '../vault-context/sent-notes';
 import type { InstructionChanges } from './instruction-changes';
 import type { InstructionNoteEntry, InstructionNotes } from './instruction-notes';
@@ -144,6 +146,16 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
    * Default: the agents' tools are passed as they are.
    */
   agentBuiltinTools?: ReadonlySet<string>;
+  /**
+   * The skill notes (vault-skills): a new or resumed chat session gets the selected agent's valid skills, waited for
+   * like the agent notes. Default: none, so a session has no skills from skill notes.
+   */
+  skills?: Pick<SkillRegistry, 'snapshot' | 'read' | 'settled'>;
+  /**
+   * Subscribes to changes of the skill notes (vault-skills, design.md D8): the open sessions then reload their
+   * skills. Returns the unsubscribe function. Default: no reload.
+   */
+  skillsChanged?: (listener: () => void) => () => void;
   /** The system message for a new chat session; called per new session. Default: CHAT_SYSTEM_MESSAGE. */
   systemMessage?: () => string;
   /**
@@ -188,6 +200,8 @@ interface AgentAtOpen {
   stripModel: boolean;
   /** The selected note agent's folders; absent for "Chat". */
   folders?: AgentFolderEntries;
+  /** The selected note agent's `kinetic-skills`; absent or null is every skill. */
+  skills?: string[] | null;
 }
 
 /** What an edit's rewind came to (message-edit, design.md Decision 5). */
@@ -207,6 +221,12 @@ interface AgentsAtOpen {
 
 /** `all` for no entries (no narrowing), else their number: counts only, never a folder. */
 const folderCount = (entries: readonly string[] | null): number | 'all' => entries?.length || 'all';
+
+/** The number of skills a resumed session got, for its info line: a count only. */
+const skillCount = (options: SessionOptions): { skills?: number } => (options.skills ? { skills: options.skills.list().length } : {});
+
+/** A save fires several vault events: one skill reload per burst (vault-skills, design.md D8). */
+export const SKILL_RELOAD_DEBOUNCE_MS = 500;
 
 /** The name the session lines give "Chat". */
 const CHAT_AGENT = 'chat';
@@ -233,6 +253,13 @@ export class ChatSessionManager {
   /** Counts turns before their `user-turn` event gives the turn its key. */
   private localTurns = 0;
   private readonly now: () => number;
+  /** The pending debounce of a skill change, if any. */
+  private skillTimer: { handle: unknown } | null = null;
+  /** Conversations whose skills changed while their turn ran: reloaded when it ends. */
+  private readonly reloadDue = new Set<string>();
+  /** A conversation's running skill reload; its next turn sends after it. */
+  private readonly reloading = new Map<string, Promise<void>>();
+  private readonly offSkills: (() => void) | undefined;
 
   /**
    * @param runtime the current runtime, or null while there is none (after unload).
@@ -244,6 +271,60 @@ export class ChatSessionManager {
     private readonly options: ChatSessionManagerOptions = {},
   ) {
     this.now = options.now ?? Date.now;
+    this.offSkills = options.skillsChanged?.(() => this.scheduleSkillReload());
+  }
+
+  private get timers() {
+    return this.options.timers ?? defaultTimers;
+  }
+
+  /** Stops following the skill notes (the view closed). */
+  dispose(): void {
+    this.offSkills?.();
+    this.cancelSkillTimer();
+    this.reloadDue.clear();
+  }
+
+  private cancelSkillTimer(): void {
+    if (this.skillTimer) this.timers.clearTimeout(this.skillTimer.handle);
+    this.skillTimer = null;
+  }
+
+  private scheduleSkillReload(): void {
+    this.cancelSkillTimer();
+    this.skillTimer = { handle: this.timers.setTimeout(() => this.reloadAllSkills(), SKILL_RELOAD_DEBOUNCE_MS) };
+  }
+
+  /** Reloads every open session; one whose turn runs gets its reload when the turn ends. */
+  private reloadAllSkills(): void {
+    this.cancelSkillTimer();
+    // Also a turn still opening its session: it may have listed the skills before the change.
+    for (const threadId of this.running) this.reloadDue.add(threadId);
+    const idle = [...this.activeSessions].filter(([threadId]) => !this.running.has(threadId));
+    if (idle.length === 0) return;
+    this.log.debug('Skills reloaded in sessions', { sessions: idle.length, cause: 'skill notes changed' });
+    for (const [threadId, session] of idle) this.reloadSkills(threadId, session);
+  }
+
+  private reloadSkills(threadId: string, session: CopilotSession): void {
+    const reload = Promise.resolve()
+      .then(() => session.reloadSkills())
+      .catch((error: unknown) => {
+        this.log.warn('Skills reload failed', { conversation: threadId, session: session.id }, error);
+      })
+      .then(() => {
+        if (this.reloading.get(threadId) === reload) this.reloading.delete(threadId);
+      });
+    this.reloading.set(threadId, reload);
+  }
+
+  /** The reload a conversation's turn left due, now that the turn has ended. */
+  private reloadAfterTurn(threadId: string): void {
+    if (!this.reloadDue.delete(threadId)) return;
+    const session = this.activeSessions.get(threadId);
+    if (!session) return;
+    this.log.debug('Skills reloaded in sessions', { sessions: 1, cause: 'turn ended' });
+    this.reloadSkills(threadId, session);
   }
 
   /**
@@ -277,6 +358,7 @@ export class ChatSessionManager {
 
     const instructions = await this.readInstructions(signal);
     const invalidAgents = await this.settleAgents(signal);
+    if (this.options.skills) await this.settleSkills(signal);
     // A session dropped after an unconfirmed cancel may still be busy: not resumed in this view (Decision 4).
     const ids = thread.sessionIds ?? [];
     // An edit that reset Copilot's memory marks the conversation: its next session is a new one (message-edit, Decision 6).
@@ -295,7 +377,7 @@ export class ChatSessionManager {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);
         this.register(thread, session, options, true, instructions, agentState);
-        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT, ...(agentState.folders ? { agentFolders: agentState.folders } : {}) });
+        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT, ...(agentState.folders ? { agentFolders: agentState.folders } : {}), ...skillCount(options) });
         // A note agent ran in this session: the next "Chat" resume of it deselects (ADR 0044).
         if (agent.name !== undefined && thread.agentSession !== lastId) {
           thread.agentSession = lastId;
@@ -358,6 +440,7 @@ export class ChatSessionManager {
     const definition = resolution.agent.definition;
     if (!definition) return result;
     result.name = definition.name;
+    result.skills = resolution.agent.skills;
     const { folders } = resolution.agent;
     if (folders) result.folders = { name: definition.name, ...folders };
     const rule = agentModel(definition, this.options.models?.() ?? null);
@@ -402,6 +485,25 @@ export class ChatSessionManager {
     return invalid;
   }
 
+  /** Waits for the skill notes to be read (vault-skills); an aborted turn opens none. */
+  private async settleSkills(signal?: AbortSignal): Promise<void> {
+    try {
+      await this.options.skills!.settled();
+    } catch (error) {
+      this.log.warn('Skill notes could not be awaited', error);
+    }
+    if (signal?.aborted) throw abortError();
+  }
+
+  /** The agent's skills for a session about to open; names it lists that no skill has are warned about (vault-skills). */
+  private skillSource(agent: AgentAtOpen): SessionSkillSource | undefined {
+    const registry = this.options.skills;
+    if (!registry) return undefined;
+    const log = this.options.agentLog ?? this.log;
+    for (const skill of skillsFor(agent, registry.snapshot().valid).unknown) log.warn('Agent skill not found', { agent: agent.name, skill });
+    return sessionSkills(registry, agent, log);
+  }
+
   /**
    * The options of a new or resumed chat session. Streaming, the denied tools and the working directory
    * (ADR 0009) are set by the runtime. Tools, sub-agents and system message are read per session, so a
@@ -425,7 +527,8 @@ export class ChatSessionManager {
     const linkReminder = this.options.linkReminder ? this.options.linkReminder() : CHAT_NOTE_LINKS_REMINDER;
     // The hook takes the block staged for the turn, once (turn-review, Decision 7); the prompt itself stays the user's text.
     const promptContext = this.options.turnNotes ? () => this.takeStaged(thread.id) : undefined;
-    return { options: { kind: 'chat', model: thread.model, systemMessage, ...(instructions?.text ? { instructions: instructions.text } : {}), tools, agents, hiddenBuiltinAgents, ...(agent.name !== undefined ? { selectedAgent: agent.name } : {}), ...(deselect ? { deselectAgent: true as const } : {}), ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) }, agentToolsRemoved };
+    const skills = this.skillSource(agent);
+    return { options: { kind: 'chat', model: thread.model, systemMessage, ...(instructions?.text ? { instructions: instructions.text } : {}), ...(skills ? { skills } : {}), tools, agents, hiddenBuiltinAgents, ...(agent.name !== undefined ? { selectedAgent: agent.name } : {}), ...(deselect ? { deselectAgent: true as const } : {}), ...(linkReminder ? { linkReminder } : {}), ...(promptContext ? { promptContext } : {}) }, agentToolsRemoved };
   }
 
   /**
@@ -458,6 +561,8 @@ export class ChatSessionManager {
       conversation: thread.id, model: thread.model, systemMessage: systemMessageKind(systemMessage), systemMessageLength: systemMessage.length,
       tools: tools.length, agents: agents.map((agent) => agent.name), selectedAgent: options.selectedAgent ?? CHAT_AGENT, invalidAgents: agentState.invalid,
       ...(agentState.folders ? { agentFolders: agentState.folders } : {}),
+      // Skill names only, never a skill's text or description.
+      ...(options.skills ? { skills: options.skills.list().map((skill) => skill.name) } : {}),
       // Names and tool names only, never an agent's prompt or description.
       ...(Object.keys(agentState.removed).length > 0 ? { agentToolsRemoved: agentState.removed } : {}),
       hiddenBuiltinAgents: [...(options.hiddenBuiltinAgents ?? [])],
@@ -486,6 +591,8 @@ export class ChatSessionManager {
   ): Promise<TurnResult> {
     // A settings restart waits until this turn has ended.
     const endActivity = this.runtime()?.beginActivity() ?? (() => {});
+    // A change still being debounced reaches the CLI before this turn's message does (D8).
+    if (this.skillTimer) this.reloadAllSkills();
     this.running.add(thread.id);
     try {
       const opened = await this.openSession(thread, signal);
@@ -493,6 +600,7 @@ export class ChatSessionManager {
         throw new Error('Failed to create session');
       }
       const { session } = opened;
+      await this.reloading.get(thread.id);
       // The reply starts with a divider: resumed, or no earlier turns (resume-dividers, Decision 1).
       if (opened.resumed) onEvent({ type: 'session-resumed', at: this.now() });
       if (opened.notResumed) onEvent({ type: 'session-not-resumed', at: this.now() });
@@ -552,6 +660,7 @@ export class ChatSessionManager {
       return result;
     } finally {
       this.running.delete(thread.id);
+      this.reloadAfterTurn(thread.id);
       this.putBackStaged(thread.id);
       endActivity();
     }
@@ -626,12 +735,13 @@ export class ChatSessionManager {
     if (!lastId) return null;
     const instructions = await this.readInstructions(signal);
     const invalidAgents = await this.settleAgents(signal);
+    if (this.options.skills) await this.settleSkills(signal);
     const agent = this.resolveAgent(thread);
     const { options, agentToolsRemoved } = this.sessionOptions(thread, instructions, agent, lastId);
     try {
       const session = await runtime.resumeSession(lastId, options, signal);
       this.register(thread, session, options, true, instructions, { invalid: invalidAgents, removed: agentToolsRemoved });
-      this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT });
+      this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT, ...skillCount(options) });
       if (agent.name !== undefined && thread.agentSession !== lastId) {
         thread.agentSession = lastId;
         agent.changed = true;
@@ -676,6 +786,7 @@ export class ChatSessionManager {
    */
   forgetAllSessions(): void {
     this.sentNotes.forgetAll();
+    this.reloading.clear();
     this.activeSessions.clear();
     this.todoTrackers.clear();
     this.pluginToolNames.clear();
@@ -684,6 +795,7 @@ export class ChatSessionManager {
   }
 
   private forget(threadId: string): void {
+    this.reloading.delete(threadId);
     this.activeSessions.delete(threadId);
     this.todoTrackers.delete(threadId);
     this.pluginToolNames.delete(threadId);

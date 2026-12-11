@@ -1283,7 +1283,7 @@ test('the selected agent\'s list limits the hook of its session; "Chat" has no l
 });
 
 // ── baseline before vault-skills (1.2) ───────────────────────────────────────
-test('baseline: chat sessions carry agents and instructions on create and resume and no skills key; an action session has none', async () => {
+test('chat sessions carry agents and instructions on create and resume, and hide the built-in skills; an action session has none of these', async () => {
   clients.length = 0;
   const { runtime } = runtimeOn('darwin');
   await runtime.start(launch);
@@ -1292,9 +1292,45 @@ test('baseline: chat sessions carry agents and instructions on create and resume
   for (const session of [await runtime.createSession(chat), await runtime.resumeSession('s-1', chat)]) {
     assert.ok(session.sdk.config.agents);
     assert.ok(session.sdk.config.instructions);
-    assert.equal('skills' in session.sdk.config, false);
+    assert.deepEqual(session.sdk.config.skills, { includedBuiltinSkills: [] });
   }
   for (const session of [await runtime.createSession({ ...chat, kind: 'action' }), await runtime.resumeSession('s-2', { ...chat, kind: 'action' })]) {
     for (const key of ['agents', 'instructions', 'skills']) assert.equal(key in session.sdk.config, false, key);
   }
+});
+
+// ── the session's skills (vault-skills 4.1) ──────────────────────────────────
+const sessionSkill = (name, extra = {}) => ({ name, description: `${name} does`, userInvocable: true, disableModelInvocation: false, ...extra });
+
+test('skills: create and resume both carry the provider and hide the built-ins; descriptors have no directory; an action session has neither', async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  const read = [];
+  const skills = { list: () => [sessionSkill('wiki', { argumentHint: '[note]' }), sessionSkill('lint')], read: async (name) => { read.push(name); return `body of ${name}`; } };
+  const chat = { kind: 'chat', model: 'auto', systemMessage: 'sys', skills };
+  for (const session of [await runtime.createSession(chat), await runtime.resumeSession('s-1', chat)]) {
+    const config = session.sdk.config.skills;
+    assert.deepEqual(config.includedBuiltinSkills, []);
+    assert.equal('enabled' in config, false);
+    assert.equal('directories' in config, false);
+    assert.deepEqual(config.provider.listSkills(), [
+      { name: 'wiki', description: 'wiki does', userInvocable: true, disableModelInvocation: false, argumentHint: '[note]' },
+      { name: 'lint', description: 'lint does', userInvocable: true, disableModelInvocation: false },
+    ]);
+    assert.equal(await config.provider.readSkill('lint'), 'body of lint');
+  }
+  const action = await runtime.createSession({ ...chat, kind: 'action' });
+  assert.equal('skills' in action.sdk.config, false);
+});
+
+test('skills: a callback that throws gives no skill and one error line; nothing reaches the CLI', async () => {
+  clients.length = 0;
+  const { runtime, entries } = runtimeOn('darwin');
+  await runtime.start(launch);
+  const skills = { list: () => { throw new Error('boom'); }, read: async () => { throw new Error('boom'); } };
+  const session = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys', skills });
+  assert.deepEqual(session.sdk.config.skills.provider.listSkills(), []);
+  assert.equal(await session.sdk.config.skills.provider.readSkill('x'), null);
+  if (entries) assert.equal(entries.filter((e) => e.text.startsWith('Skill provider callback threw')).length, 2);
 });

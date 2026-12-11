@@ -6,7 +6,7 @@
 // It checks what the plugin relies on from the experimental `skills.provider`,
 // `skills.reload` and the CLI's handling of `/name`:
 //  - a plain `send` of `/name input` runs the skill, also with the context blocks after the line;
-//  - `includedBuiltinSkills: []` hides the CLI's built-in skills;
+//  - the adapter's `includedBuiltinSkills: []` hides the CLI's built-in skills;
 //  - a resume lists the provider's skills only when it is passed again;
 //  - `skills.reload()` lists the new set, and listing never reads a skill's text;
 //  - which of a skill and a CLI command named `compact` runs on `/compact`.
@@ -78,33 +78,19 @@ function descriptor(name, skill) {
   return { name, description: skill.description, userInvocable: true, disableModelInvocation: false, argumentHint: '[text]' };
 }
 
-/** A provider over a mutable map, counting its calls. */
+/** The session's skill source over a mutable map, counting its calls (SessionOptions.skills). */
 function provider(skills) {
   const calls = { list: 0, read: [] };
   return {
     calls,
-    config: {
-      listSkills: () => { calls.list += 1; return Object.entries(skills).map(([name, skill]) => descriptor(name, skill)); },
-      readSkill: (name) => { calls.read.push(name); return skills[name]?.body ?? null; },
+    source: {
+      list: () => { calls.list += 1; return Object.entries(skills).map(([name, skill]) => descriptor(name, skill)); },
+      read: async (name) => { calls.read.push(name); return skills[name]?.body ?? null; },
     },
   };
 }
 
-/** Adds `skills` to the session config the plugin's adapter builds, for the next create or resume. */
-function injectSkills(runtime) {
-  const client = runtime.client;
-  const world = { skills: null };
-  for (const method of ['createSession', 'resumeSession']) {
-    const original = client[method].bind(client);
-    client[method] = (...args) => {
-      const config = args[args.length - 1];
-      if (world.skills) config.skills = world.skills;
-      else delete config.skills;
-      return original(...args);
-    };
-  }
-  return world;
-}
+const chatOptions = (source) => ({ kind: 'chat', model: 'auto', systemMessage: SYSTEM, ...(source ? { skills: source } : {}) });
 
 let started = null;
 function startRuntime(t) {
@@ -114,10 +100,9 @@ function startRuntime(t) {
       fs.mkdirSync(workingDirectory, { recursive: true });
       const runtime = new SdkCopilotRuntime(quietLog, process.platform);
       await runtime.start({ cliPath, env: cliEnvironment(), workingDirectory, logLevel: 'error' });
-      const injected = injectSkills(runtime);
       const auth = await runtime.getAuthStatus();
       const status = await runtime.getStatus();
-      return { runtime, injected, auth, status };
+      return { runtime, auth, status };
     })();
   }
   return started.then((world) => {
@@ -151,9 +136,8 @@ function watch(session) {
   return { session, raw };
 }
 
-async function open(world, skills) {
-  world.injected.skills = skills;
-  return watch(await world.runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: SYSTEM }));
+async function open(world, source) {
+  return watch(await world.runtime.createSession(chatOptions(source)));
 }
 
 async function turn(world, prompt) {
@@ -191,7 +175,7 @@ test('(a) a plain send of /name input runs the skill, also with context blocks a
   const results = {};
   for (const [shape, prompt] of Object.entries(shapes)) {
     const skills = provider(SKILLS);
-    const s = await open(world, { provider: skills.config, includedBuiltinSkills: [] });
+    const s = await open(world, skills.source);
     try {
       const done = await turn(s, prompt);
       const message = done.events.find((e) => e.type === 'user.message');
@@ -216,7 +200,7 @@ test('(a) rpc.commands.invoke of a provider skill gives the prompt that runs it'
   const world = await startRuntime(t);
   if (!world) return;
   const skills = provider(SKILLS);
-  const s = await open(world, { provider: skills.config, includedBuiltinSkills: [] });
+  const s = await open(world, skills.source);
   try {
     const result = await s.session.sdk.rpc.commands.invoke({ name: 'probe-echo', input: 'hello' });
     assert.equal(result.kind, 'agent-prompt');
@@ -262,10 +246,12 @@ test('(b) includedBuiltinSkills: [] hides the built-in skills; (c) a resume need
   const skills = provider(catalog);
 
   const plain = await open(world, null);
-  record(t, 'b:no-option', await listed(plain.session));
+  const noSource = await listed(plain.session);
+  record(t, 'b:no-source', noSource);
+  for (const name of BUILTINS) assert.ok(!noSource.skills.includes(name), `built-in skill ${name} is listed without a source`);
   await plain.session.disconnect().catch(() => {});
 
-  const s = await open(world, { provider: skills.config, includedBuiltinSkills: [] });
+  const s = await open(world, skills.source);
   let sessionId;
   try {
     const first = await listed(s.session);
@@ -296,8 +282,7 @@ test('(b) includedBuiltinSkills: [] hides the built-in skills; (c) a resume need
 
   // (c) resume with and without the provider
   for (const withProvider of [true, false]) {
-    world.injected.skills = withProvider ? { provider: skills.config, includedBuiltinSkills: [] } : { includedBuiltinSkills: [] };
-    const resumed = watch(await world.runtime.resumeSession(sessionId, { kind: 'chat', model: 'auto', systemMessage: SYSTEM }));
+    const resumed = watch(await world.runtime.resumeSession(sessionId, chatOptions(withProvider ? skills.source : null)));
     try {
       const names = await listed(resumed.session);
       record(t, `c:resume-${withProvider ? 'with' : 'without'}-provider`, names);
@@ -313,7 +298,7 @@ test('(f) which of a skill and a CLI command named compact commands.invoke runs'
   const world = await startRuntime(t);
   if (!world) return;
   const skills = provider({ compact: { description: 'Probe skill named like a CLI command.', body: 'Answer with exactly PROBE-COMPACT.' } });
-  const s = await open(world, { provider: skills.config, includedBuiltinSkills: [] });
+  const s = await open(world, skills.source);
   try {
     await turn(s, 'Say hi.');
     const commands = (await s.session.sdk.rpc.commands.list()).commands;
