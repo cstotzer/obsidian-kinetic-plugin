@@ -1386,6 +1386,17 @@ test('Skills: valid and invalid notes in path order, with name, description, fla
   assert.deepEqual(opened, [['Kinetic/skills/lint-links/SKILL.md', '', false]]);
 });
 
+test('Skills: a plugin command\'s name and a Copilot CLI command\'s name are listed invalid with their reasons (vault-skills 8.1)', async () => {
+  const { rows } = await skillsTab({
+    'Kinetic/skills/help.md': skillNote(),
+    'Kinetic/skills/model.md': skillNote(),
+  });
+  assert.deepEqual(rows(), [
+    'help invalid: the name help is reserved for a plugin command',
+    'model invalid: the name model is reserved for a Copilot command',
+  ]);
+});
+
 test('Skills: a missing folder says so; "New skill" creates the note from the template, then the next name, and lists it valid', async () => {
   const { plugin, vault, opened, rows } = await skillsTab({});
   assert.deepEqual(rows(), ['Kinetic/skills/ does not exist yet.']);
