@@ -230,6 +230,33 @@ test('(a) rpc.commands.invoke of a provider skill gives the prompt that runs it'
   }
 });
 
+test('(a) the adapter\'s send with a skill runs it, with the context part after the CLI\'s prompt', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const skills = provider(SKILLS);
+  const s = await open(world, skills.source);
+  try {
+    let reply = '';
+    const done = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('the turn did not end')), TURN_TIMEOUT_MS);
+      s.session.on((event) => {
+        if (event.type === 'message' && !event.agentId) reply = String(event.text ?? event.content ?? reply);
+        if (event.type === 'idle') { clearTimeout(timer); resolve(); }
+      });
+    });
+    const context = contextPart();
+    await s.session.send({ prompt: `/probe-echo hello\n\n${context}`, skill: { name: 'probe-echo', input: 'hello', context } });
+    await done;
+    const sent = s.raw.find((e) => e.type === 'user.message')?.data.content ?? '';
+    record(t, 'a:adapter-send', { reads: skills.calls.read, endsWithContext: sent.endsWith(context), reply: reply.slice(0, 120) });
+    assert.deepEqual(skills.calls.read, ['probe-echo']);
+    assert.ok(sent.endsWith(context), 'the context part is not at the end of the sent prompt');
+    assert.ok(reply.includes('PROBE-ECHO hello'), 'the reply does not follow the skill');
+  } finally {
+    await s.session.disconnect().catch(() => {});
+  }
+});
+
 const listed = async (session) => {
   const skills = (await session.sdk.rpc.skills.list()).skills;
   const commands = (await session.sdk.rpc.commands.list()).commands;
