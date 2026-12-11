@@ -55,6 +55,7 @@ function setup(options = {}) {
     ...(options.instructionChanges ? { instructionChanges: options.instructionChanges } : {}),
     ...(options.onInstructionNotes ? { onInstructionNotes: options.onInstructionNotes } : {}),
     ...(options.agentSnapshot ? { agentSnapshot: options.agentSnapshot } : {}),
+    ...(options.agentFolders ? { agentFolders: options.agentFolders } : {}),
     ...(options.skills ? { skills: options.skills } : {}),
     ...(options.skillsChanged ? { skillsChanged: options.skillsChanged } : {}),
     ...(options.agentLog ? { agentLog: options.agentLog } : {}),
@@ -2160,6 +2161,126 @@ test('baseline: the system message of a session with a selected agent with folde
   await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
   await sendAndIdle(manager, sessions, withAgent(recorded('b', []), 'helper'), 'hi');
   assert.equal(runtime.created[0].systemMessage, runtime.created[1].systemMessage);
+});
+
+// ── the selected agent is told its folders (agent-folders-hint 2.1) ──────────
+
+/** A manager on the real vault tools, with the agent notes of a case and the folders bound as chat-view binds them. */
+function toldSetup({ settings = {}, notes } = {}) {
+  const live = { vaultWriteToolsEnabled: true, vaultToolsFolders: [], vaultWritableFolders: [], ...settings };
+  const vault = folderVault({ notes: { 'Wiki/test/a.md': 'wiki text', 'Wiki/test/pages/p.md': 'page text', 'Archive/old.md': 'old text', 'Projects/Plan.md': 'plan text' } });
+  const { logger } = recordingLogger();
+  const vaultTools = new FolderVaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => live });
+  const parts = setup({
+    agents: () => [NOTES_EXPLORER, ...notes.map((note) => note.definition)],
+    tools: (agent) => vaultTools.tools(agent),
+    agentFolders: (agent) => vaultTools.agentFolders(agent),
+    agentBuiltinTools: BUILTINS,
+    agentSnapshot: () => ({ all: notes, valid: notes, invalid: [] }),
+  });
+  return { ...parts, live, notes };
+}
+
+const WRITE_TOOLS = ['vault_read_note', 'vault_edit_note', 'vault_create_note'];
+const toldNote = (name, read, write, tools = WRITE_TOOLS) => ({ ...validNote(noteAgent(name, tools)), folders: { read, write } });
+const curatorNote = (read = ['Wiki/test'], write = ['Wiki/test/pages'], tools) => toldNote('curator', read, write, tools);
+const promptOf = (options, name) => options.agents.find((a) => a.name === name).prompt;
+const lineOf = (options, name = 'curator') => {
+  const prompt = promptOf(options, name);
+  return prompt === 'NOTE AGENT PROMPT' ? null : prompt.replace('NOTE AGENT PROMPT\n\n', '');
+};
+const TAIL = '. A read or change outside the folders named for it is refused; if the work needs another folder, tell the user.';
+const READS = (f) => `Your folders: you read notes only in ${f}`;
+
+async function open(parts, { agent = 'curator', id = 'a', sessions = [] } = {}) {
+  await sendAndIdle(parts.manager, parts.sessions, withAgent(recorded(id, sessions), agent), 'hi');
+  return sessions.length ? parts.runtime.resumed.at(-1)[1] : parts.runtime.created.at(-1);
+}
+
+test('told: the selected agent knows its folders on create; the other agents\' prompts are unchanged', async () => {
+  const parts = toldSetup({ notes: [curatorNote(), toldNote('other', ['Projects'], null)] });
+  const options = await open(parts);
+  assert.equal(lineOf(options), `${READS('`Wiki/test`')}; you create and change notes only in \`Wiki/test/pages\`${TAIL}`);
+  assert.equal(promptOf(options, 'curator'), `NOTE AGENT PROMPT\n\n${lineOf(options)}`);
+  assert.equal(promptOf(options, 'other'), 'NOTE AGENT PROMPT');
+  assert.equal(promptOf(options, 'notes-explorer'), NOTES_EXPLORER.prompt);
+  assert.equal(parts.notes[0].definition.prompt, 'NOTE AGENT PROMPT', 'the note\'s definition is not changed');
+});
+
+test('told: a resumed session tells the agent again, with the folders that apply now', async () => {
+  const parts = toldSetup({ notes: [curatorNote()] });
+  await open(parts);
+  parts.notes[0].folders = { read: ['Wiki/test'], write: ['Wiki/test/meta'] };
+  const options = await open(parts, { id: 'b', sessions: ['s-old'] });
+  assert.match(lineOf(options), /create and change notes only in `Wiki\/test\/meta`/);
+});
+
+test('told: a rewind resume gets the line too', async () => {
+  const parts = toldSetup({ notes: [curatorNote()] });
+  await parts.manager.rewind(withAgent(recorded('r', ['s-r']), 'curator'), 'e-1');
+  assert.match(lineOf(parts.runtime.resumed[0][1]), /^Your folders: you read notes only in `Wiki\/test`/);
+});
+
+test('told: only the field the note gives', async () => {
+  const parts = toldSetup({ notes: [toldNote('curator', ['Projects'], null)] });
+  assert.equal(lineOf(await open(parts)), `${READS('`Projects`')}${TAIL}`);
+});
+
+test('told: ignored entries are not named', async () => {
+  const parts = toldSetup({ settings: { vaultToolsFolders: ['Wiki/test'] }, notes: [toldNote('curator', ['Wiki/test', 'Archive'], null)] });
+  assert.equal(lineOf(await open(parts)), `${READS('`Wiki/test`')}${TAIL}`);
+});
+
+test('told: a field with every entry ignored says no note can be changed and names no folder', async () => {
+  const parts = toldSetup({ settings: { vaultWritableFolders: ['Wiki/test/meta'] }, notes: [toldNote('curator', null, ['Wiki/test/pages'])] });
+  const line = lineOf(await open(parts));
+  assert.equal(line, `Your folders: you can change no note, because none of the folders in your kinetic-write is writable in this vault${TAIL}`);
+});
+
+test('told: no write part with "Agents can change notes" off or an agent whose tools only read', async () => {
+  const off = toldSetup({ settings: { vaultWriteToolsEnabled: false }, notes: [curatorNote()] });
+  assert.equal(lineOf(await open(off)), `${READS('`Wiki/test`')}${TAIL}`);
+  const readOnly = toldSetup({ notes: [curatorNote(undefined, undefined, ['vault_read_note'])] });
+  assert.equal(lineOf(await open(readOnly)), `${READS('`Wiki/test`')}${TAIL}`);
+});
+
+test('told: no line for "Chat" or a note agent with no or empty fields', async () => {
+  const parts = toldSetup({ notes: [curatorNote(), toldNote('plain', null, null), toldNote('empty', [], [])] });
+  for (const [agent, id] of [[null, 'a'], ['plain', 'b'], ['empty', 'c']]) {
+    const options = await open(parts, { agent, id });
+    for (const definition of options.agents) assert.equal(definition.prompt, definition.name === 'notes-explorer' ? NOTES_EXPLORER.prompt : 'NOTE AGENT PROMPT', `${agent} ${definition.name}`);
+  }
+});
+
+test('told: a later turn in the same session gets no new line, and the tools check live', async () => {
+  const parts = toldSetup({ notes: [curatorNote(['Wiki/test'], null)] });
+  const t = withAgent(recorded('a', []), 'curator');
+  await sendAndIdle(parts.manager, parts.sessions, t, 'one');
+  parts.notes[0].folders = { read: ['Wiki/test', 'Archive'], write: null };
+  await sendAndIdle(parts.manager, parts.sessions, t, 'two');
+  assert.equal(parts.runtime.created.length, 1);
+  assert.equal(parts.runtime.resumed.length, 0);
+  assert.equal((await reading(parts.runtime.created[0], 'Archive/old.md')).reason, 'refused: agent read');
+});
+
+test('told: without the agentFolders option there is no line', async () => {
+  const { manager, sessions, runtime, entries } = folderSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
+  assert.equal(promptOf(runtime.created[0], 'curator'), 'NOTE AGENT PROMPT');
+  assert.match(sessionLines(entries)[0].text, /"agentFoldersLine":false/);
+});
+
+test('log: "Session created" says whether the folder line was added, never its text or a folder; absent for "Chat"', async () => {
+  const parts = toldSetup({ notes: [curatorNote(), toldNote('plain', null, null)] });
+  await open(parts, { id: 'a' });
+  await open(parts, { agent: 'plain', id: 'b' });
+  await open(parts, { agent: null, id: 'c' });
+  await open(parts, { id: 'd', sessions: ['s-old'] });
+  await parts.manager.rewind(withAgent(recorded('e', ['s-e']), 'curator'), 'e-1');
+  const lines = sessionLines(parts.entries).map((e) => e.text);
+  assert.deepEqual(lines.map((text) => text.match(/"agentFoldersLine":(true|false)/)?.[1] ?? null), ['true', 'false', null, 'true', 'true']);
+  const all = parts.entries.filter((e) => e.source === 'chat-session').map((e) => e.text).join('\n');
+  assert.doesNotMatch(all, /Wiki|Your folders|refused; if the work/);
 });
 
 // ── baseline before vault-skills (1.2) ───────────────────────────────────────
