@@ -3,8 +3,11 @@
 // clashes in code-point path order). Pure: the registry caches the evaluations and logs.
 
 import type { AgentDefinition } from '../ports/copilot-runtime';
+import { kebabName } from './kebab-name';
 import { mapAgentTools } from '../vault-tools/agent-tool-map';
-import type { AgentFolderLists, AgentNoteWarning, KineticFolderField, ParsedAgentNote } from './agent-note';
+import type { AgentFolderLists, AgentNoteWarning, KineticField, ParsedAgentNote } from './agent-note';
+
+export { kebabName };
 
 /**
  * The Copilot CLI's own sub-agents (the probe of CLI 1.0.123 plus the hidden `explore`). A note cannot take
@@ -15,18 +18,10 @@ export const CLI_BUILTIN_AGENT_NAMES: readonly string[] = Object.freeze(['explor
 /** Names no agent note can take: the plugin's Notes Explorer, the built-in "Chat" agent (ADR 0044) and the CLI's built-ins. */
 export const RESERVED_AGENT_NAMES: readonly string[] = Object.freeze(['notes-explorer', 'chat', ...CLI_BUILTIN_AGENT_NAMES]);
 
-/**
- * The agent name the CLI and the `task` tool see: NFKD, combining marks removed, lower case, every run of
- * characters other than a–z and 0–9 one `-`, edge dashes removed. Empty when nothing usable is left.
- */
-export function kebabName(text: string): string {
-  return text.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
-}
-
 /** Why a note is invalid. `name-taken` names the note that holds the name. */
 export type InvalidReason =
   | { kind: 'unreadable-frontmatter' }
-  | { kind: 'bad-folder-field'; field: KineticFolderField }
+  | { kind: 'bad-kinetic-field'; field: KineticField }
   | { kind: 'no-tools' }
   | { kind: 'all-tools-dropped'; dropped: string[] }
   | { kind: 'no-prompt' }
@@ -50,8 +45,9 @@ export type NoteEvaluation =
       path: string;
       title: string;
       definition: AgentDefinition;
-      /** The note's Kinetic folder fields: for the plugin, never part of the definition Copilot gets. */
+      /** The note's Kinetic fields: for the plugin, never part of the definition Copilot gets. */
       folders: AgentFolderLists;
+      skills: string[] | null;
       /** Tool names the map dropped, as typed. */
       dropped: string[];
       warnings: AgentNoteWarning[];
@@ -63,6 +59,8 @@ export interface ValidAgentNote {
   title: string;
   definition: AgentDefinition;
   folders: AgentFolderLists;
+  /** `kinetic-skills`; null: all skills. */
+  skills: string[] | null;
   dropped: string[];
   warnings: AgentNoteWarning[];
 }
@@ -87,7 +85,7 @@ export function evaluateAgentNote(path: string, parsed: ParsedAgentNote, builtin
   if (!parsed.readable) return { status: 'invalid', path, title: parsed.title, reason: { kind: 'unreadable-frontmatter' }, dropped: [], warnings: [] };
   const mapped = parsed.tools === null ? { tools: [] as string[], dropped: [] as string[] } : mapAgentTools(parsed.tools, builtinTools);
   const invalid = (reason: InvalidReason): NoteEvaluation => ({ status: 'invalid', path, title: parsed.title, reason, dropped: mapped.dropped, warnings: parsed.warnings });
-  if (parsed.badFolderField !== null) return invalid({ kind: 'bad-folder-field', field: parsed.badFolderField });
+  if (parsed.badKineticField !== null) return invalid({ kind: 'bad-kinetic-field', field: parsed.badKineticField });
   if (parsed.tools === null) return invalid({ kind: 'no-tools' });
   if (parsed.tools.length > 0 && mapped.tools.length === 0) return invalid({ kind: 'all-tools-dropped', dropped: mapped.dropped });
   if (parsed.body === '') return invalid({ kind: 'no-prompt' });
@@ -108,6 +106,7 @@ export function evaluateAgentNote(path: string, parsed: ParsedAgentNote, builtin
       ...(parsed.infer !== null ? { infer: parsed.infer } : {}),
     },
     folders: parsed.folders,
+    skills: parsed.skills,
     dropped: mapped.dropped,
     warnings: parsed.warnings,
   };
@@ -149,7 +148,7 @@ export function resolveAgents(evaluations: readonly NoteEvaluation[]): { all: Re
       continue;
     }
     holders.set(name, note.path);
-    all.push({ status: 'valid', path: note.path, title: note.title, definition: note.definition, folders: note.folders, dropped: note.dropped, warnings: note.warnings });
+    all.push({ status: 'valid', path: note.path, title: note.title, definition: note.definition, folders: note.folders, skills: note.skills, dropped: note.dropped, warnings: note.warnings });
   }
   return {
     all,

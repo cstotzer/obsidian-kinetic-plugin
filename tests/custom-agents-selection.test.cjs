@@ -162,9 +162,9 @@ test('switchAgent logs "Agent selected" at info under custom-agents with names o
 });
 
 test('a note with a wrong Kinetic field is not pickable and falls back to "Chat" with that reason (agent-scopes 1.3)', () => {
-  const snap = snapshot([], [{ status: 'invalid', path: 'Kinetic/agents/Curator.md', title: 'Curator', reason: { kind: 'bad-folder-field', field: 'kinetic-write' } }]);
+  const snap = snapshot([], [{ status: 'invalid', path: 'Kinetic/agents/Curator.md', title: 'Curator', reason: { kind: 'bad-kinetic-field', field: 'kinetic-write' } }]);
   assert.deepEqual(pickableAgents(snap).map((a) => a.name), ['chat']);
-  assert.deepEqual(resolveSelection('curator', snap), { agent: chatAgentEntry(), fallback: 'bad-folder-field' });
+  assert.deepEqual(resolveSelection('curator', snap), { agent: chatAgentEntry(), fallback: 'bad-kinetic-field' });
 });
 
 test('a note agent carries its folders; "Chat" has none (agent-scopes 1.3)', () => {
@@ -172,4 +172,11 @@ test('a note agent carries its folders; "Chat" has none (agent-scopes 1.3)', () 
   const list = pickableAgents(snapshot([{ ...valid('curator', 'Curator'), folders }]));
   assert.equal('folders' in list[0], false);
   assert.deepEqual(list[1].folders, folders);
+});
+
+// ── kinetic-skills (vault-skills 3.1) ────────────────────────────────────────
+test('a pickable agent carries its kinetic-skills; "Chat" carries none', () => {
+  const snap = snapshot([{ status: 'valid', path: 'Kinetic/agents/W.md', title: 'W', definition: { name: 'w', displayName: 'W', tools: [] }, folders: { read: null, write: null }, skills: ['wiki'], dropped: [], warnings: [] }], []);
+  assert.deepEqual(resolveSelection('w', snap).agent.skills, ['wiki']);
+  assert.equal(chatAgentEntry().skills, undefined);
 });

@@ -5,6 +5,7 @@
 import { CHAT_NOTE_LINKS_INSTRUCTION } from '../chat-session/session-manager';
 import { nameListField, stringField, topLevelLines, unquote } from '../kinetic-folder/note-fields';
 import type { VaultPort } from '../ports/vault';
+import { kebabName } from './kebab-name';
 import { agentTitleOf } from './paths';
 
 /** What the parser asks of the vault: Obsidian's YAML and its frontmatter rule. */
@@ -18,6 +19,9 @@ export type AgentNoteWarning =
 
 /** The Kinetic folder fields. */
 export type KineticFolderField = 'kinetic-read' | 'kinetic-write';
+
+/** The plugin's own fields; a value of the wrong type makes the agent invalid. */
+export type KineticField = KineticFolderField | 'kinetic-skills';
 
 /** The folders a note names, as typed (trimmed, blank items dropped); null: no field, so no narrowing. */
 export interface AgentFolderLists {
@@ -37,8 +41,10 @@ export interface ReadableAgentNote {
   model: string | null;
   infer: boolean | null;
   folders: AgentFolderLists;
-  /** The first Kinetic folder field, read before write, with a value that is not a folder or a list of folders. */
-  badFolderField: KineticFolderField | null;
+  /** `kinetic-skills` kebab-cased as skill names are (vault-skills); null: no field, so all skills. */
+  skills: string[] | null;
+  /** The first Kinetic field (read, write, skills) with a value that is not a name or a list of names. */
+  badKineticField: KineticField | null;
   /** The note's text below its frontmatter, trimmed. */
   body: string;
   /** The body and the chat's link rule; empty when the body is. */
@@ -57,7 +63,7 @@ export interface UnreadableAgentNote {
 
 export type ParsedAgentNote = ReadableAgentNote | UnreadableAgentNote;
 
-const KNOWN_FIELDS: ReadonlySet<string> = new Set(['name', 'description', 'tools', 'model', 'infer', 'kinetic-read', 'kinetic-write']);
+const KNOWN_FIELDS: ReadonlySet<string> = new Set(['name', 'description', 'tools', 'model', 'infer', 'kinetic-read', 'kinetic-write', 'kinetic-skills']);
 
 /** `[a, b]`, `a, b` or one name to a list of trimmed, unquoted, non-empty names. */
 function splitTools(value: string): string[] {
@@ -124,7 +130,8 @@ export function parseAgentNote(text: string, ctx: { path: string; vault: AgentNo
   if (description === null) warnings.push({ kind: 'no-description' });
   const read = nameListField(data, 'kinetic-read');
   const write = nameListField(data, 'kinetic-write');
-  const badFolderField = read === 'wrong' ? 'kinetic-read' : write === 'wrong' ? 'kinetic-write' : null;
+  const skillNames = nameListField(data, 'kinetic-skills');
+  const badKineticField = read === 'wrong' ? 'kinetic-read' : write === 'wrong' ? 'kinetic-write' : skillNames === 'wrong' ? 'kinetic-skills' : null;
 
   const body = ctx.vault.withoutFrontmatter(text).trim();
   return {
@@ -136,7 +143,9 @@ export function parseAgentNote(text: string, ctx: { path: string; vault: AgentNo
     model,
     infer,
     folders: { read: read === 'wrong' ? null : read, write: write === 'wrong' ? null : write },
-    badFolderField,
+    // Matched like a skill's name: `Wiki Ingest` is `wiki-ingest`.
+    skills: skillNames === null || skillNames === 'wrong' ? null : skillNames.map((item) => kebabName(item) || item),
+    badKineticField,
     body,
     prompt: body === '' ? '' : `${body}\n\n${CHAT_NOTE_LINKS_INSTRUCTION}`,
     warnings,
