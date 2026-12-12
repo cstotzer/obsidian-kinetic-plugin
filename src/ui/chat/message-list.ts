@@ -99,6 +99,11 @@ export class MessageList {
     this.resize = null;
   }
 
+  /** Brings a shown message's top into view; a message that is not shown does nothing. */
+  scrollTo(messageId: string): void {
+    this.views.get(messageId)?.el.scrollIntoView({ block: 'start' });
+  }
+
   /** Destroys the message views (the view is closing). */
   destroy(): void {
     for (const view of this.views.values()) view.destroy();

@@ -547,6 +547,11 @@ export class CopilotChatView extends ItemView {
       destructive: (button) => button.addClass(typeof ButtonComponent === 'function' && typeof ButtonComponent.prototype.setDestructive === 'function' ? 'mod-destructive' : 'mod-warning'),
       isModEvent: (event) => Keymap.isModEvent(event) !== false,
       notes: this.notes.resolver(),
+      reply: (turn) => {
+        const message = this.conversations.current()?.messages.find((m) => m.role === 'user' && m.cli?.eventId === turn);
+        return message ? { text: message.content, messageId: message.id } : null;
+      },
+      scrollTo: (messageId) => this.messageList.scrollTo(messageId),
       onError: (error) => this.log.error('A Changed notes action failed', error),
     }, reviewHost, () => this.run.currentThreadId);
     this.unsubscribeReviews = reviewHost.subscribe((conversationId) => {

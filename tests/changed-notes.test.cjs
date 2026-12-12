@@ -10,7 +10,7 @@ const { recordingLogger } = require('./helpers/recording-log.cjs');
 
 globalThis.createEl = require('./helpers/fake-dom.cjs').createEl;
 
-const { ChangedNotesView } = loadSource('ui/chat/changed-notes.ts');
+const { ChangedNotesView, replyLabel } = loadSource('ui/chat/changed-notes.ts');
 const { reviewHostFor } = loadSource('ui/chat/review-host.ts');
 const { ReviewSet } = loadSource('core/vault-tools/review.ts');
 
@@ -20,7 +20,7 @@ const FINAL = L('# Plan', 'Status: final', 'Goal', '');
 const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve)); };
 const text = (parts) => parts.map((p) => (typeof p === 'string' ? p : p.note)).join('');
 
-function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL }, confirm = true, save = async () => {}, choice = 'keep' } = {}) {
+function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL }, confirm = true, save = async () => {}, choice = 'keep', messages = {} } = {}) {
   const vault = fakeVault({ notes });
   const { logger } = recordingLogger();
   const reviews = new ReviewSet({ port: vault, log: logger.forSource('vault-tools'), onDeclined: () => {} });
@@ -40,7 +40,10 @@ function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL }, confirm 
   });
   const errors = [];
   const icons = [];
+  const scrolled = [];
   const ctx = {
+    reply: (turn) => (messages[turn] === undefined ? null : { text: messages[turn], messageId: `m-${turn}` }),
+    scrollTo: (messageId) => scrolled.push(messageId),
     setIcon: (el, icon) => { el.icon = icon; icons.push(icon); },
     destructive: (el) => el.addClass('mod-destructive'),
     isModEvent: (event) => !!event?.metaKey,
@@ -51,13 +54,13 @@ function setup({ notes = { 'VT/Plan.md': FINAL, 'VT/Other.md': FINAL }, confirm 
   const view = new ChangedNotesView(new FakeElement('div'), ctx, host, () => conversation.id);
   reviews.subscribe((id) => { if (id === conversation.id) view.render(); });
   let n = 0;
-  const write = (path, { before = DRAFT, after = FINAL, id = 'c1' } = {}) => {
+  const write = (path, { before = DRAFT, after = FINAL, id = 'c1', turn = 't1' } = {}) => {
     const call = `call${++n}`;
-    reviews.bind(call, id, 't1');
+    reviews.bind(call, id, turn);
     reviews.add({ id: call, tool: before === null ? 'vault_create_note' : 'vault_edit_note', path, before, after, at: n });
   };
   const rows = () => view.el.findAll('kinetic-changed-notes-row');
-  return { vault, reviews, view, host, saves, notices, confirms, asked, opened, errors, icons, write, rows, conversation, ctx };
+  return { vault, reviews, view, host, saves, scrolled, notices, confirms, asked, opened, errors, icons, write, rows, conversation, ctx };
 }
 
 test('hidden and empty without a review; a row per note with its label as a link', () => {
@@ -76,8 +79,8 @@ test('each row button has its aria-label and its icon, and Decline and Decline a
   const t = setup();
   t.write('VT/Plan.md');
   const [accept, decline] = t.rows()[0].findAll('clickable-icon');
-  assert.equal(accept.getAttribute('aria-label'), "Accept the agent's changes in Plan");
-  assert.equal(decline.getAttribute('aria-label'), "Decline the agent's changes in Plan");
+  assert.equal(accept.getAttribute('aria-label'), "Accept this reply's changes in Plan");
+  assert.equal(decline.getAttribute('aria-label'), "Decline this reply's changes in Plan");
   assert.deepEqual([accept.icon, decline.icon], ['check', 'x']);
   assert.ok(!accept.classes.has('mod-destructive'));
   assert.ok(decline.classes.has('mod-destructive'));
@@ -368,4 +371,70 @@ test('a note that cannot be saved is skipped in a reply decline, and its save no
   assert.equal(t.vault.textOf(PLAN), DRAFT);
   assert.equal(t.vault.textOf(OTHER), FINAL);
   assert.deepEqual(t.notices, ['Could not save VT/Other.md before declining. Nothing was declined.', "Declined this reply's changes in 1 note. 1 note was not declined; see Changed notes."]);
+});
+
+// ── change-sets 3.2: the grouped block ──
+
+const groupEls = (t) => t.view.el.findAll('kinetic-changed-notes-group');
+const labelOf = (group) => group.find('kinetic-changed-notes-group-label').textContent;
+const rowNames = (group) => group.findAll('kinetic-changed-notes-row').map((r) => r.find('kinetic-changed-notes-label').textContent);
+
+test('two replies draw two groups headed by their messages, a shared note in both, the count of notes', () => {
+  const t = setup({ notes: { 'VT/Plan.md': FINAL, 'VT/Log.md': FINAL }, messages: { t1: 'Ingest the March notes', t2: 'Fix the links' } });
+  t.write('VT/Plan.md', { turn: 't1' });
+  t.write('VT/Plan.md', { turn: 't2', before: FINAL, after: `${FINAL}more` });
+  t.write('VT/Log.md', { turn: 't2' });
+  const groups = groupEls(t);
+  assert.equal(groups.length, 2);
+  assert.match(labelOf(groups[0]), /^Ingest the March notes · /);
+  assert.match(labelOf(groups[1]), /^Fix the links · /);
+  assert.deepEqual(groups.map(rowNames), [['Plan'], ['Plan', 'Log']]);
+  assert.equal(t.view.el.find('kinetic-changed-notes-count').textContent, '2');
+  const header = groups[0].find('kinetic-changed-notes-group-header');
+  assert.deepEqual(header.findAll('clickable-icon').map((b) => b.getAttribute('aria-label')), [
+    `Accept the agent's changes from "Ingest the March notes"`,
+    `Decline the agent's changes from "Ingest the March notes"`,
+  ]);
+  assert.ok(header.findAll('clickable-icon')[1].classes.has('mod-destructive'));
+  header.find('kinetic-changed-notes-group-label').click();
+  assert.deepEqual(t.scrolled, ['m-t1']);
+});
+
+test('a created note is marked; a reply without a message is named by its time and has no click', () => {
+  const t = setup({ notes: { 'VT/Plan.md': FINAL, 'VT/New.md': 'hi' } });
+  t.write('VT/New.md', { before: null, after: 'hi' });
+  t.write('VT/Plan.md');
+  const [group] = groupEls(t);
+  assert.match(labelOf(group), /^Reply at /);
+  const label = group.find('kinetic-changed-notes-group-label');
+  assert.ok(!label.classes.has('kinetic-changed-notes-group-link'));
+  label.click();
+  assert.deepEqual(t.scrolled, []);
+  const marks = group.findAll('kinetic-changed-notes-row').map((r) => r.find('kinetic-changed-notes-created'));
+  assert.equal(marks[0].getAttribute('aria-label'), 'Created by the agent in this reply');
+  assert.equal(marks[0].icon, 'file-plus');
+  assert.ok(!marks[1]);
+  const [accept] = group.find('kinetic-changed-notes-group-header').findAll('clickable-icon');
+  assert.match(accept.getAttribute('aria-label'), /^Accept the agent's changes from "Reply at /);
+});
+
+test('the block is hidden once the last group goes', () => {
+  const t = setup();
+  t.write('VT/Plan.md');
+  groupEls(t)[0].find('kinetic-changed-notes-group-header').findAll('clickable-icon')[0].click();
+  assert.equal(groupEls(t).length, 0);
+  assert.ok(t.view.el.classes.has('is-hidden'));
+});
+
+test('replyLabel takes the first non-empty line, collapses whitespace, cuts at 48 characters and dates an older reply', () => {
+  const now = new Date(2026, 11, 12, 15, 0).getTime();
+  const today = new Date(2026, 11, 12, 14, 32).getTime();
+  const time = new Date(today).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  assert.equal(replyLabel('\n\n  Fix\t the   links \nmore', today, now), `Fix the links · ${time}`);
+  assert.equal(replyLabel('x'.repeat(60), today, now), `${'x'.repeat(48)}… · ${time}`);
+  assert.equal(replyLabel('x'.repeat(48), today, now), `${'x'.repeat(48)} · ${time}`);
+  assert.equal(replyLabel(null, today, now), `Reply at ${time}`);
+  assert.equal(replyLabel('  ', today, now), `Reply at ${time}`);
+  const yesterday = new Date(2026, 11, 11, 14, 32).getTime();
+  assert.equal(replyLabel('Hi', yesterday, now), `Hi · ${new Date(yesterday).toLocaleDateString()} ${new Date(yesterday).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
 });
