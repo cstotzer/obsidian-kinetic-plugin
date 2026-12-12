@@ -30,7 +30,7 @@ Every Markdown note in `<Kinetic folder>/agents/` and its subfolders SHALL be re
 - **THEN** the call is refused by the Kinetic folder rule, as for any note in the Kinetic folder
 
 ### Requirement: An agent note follows Copilot's agent file format
-An agent note's frontmatter SHALL give `name` (default: its title), `description`, `tools`, `model`, `infer` and the Kinetic fields `kinetic-read`, `kinetic-write` and `kinetic-skills`; its prompt SHALL be the body without frontmatter, trimmed, followed by the chat's rule for linking notes. The name SHALL be kebab-cased; the title or `name` as typed SHALL be the display name. `model` SHALL be a preference. Kinetic fields SHALL never reach Copilot; other fields SHALL be ignored with a warning.
+An agent note's frontmatter SHALL give `name` (default: its title), `description`, `tools`, `model`, `infer` and the Kinetic fields (`kinetic-read`, `kinetic-write`, `kinetic-skills`, `kinetic-search`); its prompt SHALL be the trimmed body followed by the chat's rule for linking notes. The name SHALL be kebab-cased; the title or `name` as typed SHALL be the display name. `model` SHALL be a preference. Kinetic fields SHALL never reach Copilot; other fields SHALL be ignored with a warning.
 
 #### Scenario: The fields reach the session
 - **GIVEN** `Kinetic/agents/Researcher.agent.md` with `description: "Finds notes on a topic"`, `tools: [read, search]`, `model: gpt-5` and the body "Research the topic."
@@ -58,9 +58,9 @@ An agent note's frontmatter SHALL give `name` (default: its title), `description
 - **THEN** the agent is valid and passed without them, and one warning per field names the note and the field
 
 #### Scenario: Kinetic fields are not ignored fields
-- **GIVEN** a valid note with `kinetic-read: [Wiki]` and `kinetic-skills: [wiki-ingest]`
+- **GIVEN** a valid note with `kinetic-read: [Wiki]`, `kinetic-skills: [wiki-ingest]` and `kinetic-search: [wiki pages]`
 - **WHEN** the agents are read
-- **THEN** no warning names `kinetic-read` or `kinetic-skills`, and the agent passed to the session has neither field
+- **THEN** no warning names `kinetic-read`, `kinetic-skills` or `kinetic-search`, and the agent passed to the session has none of these fields
 
 #### Scenario: Copilot's skills field is still ignored
 - **GIVEN** a valid note with `skills: [wiki-ingest]`
@@ -168,6 +168,16 @@ An agent note SHALL be invalid, and never passed to Copilot, when its frontmatte
 - **GIVEN** an otherwise valid note with `kinetic-skills: 3`
 - **WHEN** the agents are read
 - **THEN** the note is invalid, and its reason says that `kinetic-skills` is not a list of skill names
+
+#### Scenario: kinetic-search of the wrong type
+- **GIVEN** otherwise valid notes with `kinetic-search: 3` and `kinetic-search: [wiki, 2]`
+- **WHEN** the agents are read
+- **THEN** both notes are invalid, each with a reason that says `kinetic-search` is not a list of search scope names, and neither is offered to a session or listed in the agent menu
+
+#### Scenario: kinetic-search in a frontmatter that does not parse
+- **GIVEN** a note whose frontmatter has a YAML error and readable flat lines `name: Curator`, `tools: search` and `kinetic-search: wiki`
+- **WHEN** the agents are read
+- **THEN** the note is invalid, and its reason says the frontmatter could not be read
 
 ### Requirement: Each new or resumed chat session gets the current valid agents
 Every chat session created or resumed SHALL be offered the Notes Explorer and the valid agent notes as they are when it opens, after any change to the notes or to "Kinetic folder" has been read, and SHALL run with the conversation's selected agent. Starting any other agent SHALL ask first through the sub-agent card.
@@ -817,3 +827,59 @@ The folder line SHALL leave out the write part when the session offers the agent
 - **GIVEN** "Log level" is debug
 - **WHEN** a session is created or resumed with a note agent selected
 - **THEN** its `chat-session` "Session created" line says whether the folder line was added, and holds neither the line's text nor any folder
+
+### Requirement: An agent note can name search scopes with kinetic-search
+An agent note MAY give `kinetic-search`: a list of names of search scopes the user defines in Latent's settings, or one text as one name. Names SHALL be trimmed, blank ones dropped, and names that differ only in case counted once. An absent field or an empty list SHALL mean no search scopes. The names SHALL NOT be checked against Latent when the notes are read, so the note is valid with or without Latent.
+
+#### Scenario: A list of scope names
+- **GIVEN** `Kinetic/agents/Wiki Curator.md`, otherwise valid, with `tools: [read, search]` and `kinetic-search: [wiki pages, wiki sources]`
+- **WHEN** the agents are read
+- **THEN** the agent `wiki-curator` is valid and has the search scopes `wiki pages` and `wiki sources`
+
+#### Scenario: One name as text
+- **GIVEN** an otherwise valid note with `kinetic-search: "pages, drafts"`
+- **WHEN** the agents are read
+- **THEN** the agent has the one search scope `pages, drafts`
+
+#### Scenario: Names that differ only in case
+- **GIVEN** an otherwise valid note with `kinetic-search: [Wiki, wiki, " WIKI "]`
+- **WHEN** the agents are read
+- **THEN** the agent has one search scope, `Wiki`
+
+#### Scenario: An empty list
+- **GIVEN** an otherwise valid note with `kinetic-search: []`
+- **WHEN** the agent is selected
+- **THEN** its search tool is the same as for an agent without the field
+
+#### Scenario: Latent is not installed
+- **GIVEN** Latent is not installed and a note with `kinetic-search: [wiki pages]`, otherwise valid
+- **WHEN** the agents are read
+- **THEN** the agent is valid, and no warning names its scopes
+
+### Requirement: A selected agent's search scopes reach its session's search tool
+While a note agent with search scopes is a conversation's selected agent, the search tool of the conversation's session, and of the sub-agents it starts, SHALL offer those scopes. The session SHALL take the agent's scopes when it is created or resumed. "Chat", a selected agent without search scopes, and a note agent started by delegation from "Chat" SHALL get the search tool without scopes. The session's `chat-session` line SHALL count the selected agent's scopes, never name them.
+
+#### Scenario: The selected agent's session
+- **GIVEN** `wiki-curator` with `tools: [read, search]` and `kinetic-search: [wiki pages]` is selected
+- **WHEN** a session is created for the conversation
+- **THEN** its search tool offers the scope `wiki pages`
+
+#### Scenario: The Notes Explorer of a selected agent
+- **GIVEN** `wiki-curator` with `tools: [read, search, agent]` and `kinetic-search: [wiki pages]` is selected, and the user allowed a sub-agent start
+- **WHEN** the Notes Explorer searches
+- **THEN** its search tool offers the scope `wiki pages`
+
+#### Scenario: A note agent started from "Chat"
+- **GIVEN** "Chat" is selected and the user allowed the start of `wiki-curator` by delegation
+- **WHEN** the delegated agent searches
+- **THEN** its search tool offers no scope
+
+#### Scenario: An edited agent note reaches the next session
+- **GIVEN** a conversation with `wiki-curator` selected and its session open
+- **WHEN** the user adds `wiki sources` to the note's `kinetic-search` and a session is next created or resumed for the conversation
+- **THEN** that session's search tool offers `wiki pages` and `wiki sources`, and the open session's tool does not change before that
+
+#### Scenario: The session line counts the scopes
+- **GIVEN** "Log level" is debug
+- **WHEN** a session is created with `wiki-curator` selected
+- **THEN** its `chat-session` line gives the number of the agent's search scopes, and no scope name appears in any log line
