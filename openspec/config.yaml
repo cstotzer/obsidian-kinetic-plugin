@@ -23,7 +23,7 @@ context: |
   - Desktop only; behaviour must hold on Windows, macOS and Linux.
   - The SDK and CLI versions are pinned, and build.js patches the bundled SDK.
     Any SDK or CLI version change is its own change and re-checks those patches.
-  - Smart Connections has no documented public API; all access goes through one adapter.
+  - Semantic context comes only from the Latent plugin's in-process api.v1, through one adapter (ADR 0048).
   - Tokens and MCP credentials never appear in logs or in plain-text plugin data.
   - Agent writes to the vault require user approval by default.
 

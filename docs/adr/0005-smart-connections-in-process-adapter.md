@@ -1,6 +1,6 @@
 # 0005. Integrate Smart Connections in-process through one adapter
 
-- Status: Accepted
+- Status: Superseded by [0048](0048-semantic-context-comes-from-latent-through-one-adapter.md)
 - Date: 2026-11-28
 - Capabilities: semantic-context, vault-context, tool-permissions
 
