@@ -170,7 +170,7 @@ When a later reply also changed a note, declining an earlier reply's changes in 
 - **THEN** `Projects/Ideas.md` is in the trash, and the second reply no longer lists it
 
 ### Requirement: Decline asks before it overwrites the user's edits
-Before a decline reverts anything, it SHALL check each note it would decline. A note that existed before counts as edited when the user changed a line the declined changes changed; a created note, when it no longer holds what the agent last wrote. A later reply's changes SHALL NOT count as the user's. When a note counts as edited, the decline SHALL ask once, listing those notes, with "Keep my edits", "Overwrite my edits" (warning style) and Cancel. Cancel SHALL change nothing.
+Before a decline reverts anything, it SHALL check each note it would decline: a note that existed before counts as edited when the user changed a line the declined changes changed, also between two replies; a created note, when it no longer holds what the agent last wrote. A later reply's changes SHALL NOT count as the user's. When one is edited, it SHALL ask once, listing the edited notes, with "Keep my edits", "Overwrite my edits" (warning style) and Cancel. Cancel SHALL change nothing.
 
 #### Scenario: An edit elsewhere does not ask
 - **GIVEN** the agent changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the user then added "Owner: Kim" elsewhere
@@ -191,6 +191,11 @@ Before a decline reverts anything, it SHALL check each note it would decline. A 
 - **GIVEN** the first reply changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the second reply changed it to "Status: done"; the user did not edit the note
 - **WHEN** the user declines the first reply
 - **THEN** no dialog asks about edits, and the line stays "Status: done"
+
+#### Scenario: An edit between two replies asks
+- **GIVEN** the first reply changed "Status: draft" to "Status: final" in `Projects/Plan.md`, the user then changed that line to "Status: final (checked)", and a second reply then added "Owner: Kim"
+- **WHEN** the user declines the first reply
+- **THEN** before anything is reverted, the user is asked to keep or overwrite their edits in `Projects/Plan.md`; with "Keep my edits" the line stays "Status: final (checked)" and the notice says the user's edit was kept, not a later reply's; with "Overwrite my edits" the line is "Status: draft"; with either choice "Owner: Kim" stays
 
 ### Requirement: "Overwrite my edits" takes the declined changes back over the user's lines
 With "Overwrite my edits", a decline SHALL put back the text from before the declined changes also on lines the user changed, and SHALL move a note the agent created to the trash even though the user edited it. It SHALL NOT overwrite a later reply's open changes, and the user's edits on lines the declined changes did not touch SHALL stay. "Keep my edits" SHALL decline keeping the user's text, as without the question.

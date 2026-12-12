@@ -101,5 +101,5 @@ A group's header SHALL name the reply by the start of the user's message and the
 - **THEN** the chat scrolls to the message "Fix the links"
 
 #### Scenario: The reply's message was removed
-- **GIVEN** a reply changed `Projects/Plan.md`, and the user then edited the message before it, which removed that reply
-- **THEN** the group for the removed reply is still shown, named by its time, and its label has no click action
+- **GIVEN** a group's reply changed `Projects/Plan.md`, and the reply has no user message in the shown conversation
+- **THEN** the group is shown, named by its time, and its label has no click action

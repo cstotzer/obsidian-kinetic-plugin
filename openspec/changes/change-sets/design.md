@@ -26,7 +26,7 @@ Decided without Christoph (runs file): no git; the decline works from the stored
 - `styles.css`: new `kinetic-changed-notes-group*` and `kinetic-changed-notes-created` classes (ADR 0040).
 - No new folder, no new ESLint block. `docs/architecture.md` is updated (task 4.1).
 
-### D1. Q1: how per-reply parts are held and listed (**Proposed**)
+### D1. Q1: how per-reply parts are held and listed (**Accepted**, Christoph 2026-12-12, cmsg_01JFeYtwwdns7gBVg3jASaW57qpsu8QzCZXsQnPjywYu8w, "accept")
 
 The note-level `Review` stays the only stored object (ADR 0036 Decision 1); a reply is the set of parts with the same `turn` across a conversation's reviews. Parts can now leave a review without the review closing.
 
@@ -53,7 +53,7 @@ editedNotes(conversationId, target: { turn?: string; path?: string }): Promise<s
 
 Alternatives: a `Map<turn, Review>` beside the note reviews (two stores to keep in step on rename, delete and leave); one review per note and turn (breaks ADR 0036 Decision 1 and the command's "whole note"). Pick: derive groups from the parts.
 
-### D2. Q2: declining a reply when later replies changed the same note (**Proposed**)
+### D2. Q2: declining a reply when later replies changed the same note (**Accepted** as written, Christoph 2026-12-12, cmsg_01JFeYtwwdns7gBVg3jASaW58cYckXLMzoYLTk8SUkF4gs, "OK")
 
 - **Order within a note:** the declined turn's parts are reverted newest first, each by `revertWrite` on the note's current text, as today. The current text already holds every later reply's changes, so they count as the "other side" of the merge: where a later reply changed a line the declined reply changed, the later text stays (counted as `keptLater`, D6), and a later change next to it stays as the user's lines do.
 - **Rebase of later parts:** after the transform, every remaining part of the same note that is newer than the oldest declined part gets `before` and `after` rewritten by the same reverts (`revertWrite(part.before, declined)` and `revertWrite(part.after, declined)`, newest declined first), and its `changes` recounted. A later decline of those parts then restores text without the declined reply's change, so declined text never comes back (spec "The later reply is declined after the earlier one"). Highlights read the rebased parts and stay right.
@@ -63,19 +63,19 @@ Alternatives: a `Map<turn, Review>` beside the note reviews (two stores to keep 
 
 Alternatives: declining an earlier reply also declines the later replies' colliding changes (surprising: the user did not ask for the later reply to go); refusing to decline a reply when a later reply touched the same lines (blocks the main wiki case, a fix-up reply after an ingest). Pick: keep later text, rebase later parts.
 
-### D3. Q3: "edited after the agent" and how "Overwrite my edits" resolves a line (**Proposed**)
+### D3. Q3: "edited after the agent" and how "Overwrite my edits" resolves a line (**Accepted** with the gap fix below, Christoph 2026-12-12, cmsg_01JFeYtwwdns7gBVg3jASaW56Xzegseb6b1R94EyChoJgv, "yes")
 
-- **A note that existed before:** for the parts being declined, the check runs the decline twice as a dry run (no write): once on the note's current text (`readFresh`, after the editors were saved) and once on the agent's text, the newest open part's `after` of that note. A change the dry run keeps on the current text but not on the agent's text is the user's: the note counts as edited when the first run keeps more changes than the second. Collisions with later replies' changes show in both runs and do not count (spec "A later reply's change is not the user's edit"); a user edit on other lines keeps no change and does not count (spec "An edit elsewhere does not ask").
+- **The agent's text.** For the parts being declined in a note, the agent's text is the note as the agent alone would have left it from the oldest declined part on: start from that part's `before`, then apply that part's change and every newer part's change of the note in order, each as a three-way merge (origin the part's `before`, sides the text so far and the part's `after`; where they collide, the part's `after` wins). A gap between parts (a part's `before` differing from the previous part's `after`, the chain test the created note already uses) is the user's edit, and it drops out here. When the parts chain, the agent's text is the newest part's `after`, as before. Gaps older than the oldest declined part are inside its `before`, so the decline restores them and they are not the user's edit for this check.
+- **A note that existed before:** the check runs the decline twice as a dry run (no write): once on the note's current text (`readFresh`, after the editors were saved) and once on the agent's text. A change the dry run keeps on the current text but not on the agent's text is the user's, made after the newest part or in a gap between parts: the note counts as edited when the first run keeps more changes than the second. Collisions with later replies' changes show in both runs and do not count (spec "A later reply's change is not the user's edit"); a user edit on other lines keeps no change and does not count (spec "An edit elsewhere does not ask"); a user edit between two replies on a line the declined reply changed counts (spec "An edit between two replies asks").
 - **A note the agent created** (only when the declined parts include the creating part): edited when a part does not start where the previous one ended, or the current text is not the newest part's `after`. This is today's untouched test.
-- **"Overwrite my edits" on a changed note:** `revertWrite(current, write, { agentText })`. An agent hunk that collides with the user's hunks on the current text but not on `agentText` (the same comparison as the check) is applied anyway: the span of the current text that covers the agent hunk and the user hunks it collides with is replaced by the origin's lines before the agent hunk, the agent hunk's `before` lines, and the origin's lines after it, within that span. The user's text inside that span goes; the user's lines outside it stay. A hunk that also collides on `agentText` (a later reply's change) stays kept: Overwrite never overwrites a later reply's open change. Overwritten hunks count as `overwritten`, not `kept`.
+- **"Overwrite my edits" on a changed note:** `revertWrite(current, write, { agentText })`, with the agent's text above. An agent hunk that collides with the user's hunks on the current text but not on `agentText` (the same comparison as the check, so a gap edit counts) is applied anyway: the span of the current text that covers the agent hunk and the user hunks it collides with is replaced by the origin's lines before the agent hunk, the agent hunk's `before` lines, and the origin's lines after it, within that span. The user's text inside that span goes; the user's lines outside it stay. A hunk that also collides on `agentText` (a later reply's change) stays kept: Overwrite never overwrites a later reply's open change. The D2 rebase of later parts uses the same option and agent's text, so a later part's `before` and `after` lose the overwritten gap edit too.
+- **Counts:** a change kept because of the user's edit (after the newest part or in a gap) is `kept`, or `overwritten` with Overwrite; only a change kept on both runs is `keptLater` (D6). So the notice never calls the user's edit a later reply's.
 - **"Overwrite my edits" on a created note:** read the note fresh and `trashIfUnchanged(path, thatText)`. No new port method; a keystroke between the read and the trash refuses as today (`note-edited`), and the notice says so.
 - The check runs once per Decline, before the dialog, for every note the Decline would touch (one note, the reply's notes, or all notes), after saving each note's editors (as the decline does today). It logs one debug line (Log points).
 
-Limitation (Risks): a user edit made between two agent writes, on lines the earlier write changed, sits in the later part's `before`. Both dry runs see it, so it is not counted as the user's and stays even with Overwrite.
-
 Alternatives: "edited" as any difference from what the agent left (asks also for edits on other lines, which a decline keeps anyway, so the question would be noise); a byte check per note only (cannot tell a later reply from the user). Pick: two dry runs.
 
-### D4. Q4: the group header (**Proposed**)
+### D4. Q4: the group header (**Accepted** as written, Christoph 2026-12-12, cmsg_01JFeYtwwdns7gBVg3jASaW56Mj3WKFrzBTcJb29xkGdVu, "ok")
 
 - **Label:** the reply's user message, found among the shown conversation's messages by `message.cli.eventId === group.turn`: its first non-empty line, whitespace collapsed, cut at 48 characters with "…". Then " · " and the time of the group's oldest part, `HH:MM` in the user's locale, with the date in front when it is not today. No message found (a `local-<n>` key, or a message Edit or Regenerate removed): the time alone, prefixed "Reply at " (for example "Reply at 14:32").
 - **Click:** when the message is found, a click on the label scrolls the chat to that user message (`MessageList.scrollTo(messageId)`: `scrollIntoView({ block: 'start' })` on the message's element). No message: plain text, no click action, no pointer cursor. This is cheap because `MessageList` already keeps each message's view by id.
@@ -87,7 +87,7 @@ Alternatives: "edited" as any difference from what the agent left (asks also for
 
 Alternatives: the reply's own answer text as label (long, often starts with "I'll …"); a number "Reply 3" (meaningless after Edit). Pick: the user's message.
 
-### D5. Q5: dialog wording (**Proposed**)
+### D5. Q5: dialog wording (**Accepted** as written, Christoph 2026-12-12, cmsg_01JFeYtwwdns7gBVg3jASaW5PcZAf1bSWBMMrWiV48dZhL, "ok")
 
 Edited notes, for a note, a reply or all (`decline-dialog.ts`, returns `'keep' | 'overwrite' | 'cancel'`; Escape counts as Cancel):
 
@@ -143,20 +143,21 @@ Each gets a recording-Log test (source `vault-tools`, level, text, no note text)
 
 | Claim | Source |
 | --- | --- |
-| Every part carries its turn | `ReviewPart.turn`, `review.ts`; ADR 0036 Decision 6 |
-| The turn key is the `user-turn` event id, `local-<n>` before it | `session-manager.ts` (`turnKey`), `bind` on `tool-start`/`permission-request` |
-| The user message stores the same id | `send-flow.ts`: `userMessage.cli = { sessionId, eventId }` on the first `user-turn` |
-| The `user-turn` event comes before the turn's tool calls on CLI 1.0.124 | `tests-integration/session-rewind.test.cjs` reads the `user.message` id at turn start; no write in the integration runs got a `local-` key (APPLY confirms with a debug log check in 4.2) |
-| Decline is a three-way merge per part, newest first | `ReviewSet.declineEdited`, `revertWrite` |
-| Created notes are trashed only while untouched | `ReviewSet.declineCreated`, `VaultPort.trashIfUnchanged` |
-| Highlights are per part over open reviews | `ReviewSet.highlightsOf`, `highlightLines` |
-| The block draws without Obsidian imports | `changed-notes.ts` header comment |
-| `MessageList` keeps each view by message id | `message-list.ts` (`views`) |
-| The confirm dialog has one confirm button | `confirm-modal.ts`, hence the new dialog |
+| Every part carries its turn | `ReviewPart.turn`, `review.ts:26-29`; ADR 0036 Decision 6 |
+| The turn key is the `user-turn` event id, `local-<n>` before it | `session-manager.ts:639` (`local-<n>`), `:651` (`bind` on `tool-start`/`permission-request`), `:656` (`turnKey = event.eventId`) |
+| The user message stores the same id | `send-flow.ts:280`: `userMessage.cli = { sessionId, eventId }` on the first `user-turn` |
+| The `user-turn` event comes before the turn's tool calls on CLI 1.0.124 | `tests-integration/session-rewind.test.cjs:97` and `:127-129` read the `user.message` ids at turn start; no write in the integration runs got a `local-` key (APPLY confirms with a debug log check in 4.2) |
+| Decline is a three-way merge per part, newest first | `ReviewSet.declineEdited`, `review.ts:332`; `revertWrite`, `three-way.ts:70` (`hunksOf`, `:28`) |
+| Created notes are trashed only while untouched | `ReviewSet.declineCreated`, `review.ts:353` and `:358`; `VaultPort.trashIfUnchanged`, `ports/vault.ts:88` |
+| Highlights are per part over open reviews | `ReviewSet.highlightsOf`, `review.ts:160`; `highlightLines`, `highlights.ts:25` |
+| The block draws without Obsidian imports | `changed-notes.ts:5` (header comment) |
+| `MessageList` keeps each view by message id | `message-list.ts:54` (`views`) |
+| The confirm dialog has one confirm button | `confirmDialog`, `src/ui/settings/confirm-modal.ts:38`, hence the new dialog |
+
+Checked by hand, not by a test: the look of the groups and the dialog wording (gate V "(human)" check on the beta); the scroll to a message and the groups in a real conversation (task 4.2, dev Obsidian, VERIFY).
 
 ## Risks / Trade-offs
 
-- [A user edit between two agent writes, on lines the earlier write changed, is not seen as the user's (D3)] → It stays with either choice, which loses nothing; documented in the dialog's "Keep" semantics. A later change can track gaps between parts.
 - [Rebasing later parts runs `revertWrite` on stored texts; a wrong rebase would make a later decline wrong] → Tests for the spec scenarios plus a property test: declining replies in any order ends at the baseline when the user did not edit.
 - [Overwrite replaces the user's text inside a collision span] → The dialog names the notes first; Cancel is there; the notice says which notes were overwritten.
 - [Many groups in a long conversation make the block tall] → The block keeps its existing max height and scrolls (`styles.css`); groups never fold in this change.
@@ -164,4 +165,4 @@ Each gets a recording-Log test (source `vault-tools`, level, text, no note text)
 
 ## ADR
 
-[ADR 0049](../../../docs/adr/0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md) (**Proposed**): a reply's changes are accepted and declined as one change set inside the note reviews; Decline asks before it overwrites the user's edits, and Overwrite trashes an edited created note. It amends ADR 0036 Decisions 1 and 2 and narrows nothing else. Gate P decides it.
+[ADR 0049](../../../docs/adr/0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md) (**Accepted**, Christoph 2026-12-12, cmsg_01JFeYtwwdns7gBVg3jASaW57qpsu8QzCZXsQnPjywYu8w, "accept"): a reply's changes are accepted and declined as one change set inside the note reviews; Decline asks before it overwrites the user's edits, also edits made between two replies, and Overwrite trashes an edited created note. It amends ADR 0036 Decisions 1 and 2 and narrows nothing else.
