@@ -55,12 +55,17 @@ When the Latent plugin is installed, its index is ready and it can search by mea
 - **THEN** both notes are found by the tag search, and the result has no line about Latent
 
 ### Requirement: A text search says why it did not run by meaning
-While Latent is installed but starting, still indexing, in error or unable to search by meaning, a search with a text SHALL run as a text search, and its result SHALL begin with a line saying so and why, with the indexing progress when Latent gives it. When Latent is not installed or not enabled, the result SHALL have no line about Latent.
+While Latent is installed but starting, still indexing, in error, unable to search by meaning or cannot be reached, a search with a text SHALL run as a text search, and its result SHALL begin with a line saying so and why, with the indexing progress when Latent gives it. When Latent is not installed or not enabled, the result SHALL have no line about Latent.
 
 #### Scenario: Latent still indexing
 - **GIVEN** Latent is installed and indexing, 1,234 of 5,000 notes done
 - **WHEN** the agent searches for "quarterly review"
 - **THEN** the result begins with a line saying a text search ran because Latent is still indexing, with 1,234 of 5,000, followed by the text search's results
+
+#### Scenario: Latent installed but cannot be reached
+- **GIVEN** Latent is installed, but asking it for its status fails
+- **WHEN** the agent searches for "quarterly review"
+- **THEN** the result begins with a line saying a text search ran because Latent could not be reached, followed by the text search's results
 
 #### Scenario: Latent not installed
 - **GIVEN** Latent is not installed
@@ -68,7 +73,7 @@ While Latent is installed but starting, still indexing, in error or unable to se
 - **THEN** the result is the text search's results with no line about Latent
 
 ### Requirement: A hit by meaning names its section
-A hit by meaning that is a section SHALL be named by a heading link to that section (`[[Folder/Note#Heading]]`). A whole-note hit, a hit before the note's first heading, and a section whose heading occurs more than once in the note SHALL be named by the note's link.
+A hit by meaning that is a section SHALL be named by a heading link to that section (`[[Folder/Note#Heading]]`). A whole-note hit, a hit before the note's first heading, and a section whose heading repeats an earlier heading of the same name in the note SHALL be named by the note's link.
 
 #### Scenario: A section hit
 - **GIVEN** Latent is ready and finds the section "Goals" of `Projects/Plan.md`
