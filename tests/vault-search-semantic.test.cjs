@@ -442,3 +442,12 @@ test('log: a scope filter too large for Latent is noted at debug, without the fo
   assert.doesNotMatch(t.logText(), SECRETS);
   assert.equal(t.index.calls[0][2].where, undefined);
 });
+
+// ── agent-search-scopes 1.1: a scope argument without search scopes ──────────
+
+test('tool: without search scopes a scope argument is ignored and none reaches Latent', async () => {
+  const plain = tool({ searches: [answer([hit('Projects/Plan.md')])] });
+  const extra = tool({ searches: [answer([hit('Projects/Plan.md')])] });
+  assert.deepEqual(await extra.run({ query: 'q', scope: 'private' }), await plain.run({ query: 'q' }));
+  assert.deepEqual(extra.index.calls, plain.index.calls);
+});

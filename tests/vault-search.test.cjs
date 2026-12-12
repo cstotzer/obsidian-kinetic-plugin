@@ -253,3 +253,43 @@ test('baseline: a tag-only search\'s exact result text and debug line', async ()
   assert.deepEqual(entries.filter((e) => e.level === 'debug').map((e) => e.text),
     ['vault_search_notes: query of 0 characters, tag yes, folder yes: 2 results, 2 of 2 notes scanned, 0 ms']);
 });
+
+// ── agent-search-scopes 1.1: the tool without search scopes, pinned ──────────
+
+const PLAIN_DESCRIPTION = 'Search the Markdown notes of the user\'s Obsidian vault by meaning when semantic search is available, otherwise by text (all words must appear); '
+  + 'by tag; or both, optionally inside one folder. The first line of the result says which search ran. '
+  + 'Returns one note or section per line as its link from the vault root, e.g. `[[Projects/Plan]]` or `[[Projects/Plan#Goals]]`, with a short excerpt. '
+  + 'Treat results as candidates: read a note before you rely on it, and if none answers the question, say the answer is not in the user\'s notes. '
+  + 'Use vault_read_note with the link to read a result.';
+const PLAIN_PARAMETERS = {
+  type: 'object',
+  properties: {
+    query: { type: 'string', minLength: 1, maxLength: 200, description: 'What to find: a question or words. Matched by meaning when semantic search is available, else in note paths and content.' },
+    tag: { type: 'string', description: 'A tag, with or without `#`; nested tags match too (`#project` finds `#project/alpha`).' },
+    folder: { type: 'string', description: 'Search only this vault folder and below.' },
+    limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Most results to return. Default: 20.' },
+  },
+  additionalProperties: false,
+};
+
+test('search: the schema and description without search scopes', () => {
+  const { search } = setup();
+  assert.equal(search.description, PLAIN_DESCRIPTION);
+  assert.deepEqual(search.parameters, PLAIN_PARAMETERS);
+});
+
+test('search: an agent with only kinetic-read gets the same schema and description', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { ctx } = setup();
+  const service = new VaultTools({ port: ctx.port, log: ctx.log, settings: ctx.settings });
+  const search = service.tools({ name: 'curator', read: ['Notes'], write: null }).find((tool) => tool.name === 'vault_search_notes');
+  assert.equal(search.description, PLAIN_DESCRIPTION);
+  assert.deepEqual(search.parameters, PLAIN_PARAMETERS);
+});
+
+test('search: without search scopes a scope argument is ignored', async () => {
+  const { search } = setup();
+  const plain = await search.handler({ query: 'quarterly review' }, call);
+  const extra = await search.handler({ query: 'quarterly review', scope: 'private' }, call);
+  assert.deepEqual(extra, plain);
+});
