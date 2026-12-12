@@ -2173,6 +2173,8 @@ test('search scopes: the selected agent\'s list reaches the tools on create and 
   assert.ok(selected.agents.find((a) => a.name === 'notes-explorer').tools.includes('vault_search_notes'));
   assert.equal(selected.tools.filter((t) => t.name === 'vault_search_notes').length, 1);
   assert.notEqual(searchToolOf(selected.tools), searchToolOf(vaultTools.tools()));
+  assert.deepEqual(searchToolOf(selected.tools).parameters.properties.scope.enum, ['secret pages']);
+  assert.equal('scope' in searchToolOf(runtime.created[1].tools).parameters.properties, false);
 });
 
 test('search scopes: an edited note\'s list reaches the next session only', async () => {
