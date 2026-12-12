@@ -67,6 +67,7 @@ const mocks = {
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   fs: { existsSync: () => false, mkdirSync: () => {} },
   '../settings/confirm-modal': { confirmDialog: async () => true },
+  './decline-dialog': { askAboutEdits: async () => 'keep' },
   './history-modal': { HistoryModal: class { constructor(app, options) { this.options = options; } open() { dialogs.history.push(this.options); } } },
   './rename-modal': { RenameModal: class { constructor(app, title, onSubmit) { this.title = title; this.onSubmit = onSubmit; } open() { dialogs.rename.push(this.title); } } },
 };
@@ -958,4 +959,21 @@ test('wiring: the menu lists the shown conversation agent\'s skills, follows cha
   await settle();
   assert.deepEqual(listed(), ['added', 'lint-links', 'wiki-ingest']);
   await ui.view.onClose();
+});
+
+test('wiring: a group\'s header is labelled from the message whose user-turn id is the group\'s turn, and scrolls to it (change-sets 3.3)', async () => {
+  const world = reviewWorld();
+  const ui = await openView({ vaultTools: world.vaultTools });
+  const id = ui.view.run.currentThreadId;
+  const current = ui.view.conversations.current();
+  current.messages.push({ id: 'msg-1', role: 'user', content: 'Ingest the March notes', timestamp: 1, cli: { sessionId: 's', eventId: 't1' } });
+  world.write(id);
+  const block = ui.content.find('kinetic-changed-notes');
+  const label = block.find('kinetic-changed-notes-group-label');
+  assert.match(label.textContent, /^Ingest the March notes · /);
+  const scrolled = [];
+  ui.view.messageList.scrollTo = (messageId) => scrolled.push(messageId);
+  label.click();
+  assert.deepEqual(scrolled, ['msg-1']);
+  await ui.finish();
 });

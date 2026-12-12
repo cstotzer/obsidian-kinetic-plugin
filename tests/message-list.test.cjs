@@ -277,3 +277,13 @@ test('message list: the list\'s own scroll to the end of a shorter conversation 
     assert.equal(list.pinned, false);
   });
 });
+
+test('message list: scrollTo brings a shown message\'s element to the top and ignores a missing id (change-sets 3.3)', () => {
+  const { list } = setup();
+  list.show(msg('u1', 'user'));
+  const calls = [];
+  list.views.get('u1').el.scrollIntoView = (options) => calls.push(options);
+  list.scrollTo('u1');
+  list.scrollTo('gone');
+  assert.deepEqual(calls, [{ block: 'start' }]);
+});

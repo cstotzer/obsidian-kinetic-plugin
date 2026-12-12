@@ -141,7 +141,7 @@ test('a decline that keeps the user\'s edit elsewhere: reverted, queued for the 
   write();
   vault.setText('VT/Plan.md', L('# Plan', 'Status: final', 'Goal', 'Owner: Kim', ''));
   const outcome = await reviews.decline('c1', 'VT/Plan.md', 'button');
-  assert.deepEqual(outcome, { type: 'declined', path: 'VT/Plan.md', how: 'reverted', reverted: 1, kept: 0 });
+  assert.deepEqual(outcome, { type: 'declined', path: 'VT/Plan.md', how: 'reverted', reverted: 1, kept: 0, keptLater: 0, overwritten: 0 });
   assert.equal(vault.textOf('VT/Plan.md'), L('# Plan', 'Status: draft', 'Goal', 'Owner: Kim', ''));
   assert.equal(reviews.list('c1').length, 0);
   assert.deepEqual(declined, [['c1', outcome]]);
@@ -266,6 +266,24 @@ test('decline all runs the reviews oldest first and sums the notices', async () 
   assert.equal(reviews.list('c1').length, 1);
 });
 
+test('accept and decline of a whole note spanning two turns take every part and close the review (change-sets 1.1)', async () => {
+  const more = L('# Plan', 'Status: final', 'Goal', 'More', '');
+  const accepted = setup({ notes: { 'VT/Plan.md': more } });
+  accepted.write('VT/Plan.md', { turn: 't1' });
+  accepted.write('VT/Plan.md', { before: FINAL, after: more, turn: 't2' });
+  assert.deepEqual(accepted.reviews.accept('c1', 'VT/Plan.md', 'button'), { path: 'VT/Plan.md', changes: 2 });
+  assert.equal(accepted.reviews.openCount, 0);
+  assert.equal(accepted.vault.textOf('VT/Plan.md'), more);
+
+  const declined = setup({ notes: { 'VT/Plan.md': more } });
+  declined.write('VT/Plan.md', { turn: 't1' });
+  declined.write('VT/Plan.md', { before: FINAL, after: more, turn: 't2' });
+  const outcome = await declined.reviews.decline('c1', 'VT/Plan.md', 'button');
+  assert.deepEqual([outcome.type, outcome.reverted], ['declined', 2]);
+  assert.equal(declined.vault.textOf('VT/Plan.md'), DRAFT);
+  assert.equal(declined.reviews.openCount, 0);
+});
+
 test('accept all and the leave notices', () => {
   const { reviews, write } = setup();
   write('VT/A.md');
@@ -378,4 +396,391 @@ test('highlightsOf never throws: a failure logs the error line and returns none'
   const res = reviews.highlightsOf('VT/Plan.md', null);
   assert.deepEqual(res, { lines: [], removals: [] });
   assert.ok(entries.some((e) => e.level === 'error' && e.text.startsWith('Editor highlights failed: VT/Plan.md')));
+});
+
+// ── change-sets: a conversation's changes by reply ──
+
+const PLAN = 'VT/Plan.md';
+const IDEAS = 'VT/Ideas.md';
+const LOG = 'VT/Log.md';
+
+/** A conversation where writes set the vault text and are recorded under a turn. */
+function replies(notes = { [PLAN]: DRAFT, [LOG]: 'log\n' }) {
+  const t = setup({ notes });
+  /** The agent writes `after` to `path` in reply `turn`; a new path is created. */
+  const say = (turn, path, after) => {
+    const before = t.vault.stat(path) ? t.vault.textOf(path) : null;
+    t.vault.setText(path, after);
+    t.write(path, { before, after, turn, tool: before === null ? 'vault_create_note' : 'vault_edit_note' });
+  };
+  const groups = () => t.reviews.groups('c1').map((g) => [g.turn, g.notes.map((n) => [n.path, n.created, n.changes])]);
+  return { ...t, say, groups };
+}
+
+const OWNER = L('# Plan', 'Status: final', 'Goal', 'Owner: Kim', '');
+
+test('change-sets 2.1: two replies, one shared note: order, created mark, a note in two groups', () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.say('t1', IDEAS, 'ideas\n');
+  t.say('t2', PLAN, OWNER);
+  t.say('t2', LOG, 'log\nmore\n');
+  assert.deepEqual(t.groups(), [
+    ['t1', [[PLAN, false, 1], [IDEAS, true, 1]]],
+    ['t2', [[PLAN, false, 1], [LOG, false, 1]]],
+  ]);
+});
+
+test('change-sets 2.1: accepting one reply leaves the other open; a reply without parts leaves the list; changed fires', () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.say('t2', PLAN, OWNER);
+  t.events.length = 0;
+  assert.deepEqual(t.reviews.accept('c1', PLAN, 'button', 't1'), { path: PLAN, changes: 1 });
+  assert.deepEqual(t.events, ['c1']);
+  assert.deepEqual(t.groups(), [['t2', [[PLAN, false, 1]]]]);
+  assert.equal(t.vault.textOf(PLAN), OWNER);
+  assert.equal(t.reviews.openCount, 1);
+  assert.equal(t.reviews.accept('c1', PLAN, 'button', 't1'), null);
+});
+
+test('change-sets 2.1: accepting the creating reply of a note a later reply changed leaves a review of an existing note', async () => {
+  const t = replies({ [PLAN]: DRAFT });
+  t.say('t1', IDEAS, 'ideas\n');
+  t.say('t2', IDEAS, 'ideas\nmore\n');
+  t.reviews.accept('c1', IDEAS, 'button', 't1');
+  assert.deepEqual(t.reviews.list('c1').map((r) => [r.path, r.created]), [[IDEAS, false]]);
+  await t.reviews.decline('c1', IDEAS, 'button');
+  assert.equal(t.vault.textOf(IDEAS), 'ideas\n');
+});
+
+test('change-sets 2.1: a reply accept closes every note of it, and highlights show only the later reply', () => {
+  const t = replies();
+  t.say('t1', PLAN, L('# Plan', 'Status: final', 'Goal', ''));
+  t.say('t1', LOG, 'LOG\n');
+  t.say('t2', PLAN, L('# Plan', 'Status: final', 'Goals', ''));
+  assert.deepEqual(t.reviews.accept('c1', 'VT/None.md', 'button'), null);
+  assert.deepEqual(t.reviews.acceptReply('c1', 't1', 'button'), { notes: 2, changes: 2 });
+  assert.deepEqual(t.groups(), [['t2', [[PLAN, false, 1]]]]);
+  assert.deepEqual(t.reviews.highlightsOf(PLAN, t.vault.textOf(PLAN)).lines, [2]);
+  assert.deepEqual(t.reviews.acceptReply('c1', 't1', 'button'), { notes: 0, changes: 0 });
+});
+
+test('change-sets 2.2: declining the earlier reply keeps the later one, and declining that does not bring it back', async () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.say('t2', PLAN, OWNER);
+  const [first] = await t.reviews.declineReply('c1', 't1', 'button');
+  assert.deepEqual([first.type, first.reverted, first.kept, first.keptLater], ['declined', 1, 0, 0]);
+  assert.equal(t.vault.textOf(PLAN), L('# Plan', 'Status: draft', 'Goal', 'Owner: Kim', ''));
+  assert.deepEqual(t.groups(), [['t2', [[PLAN, false, 1]]]]);
+  await t.reviews.declineReply('c1', 't2', 'button');
+  assert.equal(t.vault.textOf(PLAN), DRAFT);
+  assert.equal(t.reviews.openCount, 0);
+});
+
+test('change-sets 2.2: both replies changed the same line: the later text stays and counts as keptLater', async () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.say('t2', PLAN, L('# Plan', 'Status: done', 'Goal', ''));
+  const [outcome] = await t.reviews.declineReply('c1', 't1', 'button');
+  assert.deepEqual([outcome.kept, outcome.keptLater], [0, 1]);
+  assert.equal(t.vault.textOf(PLAN), L('# Plan', 'Status: done', 'Goal', ''));
+  await t.reviews.declineReply('c1', 't2', 'button');
+  assert.equal(t.vault.textOf(PLAN), DRAFT);
+});
+
+test('change-sets 2.2: declining the reply that created a note a later reply changed trashes it and drops it from that reply', async () => {
+  const t = replies({ [PLAN]: DRAFT });
+  t.say('t1', IDEAS, 'ideas\n');
+  t.say('t2', IDEAS, 'ideas\nmore\n');
+  t.say('t2', PLAN, FINAL);
+  const [outcome] = await t.reviews.declineReply('c1', 't1', 'button');
+  assert.equal(outcome.how, 'trashed');
+  assert.equal(t.vault.stat(IDEAS), null);
+  assert.deepEqual(t.groups(), [['t2', [[PLAN, false, 1]]]]);
+});
+
+test('change-sets 2.2: declining one reply in one note leaves its other notes open', async () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.say('t1', LOG, 'LOG\n');
+  await t.reviews.decline('c1', PLAN, 'button', { turn: 't1' });
+  assert.equal(t.vault.textOf(PLAN), DRAFT);
+  assert.equal(t.vault.textOf(LOG), 'LOG\n');
+  assert.deepEqual(t.groups(), [['t1', [[LOG, false, 1]]]]);
+});
+
+test('change-sets 2.2: three replies over two notes declined in any order end at the baselines', async () => {
+  const orders = [['t1', 't2', 't3'], ['t1', 't3', 't2'], ['t2', 't1', 't3'], ['t2', 't3', 't1'], ['t3', 't1', 't2'], ['t3', 't2', 't1']];
+  const base = { [PLAN]: L('a', 'b', 'c', 'd', 'e', ''), [LOG]: L('x', 'y', 'z', '') };
+  for (const order of orders) {
+    const t = replies({ ...base });
+    t.say('t1', PLAN, L('A', 'b', 'c', 'd', 'e', ''));
+    t.say('t1', LOG, L('X', 'y', 'z', ''));
+    t.say('t2', PLAN, L('A', 'b', 'C', 'd', 'e', 'f', ''));
+    t.say('t3', PLAN, L('A2', 'b', 'C', 'd', 'E', 'f', ''));
+    t.say('t3', LOG, L('X', 'y', 'Z', ''));
+    for (const turn of order) await t.reviews.declineReply('c1', turn, 'button');
+    assert.equal(t.vault.textOf(PLAN), base[PLAN], order.join());
+    assert.equal(t.vault.textOf(LOG), base[LOG], order.join());
+    assert.equal(t.reviews.openCount, 0, order.join());
+  }
+});
+
+test('change-sets 2.2: two declines of one note run one after the other; the same one is shared', async () => {
+  const t = replies({ [PLAN]: L('a', 'b', 'c', '') });
+  t.say('t1', PLAN, L('A', 'b', 'c', ''));
+  t.say('t2', PLAN, L('A', 'b', 'C', ''));
+  const order = [];
+  const original = t.vault.transform.bind(t.vault);
+  t.vault.transform = async (path, fn) => {
+    order.push('start');
+    const result = await original(path, fn);
+    await new Promise((resolve) => setImmediate(resolve));
+    order.push('end');
+    return result;
+  };
+  const a = t.reviews.decline('c1', PLAN, 'button', { turn: 't1' });
+  const b = t.reviews.decline('c1', PLAN, 'button', { turn: 't2' });
+  const same = t.reviews.decline('c1', PLAN, 'button', { turn: 't2' });
+  assert.equal(same, b);
+  const whole = t.reviews.decline('c1', PLAN, 'command');
+  await Promise.all([a, b, whole]);
+  assert.deepEqual(order, ['start', 'end', 'start', 'end']);
+  assert.equal(await whole, null, 'nothing left for it');
+  assert.equal(t.vault.textOf(PLAN), L('a', 'b', 'c', ''));
+});
+
+// ── change-sets 2.3: edited notes and Overwrite ──
+
+const CHECKED = L('# Plan', 'Status: final (checked)', 'Goal', '');
+
+test('change-sets 2.3: an edit elsewhere is not edited, an edited line is, a later reply\'s change is not', async () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.vault.setText(PLAN, OWNER);
+  assert.deepEqual(await t.reviews.editedNotes('c1'), []);
+  t.vault.setText(PLAN, CHECKED);
+  assert.deepEqual(await t.reviews.editedNotes('c1'), [PLAN]);
+  assert.deepEqual(await t.reviews.editedNotes('c1', { turn: 't1' }), [PLAN]);
+  assert.deepEqual(await t.reviews.editedNotes('c1', { path: LOG }), []);
+
+  const later = replies();
+  later.say('t1', PLAN, FINAL);
+  later.say('t2', PLAN, L('# Plan', 'Status: done', 'Goal', ''));
+  assert.deepEqual(await later.reviews.editedNotes('c1', { turn: 't1' }), []);
+  assert.deepEqual(later.vault.writes, [], 'the check writes nothing');
+});
+
+test('change-sets 2.3: an edit between two replies on the declined line asks; Keep keeps it as the user\'s, Overwrite takes it back', async () => {
+  const between = () => {
+    const t = replies();
+    t.say('t1', PLAN, FINAL);
+    t.vault.setText(PLAN, CHECKED);
+    t.say('t2', PLAN, L('# Plan', 'Status: final (checked)', 'Goal', 'Owner: Kim', ''));
+    return t;
+  };
+  const keep = between();
+  assert.deepEqual(await keep.reviews.editedNotes('c1', { turn: 't1' }), [PLAN]);
+  const [kept] = await keep.reviews.declineReply('c1', 't1', 'button');
+  assert.deepEqual([kept.kept, kept.keptLater, kept.overwritten], [1, 0, 0]);
+  assert.equal(keep.vault.textOf(PLAN), L('# Plan', 'Status: final (checked)', 'Goal', 'Owner: Kim', ''));
+
+  const over = between();
+  const [overwritten] = await over.reviews.declineReply('c1', 't1', 'button', { overwrite: true });
+  assert.deepEqual([overwritten.kept, overwritten.keptLater, overwritten.overwritten], [0, 0, 1]);
+  assert.equal(over.vault.textOf(PLAN), L('# Plan', 'Status: draft', 'Goal', 'Owner: Kim', ''));
+  await over.reviews.declineReply('c1', 't2', 'button');
+  assert.equal(over.vault.textOf(PLAN), DRAFT, 'the later part was rebased');
+});
+
+test('change-sets 2.3: Overwrite puts the edited line back and keeps the user\'s line elsewhere', async () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.vault.setText(PLAN, L('# Plan', 'Status: final (checked)', 'Goal', 'Owner: Kim', ''));
+  const outcome = await t.reviews.decline('c1', PLAN, 'button', { overwrite: true });
+  assert.equal(outcome.overwritten, 1);
+  assert.equal(t.vault.textOf(PLAN), L('# Plan', 'Status: draft', 'Goal', 'Owner: Kim', ''));
+});
+
+test('change-sets 2.3: Overwrite never replaces a later reply\'s colliding line', async () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.say('t2', PLAN, L('# Plan', 'Status: done', 'Goal', ''));
+  t.vault.setText(PLAN, L('# Plan', 'Status: done', 'Goal (mine)', ''));
+  const [outcome] = await t.reviews.declineReply('c1', 't1', 'button', { overwrite: true });
+  assert.deepEqual([outcome.keptLater, outcome.overwritten], [1, 0]);
+  assert.equal(t.vault.textOf(PLAN), L('# Plan', 'Status: done', 'Goal (mine)', ''));
+});
+
+test('change-sets 2.3: a created note the user edited: Keep refuses and keeps the review, Overwrite trashes it', async () => {
+  const t = replies({ [PLAN]: DRAFT });
+  t.say('t1', IDEAS, 'ideas\n');
+  t.vault.setText(IDEAS, 'ideas, typed\n');
+  assert.deepEqual(await t.reviews.editedNotes('c1'), [IDEAS]);
+  const refused = await t.reviews.decline('c1', IDEAS, 'button');
+  assert.equal(refused.reason, 'note-edited');
+  assert.equal(t.reviews.list('c1').length, 1);
+  const trashed = await t.reviews.decline('c1', IDEAS, 'button', { overwrite: true });
+  assert.equal(trashed.how, 'trashed');
+  assert.equal(t.vault.stat(IDEAS), null);
+  assert.equal(t.reviews.list('c1').length, 0);
+});
+
+test('change-sets 2.3: a keystroke between the read and the trash refuses as note-edited', async () => {
+  const t = replies({ [PLAN]: DRAFT });
+  t.say('t1', IDEAS, 'ideas\n');
+  const read = t.vault.readFresh.bind(t.vault);
+  t.vault.readFresh = async (path) => {
+    const text = await read(path);
+    t.vault.setText(path, `${text}typed just now\n`);
+    return text;
+  };
+  const outcome = await t.reviews.decline('c1', IDEAS, 'button', { overwrite: true });
+  assert.deepEqual([outcome.type, outcome.reason], ['refused', 'note-edited']);
+  assert.ok(t.vault.stat(IDEAS));
+});
+
+// ── change-sets 2.5: log points ──
+
+test('change-sets 2.5: reply accept and decline, overwrite, check and turn-only lines; never note text', async () => {
+  const t = replies();
+  const secret = 'Status: final (checked)';
+  const info = () => t.entries.filter((e) => e.level === 'info').map((e) => e.text);
+  const fromVaultTools = (text) => t.entries.filter((e) => e.text === text).every((e) => e.source === 'vault-tools');
+  t.say('t1', PLAN, FINAL);
+  t.say('t1', LOG, 'LOG\n');
+  t.say('t2', PLAN, L('# Plan', 'Status: final', 'Goals', ''));
+  t.reviews.acceptReply('c1', 't2', 'button');
+  assert.ok(info().includes('Review accepted by reply: VT/Plan.md (1 changes), turn only'));
+  assert.ok(info().includes('Reply accepted by button: 1 note (1 changes)'));
+
+  t.vault.setText(PLAN, L('# Plan', secret, 'Goals', ''));
+  t.entries.length = 0;
+  const edited = await t.reviews.editedNotes('c1', { turn: 't1' });
+  assert.deepEqual(edited, [PLAN]);
+  const check = t.entries.filter((e) => e.level === 'debug' && e.text.startsWith('Edited-note check:'));
+  assert.equal(check.length, 1);
+  assert.match(check[0].text, /^Edited-note check: 2 notes checked, 1 edited \(\d+ ms\)$/);
+  await t.reviews.declineReply('c1', 't1', 'button', { overwrite: true });
+  assert.ok(info().includes('Review declined by reply: VT/Plan.md (1 changes reverted), turn only'), info().join('\n'));
+  assert.ok(info().includes('Decline overwrites user edits: 1 note'));
+  assert.ok(info().includes('Reply declined by button: 2 notes (2 reverted, 0 trashed, 0 kept your edits, 1 overwritten, 0 refused)'));
+  assert.ok(fromVaultTools('Decline overwrites user edits: 1 note'));
+  assert.ok(t.entries.every((e) => !e.text.includes(secret) && !e.text.includes('Status:')), 'no note text');
+});
+
+test('change-sets 2.5: a reply accept of two notes and a refused note in a reply decline; an overwrite of one note logs itself', async () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.say('t1', LOG, 'LOG\n');
+  t.reviews.acceptReply('c1', 't1', 'button');
+  assert.ok(t.lines('info').includes('Reply accepted by button: 2 notes (2 changes)'));
+
+  const refused = replies({ [PLAN]: DRAFT });
+  refused.say('t1', IDEAS, 'ideas\n');
+  refused.vault.setText(IDEAS, 'ideas typed\n');
+  await refused.reviews.declineReply('c1', 't1', 'button');
+  assert.ok(refused.lines('info').includes('Reply declined by button: 1 note (0 reverted, 0 trashed, 0 kept your edits, 0 overwritten, 1 refused)'));
+  assert.ok(!refused.lines('info').some((l) => l.startsWith('Decline overwrites')));
+  await refused.reviews.decline('c1', IDEAS, 'button', { overwrite: true });
+  assert.ok(refused.lines('info').includes('Decline overwrites user edits: 1 note'));
+});
+
+test('change-sets 2.2: a user line next to a later reply\'s insertion does not duplicate the line an earlier reply removed', async () => {
+  const t = replies({ [PLAN]: L('l2', 'l3', 'l4', 'l5', 'l6') });
+  t.say('t1', PLAN, L('l2', 'l3', 'l5', 'l6'));
+  t.say('t2', PLAN, L('l2', 'l3', 'l5', 'new', 'l6'));
+  t.say('t3', PLAN, L('l2', 'l3', 'more', 'l5', 'new', 'l6'));
+  t.vault.setText(PLAN, L('l2', 'mine', 'more', 'l5', 'new', 'l6'));
+  for (const turn of ['t1', 't3', 't2']) await t.reviews.declineReply('c1', turn, 'button', { overwrite: true });
+  const lines = t.vault.textOf(PLAN).split('\n');
+  assert.equal(new Set(lines).size, lines.length, lines.join());
+});
+
+// ── change-sets 4.3 (VERIFY-1): Overwrite leaves no agent line, with the user's edits between replies ──
+
+/** Plays a script of agent writes (`[turn, before, after]`) and user edits (`['user', text]`) on PLAN. */
+function scripted(script, base = L('a', 'b', 'c', 'd', 'e', '')) {
+  const t = setup({ notes: { [PLAN]: base } });
+  for (const step of script) {
+    if (step[0] === 'user') {
+      t.vault.setText(PLAN, L(...step[1], ''));
+      continue;
+    }
+    const [turn, before, after] = step;
+    t.vault.setText(PLAN, L(...after, ''));
+    t.write(PLAN, { before: L(...before, ''), after: L(...after, ''), turn });
+  }
+  return t;
+}
+
+const agentLines = (text) => text.split('\n').filter((line) => /^t\d/.test(line));
+
+test('change-sets 4.3: a whole-note Overwrite does not take a gap edit for a later reply\'s', async () => {
+  const t = scripted([
+    ['user', ['b', 'c', 'd', 'e']],
+    ['t1', ['b', 'c', 'd', 'e'], ['b', 'c']],
+    ['user', ['b']],
+    ['t2', ['b'], ['t2a', 't2b']],
+    ['user', ['t2a', 'u1']],
+    ['t3', ['t2a', 'u1'], ['t2a', 't3a']],
+  ]);
+  const outcome = await t.reviews.decline('c1', PLAN, 'button', { overwrite: true });
+  assert.equal(outcome.how, 'reverted');
+  assert.deepEqual(agentLines(t.vault.textOf(PLAN)), []);
+  assert.equal(t.vault.textOf(PLAN), L('b', 'c', 'd', 'e', ''), 'the text before the first reply');
+});
+
+test('change-sets 4.3: replies declined one by one with Overwrite leave no later reply\'s line', async () => {
+  const t = scripted([
+    ['user', ['a', 'b', 'd', 'e']],
+    ['t1', ['a', 'b', 'd', 'e'], ['a', 'b', 't1a', 'd', 'e']],
+    ['user', ['a', 'b', 'u1', 'e', 'u2']],
+    ['t2', ['a', 'b', 'u1', 'e', 'u2'], ['a', 'b', 't2a', 't2b', 'u1', 't2c', 'e']],
+    ['user', ['a', 'b', 't2b', 'u1', 't2c']],
+    ['t3', ['a', 'b', 't2b', 'u1', 't2c'], ['a', 'b', 't3a', 't2b', 'u1', 't3b']],
+    ['user', ['b', 't3a', 'u3', 'u1']],
+  ]);
+  for (const turn of ['t1', 't3', 't2']) await t.reviews.declineReply('c1', turn, 'button', { overwrite: true });
+  assert.deepEqual(agentLines(t.vault.textOf(PLAN)), []);
+  assert.equal(t.reviews.openCount, 0);
+});
+
+test('change-sets 4.3: seeded random runs: Overwrite, reply by reply or for the whole note, leaves no agent line', async () => {
+  let seed = 4242;
+  const rng = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const pick = (n) => Math.floor(rng() * n);
+  let token = 0;
+  const mutate = (lines, who) => {
+    const out = [...lines];
+    for (let k = 1 + pick(4); k > 0; k--) {
+      const kind = pick(3);
+      const at = pick(out.length + 1);
+      if (kind === 0 && out.length > 1) out.splice(Math.min(at, out.length - 1), 1);
+      else if (kind === 1 && out.length > 0) out[Math.min(at, out.length - 1)] = `${who}x${++token}`;
+      else out.splice(at, 0, `${who}x${++token}`);
+    }
+    return out;
+  };
+  for (let run = 0; run < 400; run++) {
+    const script = [];
+    let lines = ['a', 'b', 'c', 'd', 'e'];
+    for (const turn of ['t1', 't2', 't3']) {
+      if (rng() < 0.9) script.push(['user', (lines = mutate(lines, 'u'))]);
+      const after = mutate(lines, turn);
+      script.push([turn, lines, after]);
+      lines = after;
+    }
+    if (rng() < 0.9) script.push(['user', mutate(lines, 'u')]);
+    const order = ['t1', 't2', 't3'].sort(() => rng() - 0.5);
+    const byReply = scripted(script);
+    for (const turn of order) await byReply.reviews.declineReply('c1', turn, 'button', { overwrite: true });
+    const whole = scripted(script);
+    await whole.reviews.decline('c1', PLAN, 'button', { overwrite: true });
+    assert.deepEqual(agentLines(byReply.vault.textOf(PLAN)), [], `run ${run}, order ${order.join()}`);
+    assert.deepEqual(agentLines(whole.vault.textOf(PLAN)), [], `run ${run}, whole note`);
+    assert.equal(byReply.reviews.openCount, 0, `run ${run}`);
+  }
 });
