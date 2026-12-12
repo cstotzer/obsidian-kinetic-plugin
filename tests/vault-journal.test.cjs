@@ -68,3 +68,28 @@ test('changed events after record, with the entry id; unsubscribe stops them', (
   edit('c3');
   assert.deepEqual(later, []);
 });
+
+// ── semantic-tools 1.2: the notes a search by meaning waits for ──────────────
+
+test('recentPaths: distinct paths written within the window, newest first, at most the cap', () => {
+  const { logger } = recordingLogger();
+  let now = 0;
+  const journal = new UndoJournal({ log: logger.forSource('vault-tools'), now: () => now });
+  const write = (id, path, at) => {
+    now = at;
+    journal.record({ id, tool: 'vault_edit_note', path, before: DRAFT, after: FINAL });
+  };
+  const minute = 60_000;
+  write('a', 'Old.md', 0);
+  write('b', 'Twice.md', 25 * minute);
+  write('c', 'Edge.md', 20 * minute);
+  write('d', 'New.md', 29 * minute);
+  write('e', 'Twice.md', 30 * minute);
+  now = 30 * minute;
+  assert.deepEqual(journal.recentPaths(10 * minute), ['Twice.md', 'New.md', 'Edge.md'], 'an entry exactly at the edge counts, an older one does not');
+  assert.deepEqual(journal.recentPaths(10 * minute, 2), ['Twice.md', 'New.md']);
+  for (let i = 0; i < 60; i++) write(`m${i}`, `Many/${i}.md`, 30 * minute);
+  const capped = journal.recentPaths(10 * minute);
+  assert.equal(capped.length, 50);
+  assert.equal(capped[0], 'Many/59.md');
+});

@@ -1289,3 +1289,32 @@ test('Latent announcing its API is logged and reaches the next request; the list
   assert.ok(world.registeredRefs.includes(world.refs['latent:api-ready']));
   await world.finish();
 });
+
+// ── semantic-tools 4.1: the vault search gets the plugin's semantic index ────
+
+async function searchThroughPlugin(latent) {
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { plugin, gate } = createPlugin();
+  plugin.obsidianVault = fakeVault({ notes: { 'Wiki/Page.md': 'some words here\n' } });
+  if (latent) plugin.app.plugins = { plugins: { latent: { api: latent.api } } };
+  await plugin.onload();
+  const search = plugin.vaultTools.tools().find((t) => t.name === 'vault_search_notes');
+  const result = await search.handler({ query: 'words' }, { toolCallId: 'c' });
+  gate.resolve();
+  await settle();
+  await plugin.runtime.shutdown();
+  return result;
+}
+
+test('without Latent a search through the plugin gives the text search\'s result', async () => {
+  assert.deepEqual(await searchThroughPlugin(), { ok: true, text: '[[Wiki/Page]] — "some words here"' });
+});
+
+test('with Latent ready a search through the plugin runs by meaning', async () => {
+  const { createFakeLatent } = require('obsidian-latent/testing');
+  const result = await searchThroughPlugin(createFakeLatent({ notes: { 'Wiki/Page.md': 'some words here\n' } }));
+  assert.equal(result.ok, true);
+  const [first, ...hits] = result.text.split('\n');
+  assert.match(first, /^Search by meaning \(Latent\)\. These are candidates/);
+  assert.ok(hits.some((line) => line.startsWith('[[Wiki/Page]]')), result.text);
+});

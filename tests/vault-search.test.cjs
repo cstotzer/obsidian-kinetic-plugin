@@ -173,7 +173,7 @@ test('search: a root note, a path-only hit and two notes of one name show their 
 
 test('search: the description says each result is a note link from the vault root, with no .md example', () => {
   const { search } = setup();
-  assert.match(search.description, /one note per line as its link from the vault root, e\.g\. `\[\[Projects\/Plan\]\]`/);
+  assert.match(search.description, /one note or section per line as its link from the vault root, e\.g\. `\[\[Projects\/Plan\]\]`/);
   assert.ok(!/\.md/.test(search.description), search.description);
 });
 
@@ -223,4 +223,33 @@ test('kinetic: searching in the folder is refused; with an opened part only that
   const open = setup({ vault: fakeVault({ notes: { 'Projects/Plan.md': 'needle', 'Kinetic/instructions/A.md': 'needle', 'Kinetic/agents/B.md': 'needle' } }), folders: ['Kinetic/instructions'] });
   const result = await open.search.handler({ query: 'needle' }, call);
   assert.deepEqual(result.text.split('\n').map((l) => l.split(' — ')[0]), ['[[Kinetic/instructions/A]]', '[[Projects/Plan]]']);
+});
+
+// ── semantic-tools 1.1: the baseline the search by meaning must keep ─────────
+
+test('baseline: a text search\'s exact result text, with a path hit, excerpts, "… and N more" and the time-limit line', async () => {
+  const notes = { 'A/needle.md': 'x', 'B/one.md': 'a needle\nin two lines', 'B/two.md': 'needle two', 'B/zzz.md': 'needle never read' };
+  const vault = fakeVault({ notes });
+  const { search, clock, ctx, entries } = setup({ vault });
+  assert.equal(ctx.semantic, undefined, 'no semantic index in this context');
+  const read = vault.readNote.bind(vault);
+  vault.readNote = async (path) => {
+    clock.now += 1_500; // the third candidate to read is past the limit
+    return read(path);
+  };
+  const result = await search.handler({ query: 'needle', limit: 2 }, call);
+  assert.deepEqual(result, {
+    ok: true,
+    text: '[[A/needle]]\n[[B/two]] — "needle two"\n… and 1 more (limit 2)\nsearched 3 of 4 notes (time limit)',
+  });
+  assert.deepEqual(entries.filter((e) => e.level === 'debug').map((e) => e.text),
+    ['vault_search_notes: query of 6 characters, tag no, folder no: 2 results, 3 of 4 notes scanned, time limit, 3000 ms']);
+});
+
+test('baseline: a tag-only search\'s exact result text and debug line', async () => {
+  const { search, entries } = setup();
+  const result = await search.handler({ tag: 'project', folder: 'Projects' }, call);
+  assert.deepEqual(result, { ok: true, text: '[[Projects/Base]]\n[[Projects/Plan]]' });
+  assert.deepEqual(entries.filter((e) => e.level === 'debug').map((e) => e.text),
+    ['vault_search_notes: query of 0 characters, tag yes, folder yes: 2 results, 2 of 2 notes scanned, 0 ms']);
 });

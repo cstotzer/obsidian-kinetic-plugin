@@ -1,6 +1,7 @@
 // What a settings tab section gets to work with (ADR 0014). Sections reach
 // plugin services only through this context; they never import main.ts.
 
+import type { SemanticStatus } from '../../core/ports/semantic-index';
 import type { SettingsAccess } from '../../core/settings/store';
 import type { TabSectionInfo } from '../../core/settings/tab-sections';
 import type { RuntimeSettings } from '../../core/runtime/settings';
@@ -55,6 +56,8 @@ export interface SettingsTabContext {
   reconnect(): Promise<RuntimeState>;
   /** "Check again" in signed-out: asks the CLI again, restarting it once if needed. */
   checkSignIn(): Promise<RuntimeState>;
+  /** Latent's status now, for the "Semantic search" line (semantic-tools). */
+  semanticStatus(): SemanticStatus;
   /** The conversation retention limit (conversation-retention, design.md Decision 7). */
   conversations: {
     /** How many conversations a limit of `days` would delete now. */

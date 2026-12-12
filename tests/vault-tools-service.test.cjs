@@ -180,3 +180,31 @@ test('agentFolders(entries): the effective folders as the tools check them, igno
   assert.deepEqual(service.agentFolders(entries).read, ['Archive']);
   assert.deepEqual([service.agentFolders({ name: 'none', read: null, write: null }).read, service.agentFolders({ name: 'none', read: null, write: null }).write], [null, null]);
 });
+
+// ── semantic-tools 1.2: the semantic index and the recent writes in the context ──
+
+test('the shared set and an agent\'s narrowed set read the semantic index getter and the journal live', () => {
+  const { logger } = recordingLogger();
+  let index = null;
+  const contexts = [];
+  class Spy extends VaultTools {
+    build(ctx) {
+      contexts.push(ctx);
+      return super.build(ctx);
+    }
+  }
+  const service = new Spy({
+    port: fakeVault({ notes: { 'Wiki/a.md': 'x' } }),
+    log: logger.forSource('vault-tools'),
+    settings: () => ({ vaultWriteToolsEnabled: true, vaultToolsFolders: [] }),
+    semanticIndex: () => index,
+  });
+  service.tools({ name: 'wiki', read: ['Wiki'], write: null });
+  assert.equal(contexts.length, 2);
+  index = { marker: true };
+  service.journal.record({ id: 'c', tool: 'vault_create_note', path: 'Wiki/b.md', before: null, after: 'y' });
+  for (const ctx of contexts) {
+    assert.equal(ctx.semantic(), index);
+    assert.deepEqual(ctx.recentWrites(), ['Wiki/b.md']);
+  }
+});

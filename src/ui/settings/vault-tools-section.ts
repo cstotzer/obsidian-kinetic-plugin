@@ -1,11 +1,13 @@
 // Settings tab section of vault-tools (design.md of vault-read-tools,
-// Decision 7, and of vault-write-toggle, Decision 2): "Agents can change notes"
+// Decision 7, and of vault-write-toggle, Decision 2): the read-only "Semantic
+// search" status (semantic-tools, D7), "Agents can change notes"
 // and "Allowed folders", and "Writable folders" (writable-folders, ADR 0045). The ignored
 // entries and, when every entry is ignored, a warning show under each field
 // and update while the user types in either; a list saves when its field loses focus.
 // They sit in the field's description, so inside its card (instruction-notes 6.7).
 
 import { Setting } from 'obsidian';
+import type { SemanticStatus } from '../../core/ports/semantic-index';
 import { folderEntries, vaultToolsTabSection } from '../../core/vault-tools/settings';
 import type { EffectiveFolders, WritableFolders } from '../../core/vault-tools/scope';
 import type { SettingsTabSection } from './context';
@@ -39,12 +41,35 @@ export function kineticEntriesText(folders: EffectiveFolders): string | null {
   return `Opens part of the Kinetic folder: ${folders.kinetic.map((f) => `\`${f}\``).join(', ')}. The rest of the vault is unchanged.`;
 }
 
+/** What the "Semantic search" line says for Latent's status (semantic-tools, design.md D7). */
+export function semanticStatusText(status: SemanticStatus, locale?: string): string {
+  const byText = 'Agents search your notes by text.';
+  if (!status.available) {
+    return status.reason === 'failed' ? `Latent could not be reached. ${byText}` : `Latent is not installed or not enabled. ${byText}`;
+  }
+  const untilReady = 'Agents search your notes by text until it is ready.';
+  const n = (value: number) => value.toLocaleString(locale);
+  switch (status.state) {
+    case 'starting': return `Latent is starting. ${untilReady}`;
+    case 'indexing': {
+      const { progress } = status;
+      return `Latent is indexing${progress ? ` (${n(progress.done)} of ${n(progress.total)} notes)` : ''}. ${untilReady}`;
+    }
+    case 'ready':
+      if (status.semantic) return `Latent is ready (${n(status.counts.notes)} notes). Agents search your notes by meaning.`;
+  }
+  return `Latent can't search by meaning right now. ${byText}`;
+}
+
 const linesOf = (text: string) => folderEntries(text.split(/\r?\n/));
 
 export const vaultToolsSettingsSection: SettingsTabSection = {
   info: vaultToolsTabSection,
   render(containerEl, context) {
     const vaultTools = context.store.get('vaultTools');
+
+    // Read when the section renders; reopening the tab refreshes it.
+    new Setting(containerEl).setName('Semantic search').setDesc(semanticStatusText(context.semanticStatus()));
 
     new Setting(containerEl)
       .setName('Agents can change notes')
