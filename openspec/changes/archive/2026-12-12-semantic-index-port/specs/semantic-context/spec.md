@@ -1,0 +1,50 @@
+## ADDED Requirements
+
+### Requirement: Semantic context comes from Latent
+The plugin SHALL reach semantic search, related notes, section reads, a note's links and waiting for written notes only through the Latent plugin's documented in-process API (version 1), and through no other plugin's internals and no MCP endpoint. It SHALL ask Latent for its API each time it needs it instead of keeping an API object, and SHALL check that Latent offers a feature added after version 1.0 before using it.
+
+#### Scenario: Latent is installed and ready
+- **WHEN** Latent is enabled and serves API version 1, and a part of the plugin searches the semantic index
+- **THEN** the search is answered by Latent, with the hits, whether the index is still partial and which search mode ran
+
+#### Scenario: Latent was reloaded since the last call
+- **WHEN** Latent was disabled and enabled again (or updated) after an earlier call, and a part of the plugin searches again
+- **THEN** the search reaches the reloaded Latent and is answered, without restarting Kinetic
+
+#### Scenario: A feature the installed Latent does not offer
+- **WHEN** the installed Latent does not offer waiting for written notes (or a note's links), and a part of the plugin asks for it
+- **THEN** the answer says the feature is not supported, and nothing is sent to Latent
+
+### Requirement: Kinetic works unchanged without Latent
+The plugin SHALL load, start Copilot and run chats and actions the same way whether Latent is installed, disabled, still loading or not ready. It SHALL NOT wait for Latent while it loads, and SHALL NOT show a notice or an error for a missing Latent. A semantic request made while Latent is not available SHALL get an answer that says so, never an error that escapes to the caller.
+
+#### Scenario: Latent is not installed
+- **WHEN** the plugin loads in a vault without Latent
+- **THEN** it finishes loading without waiting, shows no notice about Latent, and a semantic request answers "unavailable"
+
+#### Scenario: Latent is still starting
+- **WHEN** Latent is enabled but has not finished starting, and a part of the plugin searches
+- **THEN** the answer says Latent is not ready and why (for example, starting), and nothing throws
+
+#### Scenario: Latent appears after Kinetic
+- **WHEN** Latent loads after Kinetic and announces its API
+- **THEN** the next semantic request is answered by Latent, without reloading Kinetic
+
+#### Scenario: Latent refuses or fails a call
+- **WHEN** Latent answers a call with one of its errors (not found, excluded, aborted, invalid argument, the model failed, or a code Kinetic does not know)
+- **THEN** the caller gets an answer naming that kind of failure, and the plugin keeps running
+
+### Requirement: The log says whether Latent is there
+The plugin SHALL log at debug level, under the source `semantic-context`, whether Latent is there when the workspace is ready, again each time Latent announces its API (it appeared or reloaded), and when a later check or call finds it gone. It SHALL log each semantic call at debug level with its method, duration and result counts, and a failed call as a warning with its method and Latent's error code. No log line SHALL contain a query, note text, a snippet or a note path.
+
+#### Scenario: Start without Latent
+- **WHEN** the workspace becomes ready in a vault without Latent, with the log level at debug
+- **THEN** the log has one `semantic-context` line saying Latent is not there, and no further line about it until that changes
+
+#### Scenario: Latent appears later
+- **WHEN** Latent announces its API after Kinetic logged that it is not there
+- **THEN** the log has one `semantic-context` line saying Latent was found, with its API version
+
+#### Scenario: A failed call
+- **WHEN** a search fails because Latent's embedding model could not answer
+- **THEN** the log has one `semantic-context` warning with the method and the code `backend-failed`, and the query appears in no log line

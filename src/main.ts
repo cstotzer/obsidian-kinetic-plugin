@@ -76,6 +76,8 @@ import { defaultLogFilePath, resolveLogFilePath } from './adapters/node/log-path
 import { JsonPidFile, pidFilePath } from './adapters/node/pid-file';
 import { NodeProcessTable } from './adapters/node/process-table';
 import { openFolder } from './adapters/electron/shell';
+import { LATENT_READY_EVENT, LatentSemanticIndex } from './adapters/latent/semantic-index';
+import type { SemanticIndex } from './core/ports/semantic-index';
 import { diagnosticsSettingsSection } from './ui/settings/diagnostics-section';
 import { RuntimeManager, type RuntimeManagerOptions } from './core/runtime/manager';
 import { describeRuntimeState, isRuntimeNotRunning, type RuntimeStateChanged } from './core/runtime/state';
@@ -167,6 +169,8 @@ export default class CopilotPlugin extends Plugin {
   private noteNameIndex?: NoteNameIndex;
   private notePickerInstance?: NotePicker;
   private obsidianActiveNote?: ObsidianActiveNote;
+  /** Latent's semantic index (semantic-context, ADR 0048); null before onload(). Consumers filter what it returns by their read scope. */
+  semanticIndex: SemanticIndex | null = null;
   availableModels: CatalogModel[] = [];
   /** The catalog load in flight, if any (see `fetchModels`). */
   private catalogLoading?: Promise<void>;
@@ -478,6 +482,11 @@ export default class CopilotPlugin extends Plugin {
     const skills = this.skills;
     this.settingsStore.subscribe('kineticFolder', () => skills.reload({ kind: 'kinetic folder' }));
     this.app.workspace.onLayoutReady(() => skills.reload({ kind: 'load' }));
+    // Latent's semantic index (semantic-context): nothing waits on it. Looked for once the layout is ready, and again when Latent announces its API (it appeared or reloaded).
+    const semanticIndex = new LatentSemanticIndex({ app: this.app, log: this.logger.forSource('semantic-context') });
+    this.semanticIndex = semanticIndex;
+    this.app.workspace.onLayoutReady(() => semanticIndex.check());
+    this.registerEvent(this.app.workspace.on(LATENT_READY_EVENT as 'quit', () => semanticIndex.check({ announced: true })));
     // A note created, deleted or renamed changes which names are unique: the next label lookup rebuilds the index (note-link-display, Decision 3).
     for (const event of ['create', 'delete', 'rename'] as const) {
       this.registerEvent(this.app.vault.on(event as 'rename', (file?: TAbstractFile, oldPath?: string) => {

@@ -1,6 +1,6 @@
 {
   "name": "kinetic-plugin",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Run GitHub Copilot agents in your vault: chat with your notes, let agents read and edit them, and review each change they make.",
   "main": "main.js",
   "scripts": {
@@ -25,6 +25,7 @@
     "@codemirror/view": "6.43.13",
     "@microsoft/copilot-sdk": "2.0.6",
     "node-diff3": "4.0.0",
+    "obsidian-latent": "file:vendor/obsidian-latent-0.17.1.tgz",
     "rotating-file-stream": "3.2.10"
   },
   "devDependencies": {
