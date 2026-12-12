@@ -539,7 +539,7 @@ export class ReviewSet {
       case 'declined':
         // A created note is gone, with every reply's changes to it.
         if (outcome.how === 'trashed') this.close(review);
-        log.info(`Review declined by ${trigger}: ${path} (${outcome.how === 'trashed' ? 'moved to trash' : `${outcome.reverted} changes reverted`})${turn === undefined ? '' : ', turn only'}`);
+        log.info(`Review declined by ${trigger}: ${path} (${outcome.how === 'trashed' ? 'moved to trash' : `${outcome.reverted + outcome.overwritten} changes reverted`})${turn === undefined ? '' : ', turn only'}`);
         if (outcome.kept > 0) log.info(`Decline kept user-edited changes: ${path} (${outcome.kept})`);
         try {
           this.options.onDeclined?.(review.conversationId, outcome);

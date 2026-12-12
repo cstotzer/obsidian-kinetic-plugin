@@ -641,3 +641,49 @@ test('change-sets 2.3: a keystroke between the read and the trash refuses as not
   assert.deepEqual([outcome.type, outcome.reason], ['refused', 'note-edited']);
   assert.ok(t.vault.stat(IDEAS));
 });
+
+// ── change-sets 2.5: log points ──
+
+test('change-sets 2.5: reply accept and decline, overwrite, check and turn-only lines; never note text', async () => {
+  const t = replies();
+  const secret = 'Status: final (checked)';
+  const info = () => t.entries.filter((e) => e.level === 'info').map((e) => e.text);
+  const fromVaultTools = (text) => t.entries.filter((e) => e.text === text).every((e) => e.source === 'vault-tools');
+  t.say('t1', PLAN, FINAL);
+  t.say('t1', LOG, 'LOG\n');
+  t.say('t2', PLAN, L('# Plan', 'Status: final', 'Goals', ''));
+  t.reviews.acceptReply('c1', 't2', 'button');
+  assert.ok(info().includes('Review accepted by reply: VT/Plan.md (1 changes), turn only'));
+  assert.ok(info().includes('Reply accepted by button: 1 note (1 changes)'));
+
+  t.vault.setText(PLAN, L('# Plan', secret, 'Goals', ''));
+  t.entries.length = 0;
+  const edited = await t.reviews.editedNotes('c1', { turn: 't1' });
+  assert.deepEqual(edited, [PLAN]);
+  const check = t.entries.filter((e) => e.level === 'debug' && e.text.startsWith('Edited-note check:'));
+  assert.equal(check.length, 1);
+  assert.match(check[0].text, /^Edited-note check: 2 notes checked, 1 edited \(\d+ ms\)$/);
+  await t.reviews.declineReply('c1', 't1', 'button', { overwrite: true });
+  assert.ok(info().includes('Review declined by reply: VT/Plan.md (1 changes reverted), turn only'), info().join('\n'));
+  assert.ok(info().includes('Decline overwrites user edits: 1 note'));
+  assert.ok(info().includes('Reply declined by button: 2 notes (2 reverted, 0 trashed, 0 kept your edits, 1 overwritten, 0 refused)'));
+  assert.ok(fromVaultTools('Decline overwrites user edits: 1 note'));
+  assert.ok(t.entries.every((e) => !e.text.includes(secret) && !e.text.includes('Status:')), 'no note text');
+});
+
+test('change-sets 2.5: a reply accept of two notes and a refused note in a reply decline; an overwrite of one note logs itself', async () => {
+  const t = replies();
+  t.say('t1', PLAN, FINAL);
+  t.say('t1', LOG, 'LOG\n');
+  t.reviews.acceptReply('c1', 't1', 'button');
+  assert.ok(t.lines('info').includes('Reply accepted by button: 2 notes (2 changes)'));
+
+  const refused = replies({ [PLAN]: DRAFT });
+  refused.say('t1', IDEAS, 'ideas\n');
+  refused.vault.setText(IDEAS, 'ideas typed\n');
+  await refused.reviews.declineReply('c1', 't1', 'button');
+  assert.ok(refused.lines('info').includes('Reply declined by button: 1 note (0 reverted, 0 trashed, 0 kept your edits, 0 overwritten, 1 refused)'));
+  assert.ok(!refused.lines('info').some((l) => l.startsWith('Decline overwrites')));
+  await refused.reviews.decline('c1', IDEAS, 'button', { overwrite: true });
+  assert.ok(refused.lines('info').includes('Decline overwrites user edits: 1 note'));
+});
