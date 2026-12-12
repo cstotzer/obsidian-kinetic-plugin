@@ -74,3 +74,22 @@ test('log lines name the conversation and path, never the block text', () => {
   assert.ok(!text.includes('declined your changes'));
   assert.deepEqual(entries.map((e) => e.text.split(' {')[0]), ['Declined notes queued', 'Declined notes sent']);
 });
+
+// change-sets D6: a reply's decline queues one line per note; what the user's edits kept or lost.
+test('a reply decline of two notes queues two lines in decline order; an overwritten note says no change stayed', async () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const { logger } = recordingLogger();
+  const vault = fakeVault({ notes: { 'A.md': 'status: final (mine)\n', 'B.md': 'agent b\n' } });
+  const tools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: true, vaultToolsFolders: [] }), now: () => 0, yieldNow: async () => {} });
+  const write = (id, path, before, after) => {
+    tools.reviews.bind(id, 'conv', 't1');
+    tools.reviews.add({ id, tool: 'vault_edit_note', path, before, after, at: Number(id) });
+  };
+  write('1', 'A.md', 'status: draft\n', 'status: final\n');
+  write('2', 'B.md', 'b\n', 'agent b\n');
+  await tools.reviews.declineReply('conv', 't1', 'button', { overwrite: true });
+  const [, a, b] = tools.declinedNotes.take('conv').split('\n');
+  assert.equal(a, '- The user declined your changes to [[A]]. The note is back to its text from before your edits. Read it again before you rely on it.');
+  assert.match(b, /\[\[B\]\]/);
+});
