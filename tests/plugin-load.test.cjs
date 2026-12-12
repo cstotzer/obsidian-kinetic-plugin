@@ -1185,7 +1185,7 @@ test('agent notes: the registry loads at layout ready, the host gives the valid 
   Object.defineProperty(plugin, 'vaultPort', { value: vault });
   await plugin.onload();
   assert.deepEqual(plugin.agents.snapshot().all, [], 'nothing before layout ready');
-  assert.equal(registered.layoutReady.length, 2, 'the agent notes and the skill notes');
+  assert.equal(registered.layoutReady.length, 3, 'the agent notes, the skill notes and the Latent check');
   assert.ok(watchers.some(({ filter }) => filter('Kinetic/agents/X.md') && !filter('AGENTS.md')), 'a subscriber for the agents folder');
   assert.ok(watchers.some(({ filter }) => filter('Kinetic/skills/X.md') && !filter('AGENTS.md')), 'a subscriber for the skills folder');
 
@@ -1242,4 +1242,50 @@ test('agent notes: unload disposes the registry', async () => {
   plugin.onunload();
   assert.ok(stops.length >= 1);
   gate.resolve();
+});
+
+// ── semantic-context: the Latent adapter is wired, nothing waits on Latent (semantic-index-port 3.2) ──
+
+async function loadedForLatent() {
+  const world = createPlugin();
+  const { plugin } = world;
+  const handlers = {};
+  const refs = {};
+  plugin.app.workspace.on = (name, callback) => { handlers[name] = callback; return (refs[name] = { name }); };
+  const registeredRefs = [];
+  plugin.registerEvent = (ref) => { registeredRefs.push(ref); };
+  await plugin.onload();
+  // onload attaches its own file sink and applies the stored level (info): record after it, at debug.
+  const entries = [];
+  plugin.logger.setFileSink({ write: (r) => entries.push({ level: r.level, source: r.source, text: r.line.split('] ').slice(1).join('] ') }), flush: async () => {}, close: async () => {} });
+  plugin.logger.setLevel('debug');
+  const latentLines = () => entries.filter((e) => e.source === 'semantic-context');
+  const finish = async () => { world.gate.resolve(); await settle(); await plugin.runtime.shutdown(); };
+  return { ...world, handlers, refs, registeredRefs, latentLines, finish };
+}
+
+test('without Latent the plugin loads, logs nothing about it before the layout is ready, then that it is not there', async () => {
+  const world = await loadedForLatent();
+  assert.deepEqual(world.latentLines(), []);
+  for (const callback of world.registered.layoutReady) callback();
+  await settle();
+  assert.deepEqual(world.latentLines().map((e) => [e.level, e.text]), [['debug', 'Latent not there {"reason":"absent"}']]);
+  assert.deepEqual(notices.filter((n) => /latent/i.test(n)), []);
+  assert.deepEqual(await world.plugin.semanticIndex.search('anything'), { ok: false, reason: 'unavailable' });
+  await world.finish();
+});
+
+test('Latent announcing its API is logged and reaches the next request; the listener is registered for unload', async () => {
+  const world = await loadedForLatent();
+  for (const callback of world.registered.layoutReady) callback();
+  const { createFakeLatent } = require('obsidian-latent/testing');
+  const fake = createFakeLatent({ notes: { 'Wiki/Page.md': '# Page\n\nwords\n' } });
+  world.plugin.app.plugins = { plugins: { latent: { api: fake.api } } };
+  world.handlers['latent:api-ready']();
+  const last = world.latentLines().at(-1);
+  assert.equal(last.text, 'Latent found {"apiVersion":"1.0.0","state":"ready","semantic":true}');
+  assert.equal((await world.plugin.semanticIndex.search('words')).ok, true);
+  // Obsidian removes what registerEvent got when the plugin unloads.
+  assert.ok(world.registeredRefs.includes(world.refs['latent:api-ready']));
+  await world.finish();
 });
