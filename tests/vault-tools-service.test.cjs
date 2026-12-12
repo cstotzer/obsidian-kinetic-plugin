@@ -208,3 +208,17 @@ test('the shared set and an agent\'s narrowed set read the semantic index getter
     assert.deepEqual(ctx.recentWrites(), ['Wiki/b.md']);
   }
 });
+
+// ── search scopes (agent-search-scopes 1.3) ──────────────────────────────────
+
+test('tools(agent): an agent with only search scopes gets an own set; "Chat" and agents with neither get the shared set', () => {
+  const { service } = agentService();
+  const shared = service.tools();
+  const scopedAgent = { name: 'curator', read: null, write: null, search: ['wiki pages'] };
+  const own = service.tools(scopedAgent);
+  own.forEach((tool, i) => assert.notEqual(tool, shared[i], tool.name));
+  assert.deepEqual(own.map((t) => t.name), shared.map((t) => t.name));
+  for (const agent of [undefined, { name: 'plain', read: null, write: null }, { name: 'none', read: null, write: null, search: null }, { name: 'empty', read: [], write: [], search: [] }]) {
+    service.tools(agent).forEach((tool, i) => assert.equal(tool, shared[i], `${agent?.name}`));
+  }
+});

@@ -48,6 +48,7 @@ export type NoteEvaluation =
       /** The note's Kinetic fields: for the plugin, never part of the definition Copilot gets. */
       folders: AgentFolderLists;
       skills: string[] | null;
+      search: string[] | null;
       /** Tool names the map dropped, as typed. */
       dropped: string[];
       warnings: AgentNoteWarning[];
@@ -61,6 +62,8 @@ export interface ValidAgentNote {
   folders: AgentFolderLists;
   /** `kinetic-skills`; null: all skills. */
   skills: string[] | null;
+  /** `kinetic-search`; null: no search scopes. */
+  search: string[] | null;
   dropped: string[];
   warnings: AgentNoteWarning[];
 }
@@ -107,6 +110,7 @@ export function evaluateAgentNote(path: string, parsed: ParsedAgentNote, builtin
     },
     folders: parsed.folders,
     skills: parsed.skills,
+    search: parsed.search,
     dropped: mapped.dropped,
     warnings: parsed.warnings,
   };
@@ -148,7 +152,7 @@ export function resolveAgents(evaluations: readonly NoteEvaluation[]): { all: Re
       continue;
     }
     holders.set(name, note.path);
-    all.push({ status: 'valid', path: note.path, title: note.title, definition: note.definition, folders: note.folders, skills: note.skills, dropped: note.dropped, warnings: note.warnings });
+    all.push({ status: 'valid', path: note.path, title: note.title, definition: note.definition, folders: note.folders, skills: note.skills, search: note.search, dropped: note.dropped, warnings: note.warnings });
   }
   return {
     all,

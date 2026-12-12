@@ -347,3 +347,60 @@ test('readSection, links and settle log counts, never a path', async () => {
   assert.deepEqual(counts(), { method: 'settle', paths: 2, pending: 1 });
   assert.ok(lines().every((l) => !l.includes('Wiki') && !l.includes('Lakehouse') && !l.includes('Data Mesh')), lines().join('\n'));
 });
+
+// ── search scopes (agent-search-scopes 2.2) ──
+
+const SCOPES = [
+  { name: 'wiki pages', where: { folder: 'Wiki' } },
+  { name: 'drafts', where: { folder: '' } },
+];
+
+test('scopes: the user\'s scopes by name and usability, in Latent\'s order', async () => {
+  const { index } = setup(fakeLatent({ scopes: SCOPES }));
+  assert.deepEqual(await index.scopes(), { ok: true, value: [{ name: 'wiki pages', usable: true }, { name: 'drafts', usable: false }] });
+});
+
+test('scope: a search and related pass it to Latent, which narrows to it', async () => {
+  const spy = without(fakeLatent({ scopes: [{ name: 'warehouse only', where: { folder: 'Wiki' } }] }));
+  const { index } = setup({ api: spy.api });
+  const found = await index.search(QUERY, { scope: 'warehouse only' });
+  assert.equal(found.ok, true);
+  assert.equal(spy.calls[0][1].scope, 'warehouse only');
+  await index.related({ path: 'Wiki/Lakehouse.md' }, { scope: 'warehouse only' });
+  assert.equal(spy.calls[1][1].scope, 'warehouse only');
+  await index.search(QUERY);
+  assert.equal('scope' in spy.calls[2][1], false);
+});
+
+test('a Latent without search scopes: "unsupported" for scopes and a scoped search or related, and nothing is sent', async () => {
+  const spy = without(fakeLatent({ scopes: SCOPES }), 'scopes');
+  const { index, last } = setup({ api: spy.api });
+  const no = { ok: false, reason: 'unsupported' };
+  assert.deepEqual(await index.scopes(), no);
+  assert.deepEqual(parsed(last()).fields, { method: 'scopes', reason: 'unsupported' });
+  assert.deepEqual(await index.search(QUERY, { scope: 'wiki pages' }), no);
+  assert.deepEqual(await index.related({ path: 'Wiki/Lakehouse.md' }, { scope: 'wiki pages' }), no);
+  assert.equal(spy.calls.length, 0);
+});
+
+test('scopes: without Latent the answer says unavailable and nothing throws', async () => {
+  const { index } = setup();
+  assert.deepEqual(await index.scopes(), { ok: false, reason: 'unavailable' });
+});
+
+test('scope: one Latent does not have is rejected as an invalid argument', async () => {
+  const { index } = setup(fakeLatent({ scopes: SCOPES }));
+  const result = await index.search(QUERY, { scope: 'nope' });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'invalid');
+});
+
+test('log: scopes and a scoped search give counts only, never a scope\'s name', async () => {
+  const { index, lines, entries } = setup(fakeLatent({ scopes: SCOPES }));
+  await index.scopes();
+  await index.search(QUERY, { scope: 'wiki pages' });
+  const calls = entries.map(parsed).filter((e) => e.message === 'Latent call');
+  assert.deepEqual([calls[0].fields.method, calls[0].fields.scopes, calls[0].fields.usable, typeof calls[0].fields.ms], ['scopes', 2, 1, 'number']);
+  assert.deepEqual([calls[1].fields.method, calls[1].fields.scope], ['search', true]);
+  assert.doesNotMatch(lines().join('\n'), /wiki pages|drafts/);
+});

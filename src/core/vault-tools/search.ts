@@ -8,10 +8,11 @@
 import { noteLink } from '../notes/note-identity';
 import type { PluginTool, PluginToolResult } from '../ports/copilot-runtime';
 import { argsObject, checkScoped, failed, scopeOf, type VaultToolContext } from './context';
-import { invalidArguments, readFailed } from './results';
+import { invalidArguments, readFailed, refused, type ToolFailure } from './results';
 import { checkPath, isWithin } from './scope';
 import { SEARCH_NOTES } from './search-name';
-import { chooseSearch, searchByMeaning, textReasonLine, type TextReason } from './semantic-search';
+import { checkScope, pickScope, type PickedScope, type ScopeNotApplied } from './search-scopes';
+import { chooseSearch, searchByMeaning, textReasonLine, textReasonWhy, type IndexingProgress, type TextReason } from './semantic-search';
 
 export { SEARCH_NOTES };
 
@@ -31,6 +32,17 @@ const DESCRIPTION =
   + 'Treat results as candidates: read a note before you rely on it, and if none answers the question, say the answer is not in the user\'s notes. '
   + 'Use vault_read_note with the link to read a result.';
 const QUERY_DESCRIPTION = 'What to find: a question or words. Matched by meaning when semantic search is available, else in note paths and content.';
+
+/** The sentence the description gains for an agent with search scopes. */
+const SCOPED_DESCRIPTION = 'This agent searches inside its search scopes; a scope only narrows the notes you may read.';
+
+const named = (names: readonly string[]): string => names.map((name) => `\`${name}\``).join(', ');
+
+/** The `scope` parameter; no `required`: a schema rejection would not list the scopes, the refusal does. */
+function scopeParameter(list: readonly string[]) {
+  const choice = list.length === 1 ? `Default: ${named(list)}.` : `Required: one of ${named(list)}.`;
+  return { type: 'string', enum: [...list], description: `The search scope to search in. ${choice}` };
+}
 
 interface Hit {
   path: string;
@@ -56,9 +68,11 @@ function hasTag(tags: readonly string[], wanted: string): boolean {
 }
 
 export function searchNotesTool(ctx: VaultToolContext): PluginTool {
+  // The selected agent's search scopes; null for "Chat" and agents without any (agent-search-scopes).
+  const scopes = ctx.agent?.search?.length ? ctx.agent.search : null;
   return {
     name: SEARCH_NOTES,
-    description: DESCRIPTION,
+    description: scopes ? `${DESCRIPTION} ${SCOPED_DESCRIPTION}` : DESCRIPTION,
     access: 'read',
     parameters: {
       type: 'object',
@@ -67,14 +81,74 @@ export function searchNotesTool(ctx: VaultToolContext): PluginTool {
         tag: { type: 'string', description: 'A tag, with or without `#`; nested tags match too (`#project` finds `#project/alpha`).' },
         folder: { type: 'string', description: 'Search only this vault folder and below.' },
         limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: `Most results to return. Default: ${DEFAULT_LIMIT}.` },
+        ...(scopes ? { scope: scopeParameter(scopes) } : {}),
       },
       additionalProperties: false,
     },
-    handler: (args) => searchNotes(ctx, args),
+    handler: (args) => searchNotes(ctx, scopes, args),
   };
 }
 
-async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<PluginToolResult> {
+/** A refused scope: the refusal names only the agent's scopes; the log line names none. */
+function scopeRefusal(ctx: VaultToolContext, kind: string, count: number, result: ToolFailure): ToolFailure {
+  ctx.log.debug(`${SEARCH_NOTES}: scope refused (${kind}), ${count} scopes`);
+  return result;
+}
+
+function refusePicked(ctx: VaultToolContext, list: readonly string[], refusal: 'missing' | 'not listed' | 'invalid', arg: unknown): ToolFailure {
+  const result = refusal === 'invalid'
+    ? invalidArguments('scope must be a text.')
+    : refusal === 'missing'
+      ? refused('scope missing', `this agent has several search scopes and the call named none; call again with \`scope\` set to one of: ${named(list)}`)
+      : refused('scope not listed', `\`${String(arg).trim()}\` is not one of this agent's search scopes; use one of: ${named(list)}`);
+  return scopeRefusal(ctx, refusal, list.length, result);
+}
+
+function refuseUnusable(ctx: VaultToolContext, list: readonly string[], name: string, checked: { refusal: 'unknown' | 'unusable'; usable: string[] }): ToolFailure {
+  const message = checked.usable.length > 0
+    ? `Latent has no usable search scope \`${name}\`; tell the user to check it in Latent's settings. This agent's usable scopes: ${named(checked.usable)}`
+    : `Latent has no usable search scope \`${name}\`, and this agent has no other; tell the user to check its search scopes in Latent's settings`;
+  return scopeRefusal(ctx, checked.refusal, list.length, refused('scope unusable', message));
+}
+
+/**
+ * Whether Latent can run the picked scope (design.md D3, steps 2 to 4): the reason it is not applied, a refusal
+ * when Latent lacks or cannot use it, or neither. Asks Latent for its scopes on every call with a query.
+ */
+async function resolveScope(
+  ctx: VaultToolContext,
+  list: readonly string[],
+  picked: Extract<PickedScope, { ok: true }>,
+  query: string,
+): Promise<{ notApplied: ScopeNotApplied | null } | { refused: ToolFailure }> {
+  if (query === '' || picked.name === null) return { notApplied: 'no query' };
+  const index = ctx.semantic?.() ?? null;
+  const status = index?.status() ?? null;
+  if (!index || !status?.available) return { notApplied: status?.available === false && status.reason === 'failed' ? 'unreachable' : 'not installed' };
+  const listed = await index.scopes();
+  if (!listed.ok) return { notApplied: listed.reason === 'unsupported' ? 'no scopes' : 'scopes failed' };
+  const checked = checkScope(picked.name, list, listed.value);
+  return checked.ok ? { notApplied: null } : { refused: refuseUnusable(ctx, list, picked.name, checked) };
+}
+
+/** The first line of a result whose scope did not apply (design.md D6). */
+function notAppliedLine(reason: ScopeNotApplied, name: string | null, query: string, progress?: IndexingProgress): string {
+  let why: string;
+  switch (reason) {
+    case 'not installed': why = 'Latent is not installed or not turned on.'; break;
+    case 'unreachable': why = textReasonWhy('latent unreachable'); break;
+    case 'no scopes': why = 'this version of Latent has no search scopes.'; break;
+    case 'scopes failed': why = 'Latent could not list its search scopes.'; break;
+    case 'no query': why = 'a search in a scope needs a query.'; break;
+    default: why = textReasonWhy(reason, progress);
+  }
+  const kind = query === '' ? 'Tag search' : 'Text search (all words must appear)';
+  return name === null
+    ? `Search scopes not applied: ${why} ${kind} over every note you may read.`
+    : `Search scope \`${name}\` not applied: ${why} ${kind} over every note you may read, not only the scope.`;
+}
+
+async function searchNotes(ctx: VaultToolContext, scopes: readonly string[] | null, rawArgs: unknown): Promise<PluginToolResult> {
   const started = ctx.now();
   const args = argsObject(rawArgs);
 
@@ -106,16 +180,39 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
     if (!checked.ok) return checked.result;
   }
 
+  // The agent's search scope: refused, or not applied and why, before the search runs (agent-search-scopes).
+  let searchScope: { name: string | null; how: string; notApplied: ScopeNotApplied | null } | null = null;
+  if (scopes) {
+    const picked = pickScope(scopes, args.scope, query !== '');
+    if (!picked.ok) return refusePicked(ctx, scopes, picked.refusal, args.scope);
+    const resolved = await resolveScope(ctx, scopes, picked, query);
+    if ('refused' in resolved) return resolved.refused;
+    searchScope = { name: picked.name, how: picked.how, notApplied: resolved.notApplied };
+  }
+  const scopeNote = (notApplied: ScopeNotApplied | null): string =>
+    searchScope ? `, scope ${notApplied ? `not applied (${notApplied})` : searchScope.how} of ${scopes!.length} scopes` : '';
+
   // Latent's search when it is ready; otherwise, and when it fails, the text search below, with a line saying why.
+  // A scope that cannot be applied takes the text search too: Latent without it would search outside the scope.
   const index = query === '' ? null : ctx.semantic?.() ?? null;
+  const skipLatent = searchScope?.notApplied != null;
   const choice = chooseSearch(index?.status() ?? null, { query, tag });
   let reason: TextReason | null = choice.use === 'text' ? choice.reason : null;
-  if (choice.use === 'latent' && index) {
-    const found = await searchByMeaning(ctx, scope, { index, query, limit, folder, tag, started });
+  // With a scope, Latent's readiness is the reason it was not applied.
+  let notApplied: ScopeNotApplied | null = searchScope ? searchScope.notApplied ?? (choice.use === 'text' ? choice.reason ?? 'not installed' : null) : null;
+  if (choice.use === 'latent' && index && !skipLatent) {
+    const found = await searchByMeaning(ctx, scope, {
+      index, query, limit, folder, tag, started,
+      ...(searchScope?.name ? { scope: searchScope.name, scopeNote: scopeNote(null) } : {}),
+    });
     if ('lines' in found) return { ok: true, text: found.lines.join('\n') };
     reason = 'latent failed';
+    if (searchScope) notApplied = 'latent failed';
   }
-  const reasonLine = reason ? textReasonLine(reason, choice.use === 'text' ? choice.progress : undefined) : null;
+  const progress = choice.use === 'text' ? choice.progress : undefined;
+  const reasonLine = searchScope && notApplied
+    ? notAppliedLine(notApplied, searchScope.name, query, progress)
+    : reason ? textReasonLine(reason, progress) : null;
   // The time limit is the scan's: a wait for Latent before it does not shorten it.
   const scanStarted = ctx.now();
 
@@ -165,8 +262,7 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
   }
 
   const shown = hits.slice(0, limit);
-  const named = (path: string) => noteLink(path);
-  const lines = shown.map((hit) => (hit.excerpt === undefined ? named(hit.path) : `${named(hit.path)} — "${hit.excerpt}"`));
+  const lines = shown.map((hit) => (hit.excerpt === undefined ? noteLink(hit.path) : `${noteLink(hit.path)} — "${hit.excerpt}"`));
   if (lines.length === 0) lines.push('No notes found.');
   if (reasonLine) lines.unshift(reasonLine);
   if (hits.length > shown.length) lines.push(`… and ${hits.length - shown.length} more (limit ${limit})`);
@@ -174,7 +270,7 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
 
   ctx.log.debug(
     `${SEARCH_NOTES}: query of ${query.length} characters, tag ${tag ? 'yes' : 'no'}, folder ${folder ? 'yes' : 'no'}: ${reason ? `text (${reason}): ` : ''}`
-    + `${shown.length} results, ${scanned} of ${total} notes scanned${timedOut ? ', time limit' : ''}, ${ctx.now() - started} ms`,
+    + `${shown.length} results, ${scanned} of ${total} notes scanned${timedOut ? ', time limit' : ''}${scopeNote(notApplied)}, ${ctx.now() - started} ms`,
   );
   return { ok: true, text: lines.join('\n') };
 }

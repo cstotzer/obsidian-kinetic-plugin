@@ -25,6 +25,8 @@ export interface PickableAgent {
   folders?: AgentFolderLists;
   /** A note agent's `kinetic-skills`, null when it gives none; absent for "Chat". Both mean all skills. */
   skills?: string[] | null;
+  /** A note agent's `kinetic-search`, null when it gives none; absent for "Chat". Both mean no search scopes. */
+  search?: string[] | null;
 }
 
 /** The part of the registry's snapshot the selection reads. */
@@ -36,7 +38,7 @@ export function chatAgentEntry(): PickableAgent {
 
 /** "Chat" first, then the valid agents in the registry's order; `infer: false` agents included, invalid notes never. */
 export function pickableAgents(snapshot: Pick<AgentSnapshot, 'valid'>): PickableAgent[] {
-  return [chatAgentEntry(), ...snapshot.valid.map(({ definition, folders, skills }) => ({ name: definition.name, displayName: definition.displayName, definition, folders, skills }))];
+  return [chatAgentEntry(), ...snapshot.valid.map(({ definition, folders, skills, search }) => ({ name: definition.name, displayName: definition.displayName, definition, folders, skills, search }))];
 }
 
 /** The agent the text names: by name or display name, any case; null when none matches. */

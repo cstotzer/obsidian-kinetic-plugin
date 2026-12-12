@@ -31,6 +31,7 @@ import type {
   SemanticLocator,
   SemanticOutcome,
   SemanticRelatedOptions,
+  SemanticScope,
   SemanticSearchOptions,
   SemanticSearchResult,
   SemanticSection,
@@ -94,21 +95,17 @@ export class LatentSemanticIndex implements SemanticIndex {
   }
 
   search(query: string, options: SemanticSearchOptions = {}): Promise<SemanticOutcome<SemanticSearchResult>> {
-    return this.call('search', null, async (api) => {
-      const { limit, level, mode, where, relevance, signal } = options;
-      return searchAnswer(await api.search(query, defined({
-        limit, level, mode, where: filterOf(where), relevance: relevanceFor(api, relevance), signal: signalOf(signal),
-      })));
-    });
+    const { limit, level, mode, where, relevance, scope, signal } = options;
+    return this.call('search', scope === undefined ? null : 'scopes', async (api) => scoped(searchAnswer(await api.search(query, defined({
+      limit, level, mode, where: filterOf(where), relevance: relevanceFor(api, relevance), scope, signal: signalOf(signal),
+    }))), scope));
   }
 
   related(target: SemanticTarget, options: SemanticRelatedOptions = {}): Promise<SemanticOutcome<SemanticSearchResult>> {
-    return this.call('related', null, async (api) => {
-      const { limit, level, where, relevance, signal } = options;
-      return searchAnswer(await api.related(target as RelatedTarget, defined({
-        limit, level, where: filterOf(where), relevance: relevanceFor(api, relevance), signal: signalOf(signal),
-      })));
-    });
+    const { limit, level, where, relevance, scope, signal } = options;
+    return this.call('related', scope === undefined ? null : 'scopes', async (api) => scoped(searchAnswer(await api.related(target as RelatedTarget, defined({
+      limit, level, where: filterOf(where), relevance: relevanceFor(api, relevance), scope, signal: signalOf(signal),
+    }))), scope));
   }
 
   readSection(locator: SemanticLocator, options: { maxChars?: number; signal?: AbortSignalLike } = {}): Promise<SemanticOutcome<SemanticSection>> {
@@ -148,6 +145,13 @@ export class LatentSemanticIndex implements SemanticIndex {
     });
   }
 
+  scopes(): Promise<SemanticOutcome<SemanticScope[]>> {
+    return this.call('scopes', 'scopes', async (api) => {
+      const value = (await api.scopes()).map(({ name, usable }) => ({ name, usable }));
+      return { value, fields: { scopes: value.length, usable: value.filter((scope) => scope.usable).length } };
+    });
+  }
+
   /** `getAPI` and the status of what it gave, logging a change of availability. */
   private look(announced: boolean):
     | { available: false; reason: 'absent' | 'unloaded' | 'failed' }
@@ -179,7 +183,7 @@ export class LatentSemanticIndex implements SemanticIndex {
   }
 
   /** One call: asks `getAPI`, checks `feature`, and turns whatever happens into an outcome. */
-  private async call<T>(method: string, feature: 'links' | 'settle' | null, run: (api: LatentV1) => Promise<Answer<T>>): Promise<SemanticOutcome<T>> {
+  private async call<T>(method: string, feature: 'links' | 'settle' | 'scopes' | null, run: (api: LatentV1) => Promise<Answer<T>>): Promise<SemanticOutcome<T>> {
     const found = this.look(false);
     if (!found.available) return { ok: false, reason: found.reason === 'failed' ? 'failed' : 'unavailable' };
     const started = Date.now();
@@ -257,6 +261,11 @@ function searchAnswer({ results, partial, mode, cut }: SearchResponse): Answer<S
     ...(cut === undefined ? {} : { cut }),
   };
   return { value, fields: { results: value.hits.length, partial, mode, ...(cut === undefined ? {} : { cut }) } };
+}
+
+/** A search that named a scope says so in its log fields, never which one. */
+function scoped<T>(answer: Answer<T>, scope: string | undefined): Answer<T> {
+  return scope === undefined ? answer : { value: answer.value, fields: { ...answer.fields, scope: true } };
 }
 
 function linkHitOf({ path, title, link, mentions, degree, hub, score }: LinkHit): SemanticLinkHit {

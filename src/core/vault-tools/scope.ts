@@ -44,11 +44,13 @@ export interface WritableFolders {
   hadEntries: boolean;
 }
 
-/** The Kinetic folder fields of the selected agent's note, as typed; null: no field. */
+/** The Kinetic fields of the selected agent's note that shape its tool set, as typed; null: no field. */
 export interface AgentFolderEntries {
   name: string;
   read: readonly string[] | null;
   write: readonly string[] | null;
+  /** `kinetic-search`: the Latent search scopes of the agent's search tool; absent, null or empty: none. Not access (agent-search-scopes). */
+  search?: readonly string[] | null;
 }
 
 /** Why a `kinetic-read` or `kinetic-write` entry is ignored. */

@@ -21,7 +21,7 @@ export type AgentNoteWarning =
 export type KineticFolderField = 'kinetic-read' | 'kinetic-write';
 
 /** The plugin's own fields; a value of the wrong type makes the agent invalid. */
-export type KineticField = KineticFolderField | 'kinetic-skills';
+export type KineticField = KineticFolderField | 'kinetic-skills' | 'kinetic-search';
 
 /** The folders a note names, as typed (trimmed, blank items dropped); null: no field, so no narrowing. */
 export interface AgentFolderLists {
@@ -43,7 +43,12 @@ export interface ReadableAgentNote {
   folders: AgentFolderLists;
   /** `kinetic-skills` kebab-cased as skill names are (vault-skills); null: no field, so all skills. */
   skills: string[] | null;
-  /** The first Kinetic field (read, write, skills) with a value that is not a name or a list of names. */
+  /**
+   * `kinetic-search`: the Latent search scope names, as typed, counted once ignoring case; null: no field or an
+   * empty list, so no scopes (agent-search-scopes, design.md D1).
+   */
+  search: string[] | null;
+  /** The first Kinetic field (read, write, skills, search) with a value that is not a name or a list of names. */
   badKineticField: KineticField | null;
   /** The note's text below its frontmatter, trimmed. */
   body: string;
@@ -63,7 +68,14 @@ export interface UnreadableAgentNote {
 
 export type ParsedAgentNote = ReadableAgentNote | UnreadableAgentNote;
 
-const KNOWN_FIELDS: ReadonlySet<string> = new Set(['name', 'description', 'tools', 'model', 'infer', 'kinetic-read', 'kinetic-write', 'kinetic-skills']);
+const KNOWN_FIELDS: ReadonlySet<string> = new Set(['name', 'description', 'tools', 'model', 'infer', 'kinetic-read', 'kinetic-write', 'kinetic-skills', 'kinetic-search']);
+
+/** Each name once, ignoring case (Latent matches so), with the first spelling kept; null when none is left. */
+function uniqueNames(names: readonly string[]): string[] | null {
+  const seen = new Map<string, string>();
+  for (const name of names) if (!seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+  return seen.size === 0 ? null : [...seen.values()];
+}
 
 /** `[a, b]`, `a, b` or one name to a list of trimmed, unquoted, non-empty names. */
 function splitTools(value: string): string[] {
@@ -131,7 +143,11 @@ export function parseAgentNote(text: string, ctx: { path: string; vault: AgentNo
   const read = nameListField(data, 'kinetic-read');
   const write = nameListField(data, 'kinetic-write');
   const skillNames = nameListField(data, 'kinetic-skills');
-  const badKineticField = read === 'wrong' ? 'kinetic-read' : write === 'wrong' ? 'kinetic-write' : skillNames === 'wrong' ? 'kinetic-skills' : null;
+  const searchNames = nameListField(data, 'kinetic-search');
+  const badKineticField = read === 'wrong' ? 'kinetic-read'
+    : write === 'wrong' ? 'kinetic-write'
+      : skillNames === 'wrong' ? 'kinetic-skills'
+        : searchNames === 'wrong' ? 'kinetic-search' : null;
 
   const body = ctx.vault.withoutFrontmatter(text).trim();
   return {
@@ -145,6 +161,7 @@ export function parseAgentNote(text: string, ctx: { path: string; vault: AgentNo
     folders: { read: read === 'wrong' ? null : read, write: write === 'wrong' ? null : write },
     // Matched like a skill's name: `Wiki Ingest` is `wiki-ingest`.
     skills: skillNames === null || skillNames === 'wrong' ? null : skillNames.map((item) => kebabName(item) || item),
+    search: searchNames === null || searchNames === 'wrong' ? null : uniqueNames(searchNames),
     badKineticField,
     body,
     prompt: body === '' ? '' : `${body}\n\n${CHAT_NOTE_LINKS_INSTRUCTION}`,

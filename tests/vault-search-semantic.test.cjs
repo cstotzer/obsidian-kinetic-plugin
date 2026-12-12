@@ -22,7 +22,7 @@ const hit = (path, over = {}) => ({ locator: { path, ...over.locator }, title: '
 const answer = (hits, over = {}) => ({ ok: true, value: { hits, partial: false, mode: 'hybrid', ...over } });
 
 /** A SemanticIndex that answers from queues and records every call in order. */
-function fakeIndex({ status = ready(), searches = [], settle = { ok: true, value: { settled: true, pending: [] } } } = {}) {
+function fakeIndex({ status = ready(), searches = [], settle = { ok: true, value: { settled: true, pending: [] } }, scopes = { ok: true, value: [] } } = {}) {
   const calls = [];
   const queue = [...searches];
   return {
@@ -35,6 +35,10 @@ function fakeIndex({ status = ready(), searches = [], settle = { ok: true, value
     settle: async (paths, options) => {
       calls.push(['settle', paths, options]);
       return settle;
+    },
+    scopes: async () => {
+      calls.push(['scopes']);
+      return scopes;
     },
   };
 }
@@ -441,4 +445,125 @@ test('log: a scope filter too large for Latent is noted at debug, without the fo
   assert.equal(lines(t.entries)[0], 'debug vault-tools vault_search_notes: scope filter left out (74 filters)');
   assert.doesNotMatch(t.logText(), SECRETS);
   assert.equal(t.index.calls[0][2].where, undefined);
+});
+
+// ── agent-search-scopes 1.1: a scope argument without search scopes ──────────
+
+test('tool: without search scopes a scope argument is ignored and none reaches Latent', async () => {
+  const plain = tool({ searches: [answer([hit('Projects/Plan.md')])] });
+  const extra = tool({ searches: [answer([hit('Projects/Plan.md')])] });
+  assert.deepEqual(await extra.run({ query: 'q', scope: 'private' }), await plain.run({ query: 'q' }));
+  assert.deepEqual(extra.index.calls, plain.index.calls);
+});
+
+// ── agent-search-scopes 3.3: the scoped search and the fallback ──────────────
+
+const SCOPES_LISTED = { ok: true, value: [{ name: 'wiki pages', usable: true }, { name: 'wiki sources', usable: true }] };
+const HEAD = (scope) => CANDIDATES.replace('(Latent)', `(Latent) in the search scope \`${scope}\``);
+
+/** The tool of a selected agent with search scopes, over Wiki notes and a fake index. */
+function scoped3({ search = ['wiki pages'], read = null, scopes = SCOPES_LISTED, noIndex = false, ...options } = {}) {
+  const vault = fakeVault({ notes: { 'Wiki/pages/A.md': 'delta lake here', 'Wiki/sources/B.md': 'delta lake source', 'Salary.md': 'delta lake salary' }, tags: { 'Wiki/pages/A.md': ['#topic'], 'Salary.md': ['#topic'] } });
+  const index = noIndex ? null : fakeIndex({ scopes, ...options });
+  const t = tool({ vault, index });
+  t.ctx.agent = { name: 'curator', read, write: null, search };
+  const scopedSearch = searchNotesTool(t.ctx);
+  return { ...t, index, run: (args = { query: 'delta lake' }) => scopedSearch.handler(args, call) };
+}
+
+test('scope: one scope is the default; the scope and the read-scope filter both reach Latent, and the head line names it', async () => {
+  const t = scoped3({ read: ['Wiki'], searches: [answer([hit('Wiki/pages/A.md')])] });
+  assert.deepEqual(await t.run(), { ok: true, text: `${HEAD('wiki pages')}\n[[Wiki/pages/A]] — "a snippet"` });
+  assert.deepEqual(t.index.calls.map((c) => c[0]), ['scopes', 'search']);
+  assert.deepEqual(t.index.calls[1][2], { limit: 20, level: 'section', where: { all: [notKinetic, { any: [{ folder: 'Wiki' }] }] }, scope: 'wiki pages' });
+});
+
+test('scope: a chosen scope, in any case, searches in that scope only; weaker and empty answers name it too', async () => {
+  const t = scoped3({ search: ['wiki pages', 'wiki sources'], searches: [answer([], { cut: 1 }), answer([hit('Wiki/sources/B.md')])] });
+  const result = await t.run({ query: 'delta lake', scope: 'Wiki Sources' });
+  assert.equal(result.text.split('\n')[0], WEAKER.replace('(Latent)', '(Latent) in the search scope `wiki sources`'));
+  assert.deepEqual(t.index.calls.filter((c) => c[0] === 'search').map((c) => c[2].scope), ['wiki sources', 'wiki sources']);
+  const none = scoped3();
+  assert.equal((await none.run()).text, NONE.replace('(Latent)', '(Latent) in the search scope `wiki pages`'));
+});
+
+test('scope: it never widens the read scope; a hit outside kinetic-read is left out without being named', async () => {
+  const t = scoped3({ read: ['Wiki'], searches: [answer([hit('Salary.md'), hit('Wiki/pages/A.md'), hit('Kinetic/agents/X.md')])] });
+  const result = (await t.run({ query: 'salary' })).text;
+  assert.equal(result, `${HEAD('wiki pages')}\n[[Wiki/pages/A]] — "a snippet"`);
+  assert.doesNotMatch(result, /Salary|Kinetic/);
+});
+
+test('scope: "Chat" sends none', async () => {
+  const t = tool({ searches: [answer([])] });
+  await t.run({ query: 'q' });
+  assert.equal('scope' in t.index.calls[0][2], false);
+  assert.equal(t.index.calls.some((c) => c[0] === 'scopes'), false);
+});
+
+const TEXT = '(all words must appear)';
+const fallback = (why, scope = 'wiki pages') => `Search scope \`${scope}\` not applied: ${why} Text search ${TEXT} over every note you may read, not only the scope.`;
+const INSIDE_WIKI = '[[Wiki/pages/A]] — "delta lake here"\n[[Wiki/sources/B]] — "delta lake source"';
+
+test('fallback: each reason says why, searches the read scope only, and never asks Latent to search', async () => {
+  const n = (value) => value.toLocaleString();
+  const cases = [
+    [{ noIndex: true }, 'Latent is not installed or not turned on.'],
+    [{ status: { available: false, reason: 'absent' } }, 'Latent is not installed or not turned on.'],
+    [{ status: { available: false, reason: 'unloaded' } }, 'Latent is not installed or not turned on.'],
+    [{ status: { available: false, reason: 'failed' } }, 'Latent could not be reached.'],
+    [{ status: ready({ state: 'starting' }) }, 'Latent is still starting.'],
+    [{ status: ready({ state: 'indexing', progress: { done: 1234, total: 5000 } }) }, `Latent is still indexing (${n(1234)} of ${n(5000)} notes).`],
+    [{ status: ready({ state: 'error' }) }, 'Latent reports an error.'],
+    [{ status: ready({ semantic: false }) }, 'Latent cannot search by meaning right now.'],
+    [{ scopes: { ok: false, reason: 'unsupported' } }, 'this version of Latent has no search scopes.'],
+    [{ scopes: { ok: false, reason: 'failed' } }, 'Latent could not list its search scopes.'],
+    [{ searches: [{ ok: false, reason: 'failed' }] }, 'Latent\'s search failed.'],
+    [{ searches: [{ ok: false, reason: 'invalid' }] }, 'Latent\'s search failed.'],
+  ];
+  for (const [options, why] of cases) {
+    const t = scoped3({ read: ['Wiki'], ...options });
+    assert.deepEqual(await t.run(), { ok: true, text: `${fallback(why)}\n${INSIDE_WIKI}` }, why);
+    if (t.index && !options.searches) assert.equal(t.index.calls.some((c) => c[0] === 'search'), false, why);
+  }
+});
+
+test('fallback: a tag without a query runs the tag search, names no scope and asks Latent nothing', async () => {
+  const line = 'Search scopes not applied: a search in a scope needs a query. Tag search over every note you may read.';
+  for (const search of [['wiki pages'], ['wiki pages', 'wiki sources']]) {
+    const t = scoped3({ search, read: ['Wiki'] });
+    assert.deepEqual(await t.run({ tag: 'topic' }), { ok: true, text: `${line}\n[[Wiki/pages/A]]` });
+    assert.deepEqual(t.index.calls, []);
+  }
+  const named = scoped3({ read: ['Wiki'] });
+  assert.equal((await named.run({ tag: 'topic', scope: 'WIKI PAGES' })).text,
+    'Search scope `wiki pages` not applied: a search in a scope needs a query. Tag search over every note you may read, not only the scope.\n[[Wiki/pages/A]]');
+  assert.deepEqual(named.index.calls, []);
+});
+
+test('log: a scoped search says how the scope was taken and how many there are, never which', async () => {
+  const chosen = scoped3({ search: ['wiki pages', 'wiki sources'] });
+  await chosen.run({ query: 'delta lake', scope: 'wiki pages' });
+  assert.deepEqual(lines(chosen.entries), ['debug vault-tools vault_search_notes: query of 10 characters, tag no, folder no: latent, 0 results of 0 hits (0 outside the scope), retry no, settle skipped in 0 ms, scope chosen of 2 scopes, 0 ms']);
+  const byDefault = scoped3();
+  await byDefault.run();
+  assert.match(lines(byDefault.entries)[0], /, scope default of 1 scopes, 0 ms$/);
+  const cases = [
+    [{ noIndex: true }, 'scope not applied (not installed) of 2 scopes'],
+    [{ status: { available: false, reason: 'failed' } }, 'scope not applied (unreachable) of 2 scopes'],
+    [{ scopes: { ok: false, reason: 'unsupported' } }, 'scope not applied (no scopes) of 2 scopes'],
+    [{ status: ready({ state: 'indexing' }) }, 'scope not applied (indexing) of 2 scopes'],
+    [{ searches: [{ ok: false, reason: 'not-ready' }] }, 'scope not applied (latent failed) of 2 scopes'],
+  ];
+  for (const [options, outcome] of cases) {
+    const t = scoped3({ search: ['wiki pages', 'wiki sources'], ...options });
+    await t.run({ query: 'delta lake', scope: 'wiki pages' });
+    const line = lines(t.entries).find((l) => l.includes('notes scanned'));
+    assert.ok(line.endsWith(`, ${outcome}, 0 ms`), line);
+    assert.doesNotMatch(t.logText(), /wiki|delta/i);
+  }
+  const tag = scoped3();
+  await tag.run({ tag: 'topic' });
+  assert.match(lines(tag.entries)[0], /, scope not applied \(no query\) of 1 scopes, 0 ms$/);
+  assert.doesNotMatch(tag.logText(), /wiki/i);
 });

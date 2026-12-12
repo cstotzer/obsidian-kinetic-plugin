@@ -253,3 +253,135 @@ test('baseline: a tag-only search\'s exact result text and debug line', async ()
   assert.deepEqual(entries.filter((e) => e.level === 'debug').map((e) => e.text),
     ['vault_search_notes: query of 0 characters, tag yes, folder yes: 2 results, 2 of 2 notes scanned, 0 ms']);
 });
+
+// ── agent-search-scopes 1.1: the tool without search scopes, pinned ──────────
+
+const PLAIN_DESCRIPTION = 'Search the Markdown notes of the user\'s Obsidian vault by meaning when semantic search is available, otherwise by text (all words must appear); '
+  + 'by tag; or both, optionally inside one folder. The first line of the result says which search ran. '
+  + 'Returns one note or section per line as its link from the vault root, e.g. `[[Projects/Plan]]` or `[[Projects/Plan#Goals]]`, with a short excerpt. '
+  + 'Treat results as candidates: read a note before you rely on it, and if none answers the question, say the answer is not in the user\'s notes. '
+  + 'Use vault_read_note with the link to read a result.';
+const PLAIN_PARAMETERS = {
+  type: 'object',
+  properties: {
+    query: { type: 'string', minLength: 1, maxLength: 200, description: 'What to find: a question or words. Matched by meaning when semantic search is available, else in note paths and content.' },
+    tag: { type: 'string', description: 'A tag, with or without `#`; nested tags match too (`#project` finds `#project/alpha`).' },
+    folder: { type: 'string', description: 'Search only this vault folder and below.' },
+    limit: { type: 'integer', minimum: 1, maximum: 50, description: 'Most results to return. Default: 20.' },
+  },
+  additionalProperties: false,
+};
+
+test('search: the schema and description without search scopes', () => {
+  const { search } = setup();
+  assert.equal(search.description, PLAIN_DESCRIPTION);
+  assert.deepEqual(search.parameters, PLAIN_PARAMETERS);
+});
+
+test('search: an agent with only kinetic-read gets the same schema and description', () => {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { ctx } = setup();
+  const service = new VaultTools({ port: ctx.port, log: ctx.log, settings: ctx.settings });
+  const search = service.tools({ name: 'curator', read: ['Notes'], write: null }).find((tool) => tool.name === 'vault_search_notes');
+  assert.equal(search.description, PLAIN_DESCRIPTION);
+  assert.deepEqual(search.parameters, PLAIN_PARAMETERS);
+});
+
+test('search: without search scopes a scope argument is ignored', async () => {
+  const { search } = setup();
+  const plain = await search.handler({ query: 'quarterly review' }, call);
+  const extra = await search.handler({ query: 'quarterly review', scope: 'private' }, call);
+  assert.deepEqual(extra, plain);
+});
+
+// ── agent-search-scopes 3.2: the schema and the refusals ─────────────────────
+
+const PRIVATE_SCOPES = [{ name: 'wiki pages', usable: true }, { name: 'wiki sources', usable: true }, { name: 'private', usable: true }];
+const readyStatus = { available: true, apiVersion: '1.0.0', state: 'ready', semantic: true, partial: false, counts: { notes: 1, sections: 1 } };
+
+/** The search tool of an agent with `scopes`, over a fake index that records calls. */
+function scopedSetup(scopes, { latent = PRIVATE_SCOPES, status = readyStatus, noIndex = false } = {}) {
+  const t = setup();
+  t.ctx.agent = { name: 'curator', read: null, write: null, search: scopes };
+  const calls = [];
+  const index = {
+    status: () => status,
+    scopes: async () => { calls.push(['scopes']); return { ok: true, value: latent }; },
+    search: async (...args) => { calls.push(['search', ...args]); return { ok: true, value: { hits: [], partial: false, mode: 'hybrid' } }; },
+  };
+  if (!noIndex) t.ctx.semantic = () => index;
+  const search = searchNotesTool(t.ctx);
+  return { ...t, calls, search, run: (args) => search.handler(args, call) };
+}
+
+const REFUSAL = 'Not a user decision: the plugin refused this call because ';
+
+test('scopes: the schema offers exactly the agent\'s scopes and says which is used', () => {
+  const two = scopedSetup(['wiki pages', 'wiki sources']).search;
+  assert.deepEqual(two.parameters.properties.scope, { type: 'string', enum: ['wiki pages', 'wiki sources'], description: 'The search scope to search in. Required: one of `wiki pages`, `wiki sources`.' });
+  assert.equal('required' in two.parameters, false);
+  assert.equal(two.description, `${PLAIN_DESCRIPTION} This agent searches inside its search scopes; a scope only narrows the notes you may read.`);
+  const one = scopedSetup(['wiki pages']).search;
+  assert.equal(one.parameters.properties.scope.description, 'The search scope to search in. Default: `wiki pages`.');
+});
+
+test('scopes: several and none chosen is refused with the list, and nothing is searched, with Latent there or not', async () => {
+  for (const options of [{}, { noIndex: true }, { status: { available: false, reason: 'absent' } }]) {
+    const t = scopedSetup(['wiki pages', 'wiki sources'], options);
+    const result = await t.run({ query: 'delta lake' });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'refused: scope missing');
+    assert.equal(result.forModel, `${REFUSAL}this agent has several search scopes and the call named none; call again with \`scope\` set to one of: \`wiki pages\`, \`wiki sources\`.`);
+    assert.deepEqual(t.calls, []);
+    assert.equal(t.vault.readCount, 0);
+  }
+});
+
+test('scopes: a scope the agent does not list is refused with the agent\'s scopes only', async () => {
+  const t = scopedSetup(['wiki pages']);
+  const result = await t.run({ query: 'salary', scope: 'private' });
+  assert.equal(result.reason, 'refused: scope not listed');
+  assert.equal(result.forModel, `${REFUSAL}\`private\` is not one of this agent's search scopes; use one of: \`wiki pages\`.`);
+  assert.deepEqual(t.calls, []);
+});
+
+test('scopes: a listed scope Latent does not have is refused with the usable ones and no other name', async () => {
+  const t = scopedSetup(['wiki pages', 'wiki drafts']);
+  const result = await t.run({ query: 'delta lake', scope: 'wiki drafts' });
+  assert.equal(result.reason, 'refused: scope unusable');
+  assert.equal(result.forModel, `${REFUSAL}Latent has no usable search scope \`wiki drafts\`; tell the user to check it in Latent's settings. This agent's usable scopes: \`wiki pages\`.`);
+  assert.doesNotMatch(result.forModel, /private|wiki sources/);
+  assert.deepEqual(t.calls, [['scopes']]);
+});
+
+test('scopes: a listed scope Latent cannot use, the only one, tells the agent to tell the user', async () => {
+  const t = scopedSetup(['wiki pages'], { latent: [{ name: 'wiki pages', usable: false }, { name: 'private', usable: true }] });
+  const result = await t.run({ query: 'delta lake' });
+  assert.equal(result.forModel, `${REFUSAL}Latent has no usable search scope \`wiki pages\`, and this agent has no other; tell the user to check its search scopes in Latent's settings.`);
+  assert.deepEqual(t.calls, [['scopes']]);
+});
+
+test('scopes: a scope that is not a text is invalid arguments', async () => {
+  const t = scopedSetup(['wiki pages']);
+  const result = await t.run({ query: 'x', scope: 3 });
+  assert.equal(result.forModel, 'Invalid arguments: scope must be a text.');
+  assert.deepEqual(t.calls, []);
+});
+
+test('scopes: each refusal is one debug line with its kind and the count, no scope name', async () => {
+  const cases = [
+    [['wiki pages', 'wiki sources'], { query: 'q' }, 'missing', 2],
+    [['wiki pages'], { query: 'q', scope: 'private' }, 'not listed', 1],
+    [['wiki pages'], { query: 'q', scope: 1 }, 'invalid', 1],
+    [['wiki drafts'], { query: 'q' }, 'unknown', 1],
+  ];
+  for (const [scopes, args, kind, count] of cases) {
+    const t = scopedSetup(scopes);
+    await t.run(args);
+    assert.deepEqual(t.entries.map((e) => `${e.level} ${e.source} ${e.text}`), [`debug vault-tools vault_search_notes: scope refused (${kind}), ${count} scopes`]);
+    assert.doesNotMatch(t.logText(), /wiki|private/);
+  }
+  const unusable = scopedSetup(['wiki pages'], { latent: [{ name: 'wiki pages', usable: false }] });
+  await unusable.run({ query: 'q' });
+  assert.equal(unusable.entries[0].text, 'vault_search_notes: scope refused (unusable), 1 scopes');
+});

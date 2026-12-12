@@ -194,3 +194,26 @@ test('kinetic-skills of the wrong type makes the agent invalid with its reason; 
   assert.deepEqual(valid[0].skills, ['wiki-ingest']);
   assert.equal('skills' in valid[0].definition, false);
 });
+
+// ── kinetic-search (agent-search-scopes 1.2) ─────────────────────────────────
+test('kinetic-search of the wrong type makes the agent invalid with its reason; a valid agent carries the names, not the definition', () => {
+  const { reasonText } = loadSource('core/custom-agents/settings.ts');
+  const { all, valid } = resolve({
+    'Kinetic/agents/A.md': note(`${GOOD}\nkinetic-search: 3`),
+    'Kinetic/agents/B.md': note(`${GOOD}\nkinetic-search: [wiki, 2]`),
+    'Kinetic/agents/C.md': note(`${GOOD}\nkinetic-search: [wiki pages]`),
+  });
+  for (const invalid of [all[0], all[1]]) {
+    assert.deepEqual(invalid.reason, { kind: 'bad-kinetic-field', field: 'kinetic-search' });
+    assert.deepEqual(reasonText(invalid.reason), { text: '`kinetic-search` is not a list of search scope names' });
+  }
+  assert.deepEqual(valid.map((n) => n.path), ['Kinetic/agents/C.md']);
+  assert.deepEqual(valid[0].search, ['wiki pages']);
+  assert.equal('search' in valid[0].definition, false);
+});
+
+test('kinetic-search is not checked against Latent: the agent is valid without it, with no warning', () => {
+  const { valid } = resolve({ 'Kinetic/agents/Curator.md': note(`${GOOD}\nkinetic-search: [wiki pages]`) });
+  assert.equal(valid.length, 1);
+  assert.deepEqual(valid[0].warnings, []);
+});

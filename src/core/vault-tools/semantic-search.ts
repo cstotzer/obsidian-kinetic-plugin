@@ -53,8 +53,8 @@ export function chooseSearch(status: SemanticStatus | null, { query }: { query: 
   }
 }
 
-/** The line on top of a text search that did not run by meaning (design.md, D4). */
-export function textReasonLine(reason: TextReason, progress?: IndexingProgress, locale?: string): string {
+/** Why a text search ran, as a sentence; the "not applied" line of a search scope uses it too. */
+export function textReasonWhy(reason: TextReason, progress?: IndexingProgress, locale?: string): string {
   const counted = progress ? ` (${progress.done.toLocaleString(locale)} of ${progress.total.toLocaleString(locale)} notes)` : '';
   const why: Record<TextReason, string> = {
     starting: 'Latent is still starting.',
@@ -64,7 +64,12 @@ export function textReasonLine(reason: TextReason, progress?: IndexingProgress, 
     'latent failed': 'Latent\'s search failed.',
     'latent unreachable': 'Latent could not be reached.',
   };
-  return `Text search (all words must appear): ${why[reason]}`;
+  return why[reason];
+}
+
+/** The line on top of a text search that did not run by meaning (design.md, D4). */
+export function textReasonLine(reason: TextReason, progress?: IndexingProgress, locale?: string): string {
+  return `Text search (all words must appear): ${textReasonWhy(reason, progress, locale)}`;
 }
 
 const anyOf = (folders: readonly string[]): SemanticFilter => ({ any: folders.map((folder) => ({ folder })) });
@@ -133,6 +138,10 @@ export interface MeaningSearch {
   tag: string | null;
   /** When the tool call began, for its log line. */
   started: number;
+  /** The agent's search scope, passed to Latent with the read-scope filter (agent-search-scopes). */
+  scope?: string;
+  /** What the log line says about the agent's scopes: counts and the outcome, never a name. */
+  scopeNote?: string;
 }
 
 export type MeaningResult = { lines: string[] } | { fallback: SemanticFailure };
@@ -167,11 +176,11 @@ async function settleRecent(ctx: VaultToolContext, index: SemanticIndex): Promis
  * query, an excerpt, a path or a filter value.
  */
 export async function searchByMeaning(ctx: VaultToolContext, scope: ScopeContext, search: MeaningSearch): Promise<MeaningResult> {
-  const { index, query, limit, folder, tag } = search;
+  const { index, query, limit, folder, tag, scope: searchScope, scopeNote = '' } = search;
   const settled = await settleRecent(ctx, index);
   const { where, leftOut } = searchFilter(scope, folder, tag);
   if (leftOut !== null) ctx.log.debug(`${SEARCH_NOTES}: scope filter left out (${leftOut} filters)`);
-  const options = { limit, level: 'section' as const, ...(where ? { where } : {}) };
+  const options = { limit, level: 'section' as const, ...(where ? { where } : {}), ...(searchScope !== undefined ? { scope: searchScope } : {}) };
 
   const first = await index.search(query, options);
   if (!first.ok) {
@@ -194,11 +203,12 @@ export async function searchByMeaning(ctx: VaultToolContext, scope: ScopeContext
   const current = scopeOf(ctx);
   const inside = answer.hits.map((hit) => hitLine(hit, current)).filter((line): line is string => line !== null);
   const hits = inside.slice(0, limit);
-  const head = hits.length === 0 ? NONE_LINE : weaker ? WEAKER_LINE : CANDIDATES_LINE;
+  const plain = hits.length === 0 ? NONE_LINE : weaker ? WEAKER_LINE : CANDIDATES_LINE;
+  const head = searchScope === undefined ? plain : plain.replace('(Latent)', () => `(Latent) in the search scope \`${searchScope}\``);
   ctx.log.debug(
     `${SEARCH_NOTES}: query of ${query.length} characters, tag ${tag ? 'yes' : 'no'}, folder ${folder ? 'yes' : 'no'}: `
     + `latent, ${hits.length} results of ${answer.hits.length} hits (${answer.hits.length - inside.length} outside the scope), `
-    + `retry ${retried ? 'yes' : 'no'}, settle ${settled.outcome} in ${settled.ms} ms, ${ctx.now() - search.started} ms`,
+    + `retry ${retried ? 'yes' : 'no'}, settle ${settled.outcome} in ${settled.ms} ms${scopeNote}, ${ctx.now() - search.started} ms`,
   );
   return { lines: [head, ...(answer.partial ? [PARTIAL_LINE] : []), ...(settled.unsettled ? [UNSETTLED_LINE] : []), ...hits] };
 }

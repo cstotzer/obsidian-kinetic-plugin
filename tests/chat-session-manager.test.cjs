@@ -2137,6 +2137,68 @@ test('agent folders: an edited note\'s entries reach the next session only', asy
   assert.equal((await reading(runtime.created[1], 'Projects/Plan.md')).ok, true);
 });
 
+// ── The selected agent's search scopes reach the session (agent-search-scopes 1.3) ──
+
+/** As folderSetup, with `curator` (scope `secret pages`) and `helper` (scope `other scope`) as agent notes. */
+function scopeSetup() {
+  const notes = [
+    { ...validNote(noteAgent('curator', ['vault_read_note', 'vault_search_notes', 'task'])), folders: { read: null, write: null }, search: ['secret pages'] },
+    { ...validNote(noteAgent('helper', ['vault_search_notes'])), folders: { read: null, write: null }, search: ['other scope'] },
+  ];
+  const vault = folderVault({ notes: { 'Wiki/a.md': 'wiki text' } });
+  const { logger } = recordingLogger();
+  const vaultTools = new FolderVaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: [] }) });
+  const asked = [];
+  const parts = setup({
+    agents: () => [NOTES_EXPLORER, ...notes.map((note) => note.definition)],
+    tools: (agent) => { asked.push(agent); return vaultTools.tools(agent); },
+    agentBuiltinTools: BUILTINS,
+    agentSnapshot: () => ({ all: notes, valid: notes, invalid: [] }),
+  });
+  return { ...parts, notes, asked, vaultTools };
+}
+const searchToolOf = (tools) => tools.find((tool) => tool.name === 'vault_search_notes');
+
+test('search scopes: the selected agent\'s list reaches the tools on create and resume; "Chat" and a delegated agent have none', async () => {
+  const { manager, sessions, asked, runtime, vaultTools } = scopeSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
+  await sendAndIdle(manager, sessions, withAgent(recorded('b', ['s-old']), 'curator'), 'hi');
+  await sendAndIdle(manager, sessions, recorded('c', []), 'hi');
+  const entry = { name: 'curator', read: null, write: null, search: ['secret pages'] };
+  assert.deepEqual(asked, [entry, entry, undefined]);
+  // Under "Chat" the delegated agents share the session's tools, which are the unscoped ones.
+  assert.equal(searchToolOf(runtime.created[1].tools), searchToolOf(vaultTools.tools()));
+  // The Notes Explorer of the selected agent searches with the session's one search tool, the agent's own.
+  const [selected] = runtime.created;
+  assert.ok(selected.agents.find((a) => a.name === 'notes-explorer').tools.includes('vault_search_notes'));
+  assert.equal(selected.tools.filter((t) => t.name === 'vault_search_notes').length, 1);
+  assert.notEqual(searchToolOf(selected.tools), searchToolOf(vaultTools.tools()));
+  assert.deepEqual(searchToolOf(selected.tools).parameters.properties.scope.enum, ['secret pages']);
+  assert.equal('scope' in searchToolOf(runtime.created[1].tools).parameters.properties, false);
+});
+
+test('search scopes: an edited note\'s list reaches the next session only', async () => {
+  const { manager, sessions, asked, notes } = scopeSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
+  notes[0].search = ['secret pages', 'secret sources'];
+  assert.equal(asked.length, 1, 'the open session keeps its tools');
+  await sendAndIdle(manager, sessions, withAgent(recorded('b', []), 'curator'), 'hi');
+  assert.deepEqual(asked[1].search, ['secret pages', 'secret sources']);
+});
+
+test('search scopes: the session lines count the scopes and never name them', async () => {
+  const { manager, sessions, entries } = scopeSetup();
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');
+  await sendAndIdle(manager, sessions, withAgent(recorded('b', ['s-old']), 'curator'), 'hi');
+  await manager.rewind(withAgent(recorded('c', ['s-c']), 'curator'), 'e-1');
+  await sendAndIdle(manager, sessions, recorded('d', []), 'hi');
+  const lines = entries.filter((e) => /^Session (created|resumed)/.test(e.text) && e.source === 'chat-session');
+  assert.ok(lines.length >= 5, lines.map((e) => e.text).join('\n'));
+  assert.equal(lines.filter((e) => e.text.includes('"agentSearchScopes":1')).length, lines.length - 1);
+  assert.ok(!lines.at(-1).text.includes('agentSearchScopes'), 'none for "Chat"');
+  assert.doesNotMatch(entries.map((e) => e.text).join('\n'), /secret pages|other scope/);
+});
+
 // ── baseline before agent-folders-hint (1.1) ─────────────────────────────────
 test('baseline: a selected agent without folders and every other agent get their prompt unchanged on create, resume and a rewind resume', async () => {
   const { manager, sessions, runtime, notes } = folderSetup();

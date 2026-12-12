@@ -288,3 +288,10 @@ test('a wrong Kinetic field: one warn line per version with path, reason and fie
   assert.deepEqual(ctx.lines('warn'), ['Agent note is invalid {"path":"Kinetic/agents/W.md","reason":"bad-kinetic-field","field":"kinetic-write"}']);
   assert.ok(ctx.entries.filter((e) => e.level === 'warn').every((e) => e.source === 'custom-agents'));
 });
+
+test('kinetic-search of the wrong type warns with the field and no value', async () => {
+  const ctx = setup({ notes: { 'Kinetic/agents/W.md': note(`${GOOD}\nkinetic-search: [secret-scope, 2]`) } });
+  await load(ctx);
+  assert.deepEqual(ctx.lines('warn'), ['Agent note is invalid {"path":"Kinetic/agents/W.md","reason":"bad-kinetic-field","field":"kinetic-search"}']);
+  assert.doesNotMatch(ctx.entries.map((e) => e.text).join('\n'), /secret-scope/);
+});
