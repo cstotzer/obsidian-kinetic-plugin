@@ -57,7 +57,8 @@ export function reviewHostFor(reviews: Pick<ReviewSet, 'list' | 'accept' | 'acce
       if (!(await saved(path))) return;
       const running = reviews.decline(id, path, 'button');
       if (!running) return;
-      deps.notify(declineNoticeParts(await running));
+      const outcome = await running;
+      if (outcome) deps.notify(declineNoticeParts(outcome));
     },
     async declineAll(id) {
       const count = reviews.list(id).length;

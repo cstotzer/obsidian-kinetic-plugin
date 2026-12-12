@@ -79,7 +79,7 @@ export class VaultTools {
       log: options.log,
       now: ctx.now,
       count: options.reviewCount,
-      onDeclined: (conversationId, outcome) => this.declinedNotes.queue(conversationId, { path: outcome.path, how: outcome.how, kept: outcome.kept }),
+      onDeclined: (conversationId, outcome) => this.declinedNotes.queue(conversationId, { path: outcome.path, how: outcome.how, kept: outcome.kept + outcome.keptLater }),
     });
     this.journal = new UndoJournal({ log: options.log, now: ctx.now, onRecorded: (entry) => this.reviews.add(entry) });
     this.all = this.build(ctx);

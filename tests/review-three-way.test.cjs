@@ -100,3 +100,35 @@ test('the first change line is found in the current text after the user inserted
   assert.equal(firstChangeLine(before, after, L('new 1', 'new 2', ...after.split('\n'))), 3);
   assert.equal(firstChangeLine(before, before, before), null);
 });
+
+// ── change-sets: a later write's change and Overwrite ──
+
+test('with agentText, a collision the agent text also has is a later write\'s, never overwritten', () => {
+  const current = L('# Plan', 'Status: done', 'Goal', 'Notes', '');
+  for (const overwrite of [false, true]) {
+    const r = revertWrite(current, { before, after }, { agentText: current, overwrite });
+    assert.equal(r.text, current);
+    assert.deepEqual([r.kept, r.keptLater, r.overwritten], [0, 1, 0]);
+  }
+});
+
+test('overwrite replaces the colliding user line and keeps lines outside the span', () => {
+  const current = L('Owner: Kim', '# Plan', 'Status: final (checked)', 'Goal', 'Notes', 'Later', '');
+  const r = revertWrite(current, { before, after }, { agentText: after, overwrite: true });
+  assert.equal(r.text, L('Owner: Kim', '# Plan', 'Status: draft', 'Goal', 'Notes', 'Later', ''));
+  assert.deepEqual([r.kept, r.overwritten], [0, 1]);
+});
+
+test('overwrite takes two agent changes under one user rewrite back once', () => {
+  const b = L('a', 'b', 'c', 'd', '');
+  const a = L('A', 'b', 'C', 'd', '');
+  const r = revertWrite(L('one', 'two', 'three', 'd', ''), { before: b, after: a }, { agentText: a, overwrite: true });
+  assert.equal(r.text, b);
+});
+
+test('overwrite restores a deletion where the user inserted a line', () => {
+  const b = L('A', 'B', 'C', '');
+  const a = L('A', 'C', '');
+  const r = revertWrite(L('A', 'mine', 'C', ''), { before: b, after: a }, { agentText: a, overwrite: true });
+  assert.equal(r.text, b);
+});
