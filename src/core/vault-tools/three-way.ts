@@ -163,13 +163,16 @@ export function revertWrite(current: string, write: { before: string; after: str
   const mine: { h: Hunk; hits: Hunk[] }[] = [];
   for (const h of agent) {
     const { verdict, hits } = judge(h, user);
-    if (verdict === 'revert') {
+    // A later write at the same place on the agent's own text keeps the change, also where the user's edits
+    // make the current text look free: the stored later parts are rebased by the same rule (change-sets, D2).
+    const later = judge(h, other).verdict === 'kept';
+    if (verdict === 'revert' && !later) {
       const at = mapBoundary(user, h.start, true);
       apply.push({ at, remove: h.length === 0 ? 0 : mapBoundary(user, h.start + h.length, false) - at, insert: h.content, start: h.start, end: h.start + h.length });
       reverted++;
     } else if (verdict === 'restored') {
       reverted++;
-    } else if (judge(h, other).verdict === 'kept') {
+    } else if (later) {
       keptLater++;
     } else if (options.overwrite) {
       mine.push({ h, hits });

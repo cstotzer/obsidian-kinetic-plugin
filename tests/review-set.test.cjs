@@ -687,3 +687,14 @@ test('change-sets 2.5: a reply accept of two notes and a refused note in a reply
   await refused.reviews.decline('c1', IDEAS, 'button', { overwrite: true });
   assert.ok(refused.lines('info').includes('Decline overwrites user edits: 1 note'));
 });
+
+test('change-sets 2.2: a user line next to a later reply\'s insertion does not duplicate the line an earlier reply removed', async () => {
+  const t = replies({ [PLAN]: L('l2', 'l3', 'l4', 'l5', 'l6') });
+  t.say('t1', PLAN, L('l2', 'l3', 'l5', 'l6'));
+  t.say('t2', PLAN, L('l2', 'l3', 'l5', 'new', 'l6'));
+  t.say('t3', PLAN, L('l2', 'l3', 'more', 'l5', 'new', 'l6'));
+  t.vault.setText(PLAN, L('l2', 'mine', 'more', 'l5', 'new', 'l6'));
+  for (const turn of ['t1', 't3', 't2']) await t.reviews.declineReply('c1', turn, 'button', { overwrite: true });
+  const lines = t.vault.textOf(PLAN).split('\n');
+  assert.equal(new Set(lines).size, lines.length, lines.join());
+});
