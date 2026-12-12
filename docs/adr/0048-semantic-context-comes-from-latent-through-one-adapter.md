@@ -1,6 +1,6 @@
 # 0048. Semantic context comes from Latent through one adapter
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-12
 - Capabilities: semantic-context, vault-tools, tool-permissions, diagnostics-logging
 - Supersedes: [0005](0005-smart-connections-in-process-adapter.md)

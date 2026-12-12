@@ -39,7 +39,7 @@ Facts read for this design (Latent `a30c27a`, `packages/obsidian-latent/`):
 
 `src/adapters/latent/` is a new folder under `src/adapters/`; the existing `src/adapters/**` block and the `folder-boundaries` rule cover it without a new block (it maps any `adapters/<system>`).
 
-### D1. Q1 — the port's surface (**Proposed**)
+### D1. Q1 — the port's surface (**Accepted**, Christoph 2026-12-12)
 
 Pick: the default from the brief, without a status subscription.
 
@@ -61,7 +61,7 @@ export interface SemanticIndex {
 - Why these: `search`, `related` and `readSection` are what the K-5 wiki curator does; `links` answers "what is linked" next to "what is related" (Latent's guide says use both); `settle` lets an agent that just wrote a note find it. Left out: `scopes`/`scope` and `findNote` (`semantic-tools` adds them if its design needs them; the vault tools already find notes by name), `onIndexChange`/`onStatusChange` (no consumer; `status()` is cheap and current), and `outline` (an option `semantic-tools` can add to `readSection`).
 - `status()` returns `{ available: false, reason }` or `{ available: true, apiVersion, state, semantic, partial, counts }`, `state` as Latent gives it (open enum; a consumer treats an unknown state as not ready).
 
-### D2. Q2 — "not available" and errors in the results (**Proposed**)
+### D2. Q2 — "not available" and errors in the results (**Accepted**, Christoph 2026-12-12)
 
 Pick: every async call resolves a `SemanticOutcome<T>`, never rejects:
 
@@ -85,7 +85,7 @@ type SemanticFailure =
 - `relevance` on a Latent without `supports('relevance')` is dropped, and the answer has no `match` and no `cut` (Latent's own rule for a caller that sends it anyway is to ignore it; dropping it keeps the call valid). `settle` and `links` without their feature give `unsupported`.
 - `detail` never holds a query, note text, snippet or path: only Latent's code or reason.
 
-### D3. Q3 — the adapter folder and the lint rule (**Proposed**)
+### D3. Q3 — the adapter folder and the lint rule (**Accepted**, Christoph 2026-12-12)
 
 Pick: `src/adapters/latent/` (named after the outside system, like `sdk`, `obsidian`, `node`, `electron`), and one rule: **only `src/adapters/latent/` imports `obsidian-latent` or `obsidian-latent/*`.** In `eslint.config.mjs`:
 
@@ -98,7 +98,7 @@ Pick: `src/adapters/latent/` (named after the outside system, like `sdk`, `obsid
 
 The adapter takes the app as `AppLike` from the package plus the `plugins` field `getAPI` reads; it imports nothing from `obsidian`, so its tests need no Obsidian stub.
 
-### D4. Q4 — loading the package in tests (**Proposed**)
+### D4. Q4 — loading the package in tests (**Accepted**, Christoph 2026-12-12)
 
 Pick: tests load the real package, no stub. The adapter under test comes through `loadSource('adapters/latent/semantic-index.ts', {})`: `obsidian-latent` is not mocked, so `load-source.cjs` falls through to `require('obsidian-latent')`, which on Node 24 (`.nvmrc`) loads the ES module through `require(esm)` (Latent needs Node 20.19 or newer for this). Test files `require('obsidian-latent/testing')` for `createFakeLatent` the same way; the package's `exports` map serves `./testing` to `require`.
 
@@ -171,4 +171,4 @@ Each line gets a recording-Log test (source, level, text, fields, and that a que
 
 ## ADR
 
-[ADR 0048](../../../docs/adr/0048-semantic-context-comes-from-latent-through-one-adapter.md) (**Proposed**): semantic context comes from the Latent plugin's `api.v1` through the `SemanticIndex` port and one adapter, in process only; hits come unfiltered and every consumer filters them by the session's scope; supersedes ADR 0005.
+[ADR 0048](../../../docs/adr/0048-semantic-context-comes-from-latent-through-one-adapter.md) (**Accepted**, Christoph 2026-12-12): semantic context comes from the Latent plugin's `api.v1` through the `SemanticIndex` port and one adapter, in process only; hits come unfiltered and every consumer filters them by the session's scope; supersedes ADR 0005.

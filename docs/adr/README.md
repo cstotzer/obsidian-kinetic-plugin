@@ -11,7 +11,7 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0002](0002-copilot-via-sdk-and-cli-only.md) | Reach Copilot only through the SDK and the Copilot CLI | Accepted |
 | [0003](0003-build-on-go2engle-plugin.md) | Build on go2engle's GitHub Copilot Integration plugin | Accepted |
 | [0004](0004-openspec-for-specs-and-changes.md) | Use OpenSpec for specs and changes | Accepted |
-| [0005](0005-smart-connections-in-process-adapter.md) | Integrate Smart Connections in-process through one adapter | Accepted |
+| [0005](0005-smart-connections-in-process-adapter.md) | Integrate Smart Connections in-process through one adapter | Superseded by 0048 |
 | [0006](0006-use-user-installed-copilot-cli.md) | Use the user-installed Copilot CLI | Accepted |
 | [0007](0007-sign-in-via-copilot-cli-login.md) | Sign in through the Copilot CLI's login | Accepted |
 | [0008](0008-log-location-rotation-and-cli-level.md) | Log outside the vault, rotate by size, CLI follows the plugin level | Accepted; file name superseded by 0016 |
@@ -54,4 +54,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0045](0045-writes-have-their-own-folder-scope-inside-the-read-scope.md) | Writes have their own folder scope inside the read scope | Accepted |
 | [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md) | A selected agent's folders and tools narrow the session's scope | Accepted |
 | [0047](0047-skill-notes-reach-sessions-through-the-provider-filtered-by-the-selected-agent.md) | Skill notes reach sessions through the provider, filtered by the selected agent | Accepted |
-| [0048](0048-semantic-context-comes-from-latent-through-one-adapter.md) | Semantic context comes from Latent through one adapter | Proposed |
+| [0048](0048-semantic-context-comes-from-latent-through-one-adapter.md) | Semantic context comes from Latent through one adapter | Accepted |
