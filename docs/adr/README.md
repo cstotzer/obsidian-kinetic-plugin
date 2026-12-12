@@ -54,3 +54,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0045](0045-writes-have-their-own-folder-scope-inside-the-read-scope.md) | Writes have their own folder scope inside the read scope | Accepted |
 | [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md) | A selected agent's folders and tools narrow the session's scope | Accepted |
 | [0047](0047-skill-notes-reach-sessions-through-the-provider-filtered-by-the-selected-agent.md) | Skill notes reach sessions through the provider, filtered by the selected agent | Accepted |
+| [0048](0048-semantic-context-comes-from-latent-through-one-adapter.md) | Semantic context comes from Latent through one adapter | Proposed |
