@@ -57,6 +57,9 @@ class FakeInlineEditPopup {
 
 class FakeChatView {}
 
+/** What the command's dialog for edited notes was asked and answers. */
+const dialogStub = { asked: [], choice: 'cancel' };
+
 const diag = diagnosticsStubs();
 const mocks = {
   ...diag.mocks,
@@ -72,6 +75,7 @@ const mocks = {
   './inline-edit-popup': { InlineEditPopup: FakeInlineEditPopup },
   './ui/editor/inline-diff-view': { inlineDiffField: {}, showInlineDiff: async (...args) => { editorStubs.diffs.push(args.slice(1)); return 'keep'; } },
   './core/chat-session/session-manager': {},
+  './ui/chat/decline-dialog': { askAboutEdits: async (_app, labels) => { dialogStub.asked.push(labels); return dialogStub.choice; } },
   './ui/chat/chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' },
   './chat-view': { CopilotChatView: FakeChatView, VIEW_TYPE_COPILOT_CHAT: 'kinetic-chat' },
   './adapters/obsidian/vault-watcher': { ObsidianVaultWatcher: class { register() {} watch() { return () => {}; } unload() {} } },
@@ -565,7 +569,11 @@ test('the command: save runs before the vault is read; a created note with a wor
   const w = await saveWorld();
   w.record('a', { tool: 'vault_create_note', path: 'VT/New.md', before: null, after: 'agent text' });
   w.leaf('VT/New.md', { typed: 'agent text word' });
+  // The note is edited now, so the command asks first (change-sets D7); "Keep my edits" keeps it.
+  dialogStub.asked.length = 0;
+  dialogStub.choice = 'keep';
   const shown = await w.run('VT/New.md');
+  assert.deepEqual(dialogStub.asked, [['New']]);
   assert.deepEqual(w.order.slice(0, 2), ['save', 'trashIfUnchanged']);
   assert.equal(w.vault.textOf('VT/New.md'), 'agent text word');
   assert.equal(w.reviews.reviewsOf('VT/New.md').length, 1, 'refused: the review stays open');
@@ -612,6 +620,27 @@ test('the command: two replies in one note are both declined (change-sets 1.1)',
   w.record('e', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'one', 'two', 'bottom'), after: L('top', 'ONE', 'two', 'bottom') });
   w.record('f', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'ONE', 'two', 'bottom'), after: L('top', 'ONE', 'TWO', 'bottom') });
   w.vault.setText('VT/Plan.md', L('top', 'ONE', 'TWO', 'bottom'));
+  dialogStub.asked.length = 0;
+  await w.run('VT/Plan.md');
+  assert.equal(dialogStub.asked.length, 0, 'an unedited note does not ask');
+  assert.equal(w.vault.textOf('VT/Plan.md'), L('top', 'one', 'two', 'bottom'));
+  assert.equal(w.reviews.reviewsOf('VT/Plan.md').length, 0);
+  await w.finish();
+});
+
+test('the command: an edited note asks first; Cancel declines nothing, Overwrite takes both replies back; an unedited note does not ask (change-sets 3.3)', async () => {
+  const w = await saveWorld();
+  dialogStub.asked.length = 0;
+  w.record('g', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'one', 'two', 'bottom'), after: L('top', 'ONE', 'two', 'bottom') });
+  w.record('h', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'ONE', 'two', 'bottom'), after: L('top', 'ONE', 'TWO', 'bottom') });
+  w.vault.setText('VT/Plan.md', L('top', 'ONE', 'TWO (mine)', 'bottom'));
+  dialogStub.choice = 'cancel';
+  await w.run('VT/Plan.md');
+  assert.equal(dialogStub.asked.length, 1);
+  assert.deepEqual(dialogStub.asked[0], ['Plan']);
+  assert.equal(w.vault.textOf('VT/Plan.md'), L('top', 'ONE', 'TWO (mine)', 'bottom'));
+  assert.equal(w.reviews.reviewsOf('VT/Plan.md').length, 1);
+  dialogStub.choice = 'overwrite';
   await w.run('VT/Plan.md');
   assert.equal(w.vault.textOf('VT/Plan.md'), L('top', 'one', 'two', 'bottom'));
   assert.equal(w.reviews.reviewsOf('VT/Plan.md').length, 0);

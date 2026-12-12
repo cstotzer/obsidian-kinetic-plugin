@@ -33,6 +33,7 @@ import { KineticFolder, effectiveKineticFolder, instructionsFolderOf, newInstruc
 import { NO_ACTIVE_NOTE_NOTICE, declineNoticeParts, noReviewNoticeParts, restartNotice, saveFailedNoticeParts } from './core/vault-tools/review-notices';
 import { ObsidianReviewCount } from './adapters/obsidian/review-count';
 import { noteNoticeDeps, showNoteNotice } from './ui/chat/note-notice';
+import { askAboutEdits } from './ui/chat/decline-dialog';
 import { NoteNameIndex } from './core/notes/note-identity';
 import { NotePicker } from './core/notes/note-picker';
 import { effectiveAgentFolders, effectiveFolders, effectiveWritableFolders } from './core/vault-tools/scope';
@@ -990,7 +991,8 @@ export default class CopilotPlugin extends Plugin {
 
   /**
    * Declines the open review of the active note and says how it went (turn-review, Decision 11): the review of the
-   * conversation the active chat view shows, else the one with the newest write.
+   * conversation the active chat view shows, else the one with the newest write. Asks first when the user edited
+   * the note after the agent (change-sets, D7).
    */
   async declineActiveNote(): Promise<void> {
     const deps = noteNoticeDeps(this.app, this.noteNames, this.logger.forSource('vault-tools'));
@@ -1008,8 +1010,16 @@ export default class CopilotPlugin extends Plugin {
     const shown = this.chatViews.shownConversationId();
     const pick = open.find((review) => review.conversationId === shown) ?? open.reduce((newest, review) => (review.at > newest.at ? review : newest));
     if (!(await this.saveBeforeDecline(file.path, deps))) return;
-    const outcome = await reviews.decline(pick.conversationId, file.path, 'command');
-    if (outcome) showNoteNotice(declineNoticeParts(outcome), deps);
+    try {
+      const edited = await reviews.editedNotes(pick.conversationId, { path: file.path });
+      const choice = edited.length > 0 ? await askAboutEdits(this.app, edited.map((path) => this.noteNames.identity(path).label)) : 'keep';
+      if (choice === 'cancel') return;
+      const outcome = await reviews.decline(pick.conversationId, file.path, 'command', { overwrite: choice === 'overwrite' });
+      if (outcome) showNoteNotice(declineNoticeParts(outcome), deps);
+    } catch (error) {
+      this.logger.forSource('vault-tools').error(`Decline of ${file.path} by command failed`, error);
+      showNoteNotice(declineNoticeParts({ type: 'failed', path: file.path }), deps);
+    }
   }
 
   /** Saves the note's open editors; false (with the notice) when that fails, so nothing is declined. */
