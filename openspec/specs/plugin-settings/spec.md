@@ -206,7 +206,7 @@ The settings tab SHALL group the settings into one section per capability. Each 
 - **AND** the "Kinetic folder" setting, the instruction notes and "New instructions note" are under "Kinetic folder"
 - **AND** the agent notes and "New agent" are under "Agents"
 - **AND** the skill notes and "New skill" are under "Skills"
-- **AND** "Agents can change notes", "Allowed folders" and "Writable folders" are under "Vault tools", in this order
+- **AND** the "Semantic search" status, "Agents can change notes", "Allowed folders" and "Writable folders" are under "Vault tools", in this order
 - **AND** "Default action model" and the action list are under "Editor actions"
 - **AND** "Log level", "Log-file path" and "Open log folder" are under "Diagnostics"
 
@@ -331,3 +331,21 @@ Below the setting, the section SHALL list the instruction notes a new chat sessi
 - **GIVEN** `Kinetic/instructions/Instructions.md` exists
 - **WHEN** the user clicks "New instructions note"
 - **THEN** a note with a new unique name, `Kinetic/instructions/Instructions 1.md`, is created and opens, and the existing note is unchanged
+
+### Requirement: The settings tab shows whether agents search by meaning
+The "Vault tools" section SHALL show a read-only "Semantic search" line saying whether Latent is not installed, starting, indexing (with its progress), ready (with its note count) or unable to search by meaning, and whether agents therefore search notes by meaning or by text. It SHALL show Latent's status as of when the settings tab opens, have no control, and not be stored.
+
+#### Scenario: Latent not installed
+- **GIVEN** Latent is not installed
+- **WHEN** the user opens the settings tab
+- **THEN** "Semantic search" under "Vault tools" says Latent is not installed or not enabled and agents search notes by text
+
+#### Scenario: Latent indexing
+- **GIVEN** Latent is indexing, 1,234 of 5,000 notes done
+- **WHEN** the user opens the settings tab
+- **THEN** "Semantic search" says Latent is indexing (1,234 of 5,000 notes) and agents search by text until it is ready
+
+#### Scenario: Latent ready
+- **GIVEN** Latent is ready with 5,000 notes and can search by meaning
+- **WHEN** the user opens the settings tab
+- **THEN** "Semantic search" says Latent is ready (5,000 notes) and agents search notes by meaning
