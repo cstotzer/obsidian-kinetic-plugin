@@ -24,3 +24,5 @@ const required = require('./other');
 import { createStream } from 'rotating-file-stream';
 console.log('not through the logger');
 import { main } from '../main';
+import { getAPI } from 'obsidian-latent';
+import type { FakeLatent } from 'obsidian-latent/testing';

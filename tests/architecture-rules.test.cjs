@@ -49,6 +49,13 @@ const FORBIDDEN = {
     "import { createStream } from 'rotating-file-stream';",
     "console.log('not through the logger');",
     "import { main } from '../main';",
+    "import { getAPI } from 'obsidian-latent';",
+    "import type { FakeLatent } from 'obsidian-latent/testing';",
+  ],
+  // semantic-context (ADR 0048): only the Latent adapter imports obsidian-latent.
+  'src/adapters/obsidian/forbidden.ts': [
+    "import { getAPI } from 'obsidian-latent';",
+    "import type { LatentV1 } from 'obsidian-latent';",
   ],
   'src/adapters/a/forbidden.ts': [
     "import { view } from '../../ui/allowed';",
@@ -95,6 +102,7 @@ const FORBIDDEN = {
     "type T = import('../adapters/a/own').Thing2;",
     "import { createStream } from 'rotating-file-stream';",
     "import { main } from '../main';",
+    "import { getAPI } from 'obsidian-latent';",
   ],
   // The lint guard: only src/main.ts may sit directly in src/.
   'src/flat.ts': [
@@ -110,6 +118,8 @@ const ALLOWED = [
   'src/adapters/b/thing.ts',
   // May import the SDK and core.
   'src/adapters/sdk/allowed.ts',
+  // May import obsidian-latent and its testing entry.
+  'src/adapters/latent/allowed.ts',
   'src/ui/allowed.ts',
   'src/main.ts',
 ];
@@ -190,4 +200,12 @@ test('src: console.* is reported by no-console', () => {
   const r = results['src/core/forbidden.ts'];
   const line = r.lines.indexOf("console.log('not through the logger');") + 1;
   assert.ok(r.errors.some((e) => e.line === line && e.ruleId === 'no-console'));
+});
+
+test('obsidian-latent: the message names ADR 0048', () => {
+  for (const file of ['src/core/forbidden.ts', 'src/ui/forbidden.ts', 'src/adapters/obsidian/forbidden.ts']) {
+    const r = results[file];
+    const line = r.lines.indexOf("import { getAPI } from 'obsidian-latent';") + 1;
+    assert.ok(r.errors.some((e) => e.line === line && /ADR 0048/.test(e.message)), file);
+  }
 });

@@ -25,6 +25,16 @@ const sinkLibraryBan = {
   message: 'Only src/adapters/node/ may use rotating-file-stream; core and UI use the LogSink port (ADR 0015).',
 };
 
+// Latent's API package stays inside its adapter (ADR 0048).
+const LATENT = 'obsidian-latent';
+const latentBan = (message) => ({
+  paths: [{ name: LATENT, message }],
+  patterns: [{ group: [`${LATENT}/*`], message }],
+});
+const latentCore = latentBan('Only src/adapters/latent/ may use obsidian-latent; define a port in src/core/ (ADR 0048).');
+const latentUi = latentBan('Only src/adapters/latent/ may use obsidian-latent; use the SemanticIndex port (ADR 0048).');
+const latentAdapters = latentBan('Only the Latent adapter, src/adapters/latent/, may use obsidian-latent (ADR 0048).');
+
 // Bare names of every Node built-in (fs, fs/promises, path, child_process, os, …).
 const nodeBuiltins = builtinModules.filter((name) => !name.startsWith('node:') && !name.startsWith('_'));
 const coreMessage = 'src/core/ must not depend on outside systems, not even for types (ADR 0011). Define a port instead.';
@@ -78,9 +88,10 @@ export default defineConfig(
             { name: 'obsidian', message: coreMessage },
             { name: SDK, message: coreMessage },
             sinkLibraryBan,
+            ...latentCore.paths,
             ...nodeBuiltins.map((name) => ({ name, message: coreMessage })),
           ],
-          patterns: [{ group: [`${SDK}/*`, '@codemirror/*', 'node:*'], message: coreMessage }],
+          patterns: [{ group: [`${SDK}/*`, '@codemirror/*', 'node:*'], message: coreMessage }, ...latentCore.patterns],
         },
       ],
       // Not covered by no-restricted-imports: import('obsidian').App types,
@@ -101,11 +112,21 @@ export default defineConfig(
     },
   },
   {
+    files: ['src/adapters/**/*.ts'],
+    ignores: ['src/adapters/latent/**'],
+    rules: {
+      '@typescript-eslint/no-restricted-imports': ['error', latentAdapters],
+    },
+  },
+  {
     files: ['src/ui/**/*.ts'],
     plugins: { architecture },
     rules: {
       'architecture/folder-boundaries': 'error',
-      '@typescript-eslint/no-restricted-imports': ['error', { ...sdkBan, paths: [...sdkBan.paths, sinkLibraryBan] }],
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        { paths: [...sdkBan.paths, sinkLibraryBan, ...latentUi.paths], patterns: [...sdkBan.patterns, ...latentUi.patterns] },
+      ],
     },
   },
   // src/main.ts (the composition root) is unrestricted. It is the only .ts file
