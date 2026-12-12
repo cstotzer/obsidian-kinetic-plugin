@@ -10,6 +10,7 @@ import { browserTimers, type RenderContext, type UiTimers } from './context';
 import { noteNoticeDeps, showNoteNotice } from './note-notice';
 import { ChangedNotesView } from './changed-notes';
 import { reviewHostFor, type ReviewHost } from './review-host';
+import { askAboutEdits } from './decline-dialog';
 import { mountChatInput, type ChatInput } from './chat-input';
 import { readAutoPairBrackets } from './note-link-completion';
 import { NoteActions } from './note-actions';
@@ -355,6 +356,7 @@ export class CopilotChatView extends ItemView {
         host: reviewHostFor(reviews, {
           notify: (parts) => showNoteNotice(parts, deps),
           confirm: (options) => confirmDialog(this.app, options),
+          askAboutEdits: (paths) => askAboutEdits(this.app, paths.map((path) => names.identity(path).label)),
           openAt: (path, line, newTab) => {
             this.app.workspace
               .openLinkText(path, '', newTab, line === null ? undefined : { eState: { line } })
@@ -537,7 +539,7 @@ export class CopilotChatView extends ItemView {
   private buildChangedNotes(el: HTMLElement): void {
     const host = this.reviewHost();
     const noReviews: ReviewHost = {
-      list: () => [], accept() {}, acceptAll() {}, decline: async () => {}, declineAll: async () => {}, open: async () => {}, leave() {}, subscribe: () => () => {},
+      list: () => [], groups: () => [], accept() {}, acceptReply() {}, acceptAll() {}, decline: async () => {}, declineReply: async () => {}, declineAll: async () => {}, open: async () => {}, leave() {}, subscribe: () => () => {},
     };
     const reviewHost = host ?? noReviews;
     this.changedNotes = new ChangedNotesView(el, {

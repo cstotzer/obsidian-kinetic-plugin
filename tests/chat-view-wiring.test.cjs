@@ -67,6 +67,7 @@ const mocks = {
   '@microsoft/copilot-sdk': { CopilotClient: class {}, RuntimeConnection: {} },
   fs: { existsSync: () => false, mkdirSync: () => {} },
   '../settings/confirm-modal': { confirmDialog: async () => true },
+  './decline-dialog': { askAboutEdits: async () => 'keep' },
   './history-modal': { HistoryModal: class { constructor(app, options) { this.options = options; } open() { dialogs.history.push(this.options); } } },
   './rename-modal': { RenameModal: class { constructor(app, title, onSubmit) { this.title = title; this.onSubmit = onSubmit; } open() { dialogs.rename.push(this.title); } } },
 };
