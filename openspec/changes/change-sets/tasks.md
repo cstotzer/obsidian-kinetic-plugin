@@ -6,7 +6,7 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 
 ## 1. Baseline
 
-- [ ] 1.1 Baseline first (AGENTS.md: tests before moving code). Against today's code, pin what this change must keep: in `tests/review-set.test.cjs`, Accept and Decline of a whole note spanning two turns (both parts reverted, review closed), Decline all over three notes, a created note refused after a user edit, rename and delete; in `tests/changed-notes.test.cjs`, the host's one-note Decline without a dialog and Decline all's dialog text; in `tests/plugin-load.test.cjs`, the command declining the whole note of the active file. Add only cases not already there. Verify: `npm test` passes before any other change.
+- [x] 1.1 Baseline first (AGENTS.md: tests before moving code). Against today's code, pin what this change must keep: in `tests/review-set.test.cjs`, Accept and Decline of a whole note spanning two turns (both parts reverted, review closed), Decline all over three notes, a created note refused after a user edit, rename and delete; in `tests/changed-notes.test.cjs`, the host's one-note Decline without a dialog and Decline all's dialog text; in `tests/plugin-load.test.cjs`, the command declining the whole note of the active file. Add only cases not already there. Verify: `npm test` passes before any other change.
 
 ## 2. The review set by reply (core)
 

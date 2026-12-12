@@ -266,6 +266,24 @@ test('decline all runs the reviews oldest first and sums the notices', async () 
   assert.equal(reviews.list('c1').length, 1);
 });
 
+test('accept and decline of a whole note spanning two turns take every part and close the review (change-sets 1.1)', async () => {
+  const more = L('# Plan', 'Status: final', 'Goal', 'More', '');
+  const accepted = setup({ notes: { 'VT/Plan.md': more } });
+  accepted.write('VT/Plan.md', { turn: 't1' });
+  accepted.write('VT/Plan.md', { before: FINAL, after: more, turn: 't2' });
+  assert.deepEqual(accepted.reviews.accept('c1', 'VT/Plan.md', 'button'), { path: 'VT/Plan.md', changes: 2 });
+  assert.equal(accepted.reviews.openCount, 0);
+  assert.equal(accepted.vault.textOf('VT/Plan.md'), more);
+
+  const declined = setup({ notes: { 'VT/Plan.md': more } });
+  declined.write('VT/Plan.md', { turn: 't1' });
+  declined.write('VT/Plan.md', { before: FINAL, after: more, turn: 't2' });
+  const outcome = await declined.reviews.decline('c1', 'VT/Plan.md', 'button');
+  assert.deepEqual([outcome.type, outcome.reverted], ['declined', 2]);
+  assert.equal(declined.vault.textOf('VT/Plan.md'), DRAFT);
+  assert.equal(declined.reviews.openCount, 0);
+});
+
 test('accept all and the leave notices', () => {
   const { reviews, write } = setup();
   write('VT/A.md');

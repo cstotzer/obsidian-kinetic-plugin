@@ -607,6 +607,17 @@ test('the command: no leaf for the note declines as before, without a save', asy
   await w.finish();
 });
 
+test('the command: two replies in one note are both declined (change-sets 1.1)', async () => {
+  const w = await saveWorld();
+  w.record('e', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'one', 'two', 'bottom'), after: L('top', 'ONE', 'two', 'bottom') });
+  w.record('f', { tool: 'vault_edit_note', path: 'VT/Plan.md', before: L('top', 'ONE', 'two', 'bottom'), after: L('top', 'ONE', 'TWO', 'bottom') });
+  w.vault.setText('VT/Plan.md', L('top', 'ONE', 'TWO', 'bottom'));
+  await w.run('VT/Plan.md');
+  assert.equal(w.vault.textOf('VT/Plan.md'), L('top', 'one', 'two', 'bottom'));
+  assert.equal(w.reviews.reviewsOf('VT/Plan.md').length, 0);
+  await w.finish();
+});
+
 test('change-highlights: the extension is registered, the host reads the review set, and a recorded agent write refreshes the editors', async () => {
   editorStubs.reset();
   const { plugin, registered, gate } = createPlugin();
