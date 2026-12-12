@@ -10,6 +10,10 @@ import type { WriteToolName } from './plan';
 
 /** How many applied writes the journal keeps; the oldest is dropped beyond. */
 export const UNDO_JOURNAL_CAP = 100;
+/** How far back a search by meaning waits for the notes agents wrote (semantic-tools, design.md D3). */
+export const RECENT_WRITES_MS = 10 * 60_000;
+/** How many of those notes it waits for at most. */
+export const RECENT_WRITES_MAX = 50;
 
 export interface UndoEntry {
   /** The write's tool call id. */
@@ -69,6 +73,16 @@ export class UndoJournal {
       this.options.log.error('A journal listener failed', error);
     }
     return entry;
+  }
+
+  /** The distinct paths written in the last `sinceMs`, newest first, at most `max` (renames are not followed). */
+  recentPaths(sinceMs: number, max: number = RECENT_WRITES_MAX): string[] {
+    const from = this.now() - sinceMs;
+    const paths = new Set<string>();
+    for (let i = this.entries.length - 1; i >= 0 && paths.size < max; i--) {
+      if (this.entries[i].at >= from) paths.add(this.entries[i].path);
+    }
+    return [...paths];
   }
 
   /** The entry of a write's tool call, if the journal still has it. */

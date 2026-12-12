@@ -3,6 +3,7 @@
 // read on each call (ADR 0012), so a change applies to the next call.
 
 import type { Log } from '../diagnostics/logger';
+import type { SemanticIndex } from '../ports/semantic-index';
 import type { VaultPort } from '../ports/vault';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import {
@@ -25,6 +26,10 @@ export interface VaultToolContext {
   yieldNow(): Promise<void>;
   /** The selected agent's folders, for the tools of its session (agent-scopes); absent for the shared tools. */
   agent?: AgentFolderEntries;
+  /** The semantic index a search by meaning asks; absent or null: the text search only (semantic-tools). */
+  semantic?(): SemanticIndex | null;
+  /** The notes agents wrote in the last minutes, which a search by meaning waits for (semantic-tools). */
+  recentWrites?(): readonly string[];
 }
 
 /** The ignored entries last logged per tool set, so each changed result is logged once. */

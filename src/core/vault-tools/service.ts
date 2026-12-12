@@ -12,9 +12,10 @@ import type { Log } from '../diagnostics/logger';
 import type { ToolRule } from '../permissions/types';
 import type { AgentDefinition, PluginTool } from '../ports/copilot-runtime';
 import type { ReviewCountStore } from '../ports/review-count';
+import type { SemanticIndex } from '../ports/semantic-index';
 import type { VaultPort } from '../ports/vault';
 import { scopeOf, type VaultToolContext } from './context';
-import { UndoJournal } from './journal';
+import { RECENT_WRITES_MS, UndoJournal } from './journal';
 import { DeclinedNotes } from './declined-notes';
 import { ReviewSet } from './review';
 import { NoteWriteQueue } from './note-queue';
@@ -40,6 +41,8 @@ export interface VaultToolsOptions {
   conversationExists?: (conversationId: string) => boolean;
   /** Where the count of open reviews is kept across a restart (turn-review, Decision 10). */
   reviewCount?: ReviewCountStore;
+  /** The semantic index, read on each call: `main.ts` builds it after the tools (semantic-tools). */
+  semanticIndex?: () => SemanticIndex | null;
 }
 
 /** Where rules are registered (`plugin.toolRules`). */
@@ -67,6 +70,8 @@ export class VaultTools {
       kineticFolder: options.kineticFolder ?? (() => KINETIC_FOLDER_DEFAULT),
       now: options.now ?? (() => Date.now()),
       yieldNow: options.yieldNow ?? (() => new Promise((resolve) => setTimeout(resolve, 0))),
+      semantic: () => options.semanticIndex?.() ?? null,
+      recentWrites: () => this.journal.recentPaths(RECENT_WRITES_MS),
     });
     this.declinedNotes = new DeclinedNotes({ log: options.log, conversationExists: options.conversationExists });
     this.reviews = new ReviewSet({
