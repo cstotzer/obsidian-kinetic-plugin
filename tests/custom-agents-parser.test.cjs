@@ -256,3 +256,34 @@ test('kinetic-skills of the wrong type is a bad Kinetic field; Copilot\'s skills
 test('kinetic-skills in frontmatter that does not parse makes the note unreadable', () => {
   assert.equal(parse('---\nname: W\ndescription: d\nbroken: [\nkinetic-skills: wiki\n---\nBody').readable, false);
 });
+
+// ── kinetic-search (agent-search-scopes 1.2) ─────────────────────────────────
+const search = (front) => parse(note(`description: d\ntools: [read, search]\n${front}`));
+
+test('kinetic-search: a list of scope names, or one text as one name, never split at commas', () => {
+  assert.deepEqual(search('kinetic-search: [wiki pages, wiki sources]').search, ['wiki pages', 'wiki sources']);
+  assert.deepEqual(search('kinetic-search: "pages, drafts"').search, ['pages, drafts']);
+});
+
+test('kinetic-search: names that differ only in case count once, the first spelling kept; blanks dropped', () => {
+  assert.deepEqual(search('kinetic-search: [Wiki, wiki, " WIKI "]').search, ['Wiki']);
+  assert.deepEqual(search('kinetic-search: ["", " wiki "]').search, ['wiki']);
+});
+
+test('kinetic-search: absent, null, [] and blank are no scopes', () => {
+  for (const front of ['color_free: x', 'kinetic-search:', 'kinetic-search: []', 'kinetic-search: "  "']) {
+    assert.equal(search(front).search, null, front);
+  }
+});
+
+test('kinetic-search of the wrong type is a bad Kinetic field, checked after kinetic-skills; no ignored-field warning', () => {
+  for (const value of ['3', '[wiki, 2]', '{a: true}', 'true']) {
+    assert.equal(search(`kinetic-search: ${value}`).badKineticField, 'kinetic-search', value);
+  }
+  assert.equal(search('kinetic-skills: 3\nkinetic-search: 3').badKineticField, 'kinetic-skills');
+  assert.deepEqual(search('kinetic-read: [Wiki]\nkinetic-skills: [wiki-ingest]\nkinetic-search: [wiki pages]').warnings, []);
+});
+
+test('kinetic-search in frontmatter that does not parse makes the note unreadable', () => {
+  assert.equal(parse('---\nname: Curator\ntools: search\nkinetic-search: wiki\nbroken: [\n---\nBody').readable, false);
+});
