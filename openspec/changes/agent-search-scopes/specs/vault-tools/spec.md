@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: A selected agent with search scopes searches inside one of them
-While the selected agent has search scopes, the search tool SHALL take an optional scope argument whose description lists them. With one scope, a call without a scope SHALL use it; with several, such a call SHALL be refused with the list. A search by meaning in a scope SHALL return only notes inside both the scope and the session's read scope, with the folder and tag arguments still applied, and its first line SHALL name the scope.
+While the selected agent has search scopes, the search tool SHALL take an optional scope argument whose description lists them. With one scope, a call with a query and without a scope SHALL use it; with several, such a call SHALL be refused with the list. A search by meaning in a scope SHALL return only notes inside both the scope and the session's read scope, with the folder and tag arguments still applied, and its first line SHALL name the scope.
 
 #### Scenario: One scope is the default
 - **GIVEN** Latent is ready, a scope `wiki pages` in Latent's settings covers `Wiki/pages`, and the selected agent has `kinetic-search: [wiki pages]`
@@ -12,6 +12,11 @@ While the selected agent has search scopes, the search tool SHALL take an option
 - **GIVEN** the selected agent has `kinetic-search: [wiki pages, wiki sources]`
 - **WHEN** the agent searches for "delta lake" without a scope
 - **THEN** the call is refused, the refusal says to choose a scope and lists `wiki pages` and `wiki sources`, and nothing is searched
+
+#### Scenario: Several scopes and Latent not installed
+- **GIVEN** Latent is not installed and the selected agent has `kinetic-search: [wiki pages, wiki sources]`
+- **WHEN** the agent searches for "delta lake" without a scope
+- **THEN** the call is refused and lists both scopes, as when Latent is ready
 
 #### Scenario: A chosen scope
 - **GIVEN** Latent is ready, scopes `wiki pages` and `wiki sources` exist in Latent's settings, and the selected agent lists both
@@ -34,7 +39,7 @@ While the selected agent has search scopes, the search tool SHALL take an option
 - **THEN** the search runs in `wiki pages`
 
 ### Requirement: A search scope the agent cannot use is refused with the agent's scopes
-A call SHALL be refused, and nothing searched, when it names a scope the selected agent does not list, or when Latent is there and does not have the scope or cannot use it. The refusal SHALL list the scopes of the agent that Latent can use (or all of the agent's scopes when it names one the agent does not list), SHALL NOT name any other of Latent's scopes, and, for a scope Latent does not have or cannot use, SHALL tell the agent to tell the user to check the scope in Latent's settings.
+A call SHALL be refused, and nothing searched, when it names a scope the agent does not list, or when it has a query and Latent is there but lacks the scope or cannot use it. The refusal SHALL list the agent's scopes (only those Latent can use, when the fault is Latent's) and SHALL NOT name any other of Latent's scopes. For a scope Latent lacks or cannot use, it SHALL tell the agent to have the user check it in Latent's settings.
 
 #### Scenario: A scope the agent does not list
 - **GIVEN** the selected agent has `kinetic-search: [wiki pages]`, and Latent also has a scope `private`
@@ -52,7 +57,7 @@ A call SHALL be refused, and nothing searched, when it names a scope the selecte
 - **THEN** the call is refused, the refusal says the agent has no usable scope and tells the agent to tell the user to check the scope in Latent's settings
 
 ### Requirement: A search scope that cannot be applied falls back to the text search and says so
-When a scope applies to a call but the search cannot run by meaning in it (Latent absent, off, not ready, unable to search by meaning, without search scopes, or failing), or the call has a tag and no query, the tool SHALL run today's text search inside the session's read scope, and the result's first line SHALL say that the scope could not be applied and why.
+When a call of an agent with search scopes has no query, or its scope cannot be searched by meaning (Latent absent, off, not ready, unable to search by meaning, without search scopes or failing), the tool SHALL run today's text search inside the session's read scope, and the result's first line SHALL say that the scope could not be applied and why. A call without a query SHALL NOT be refused for naming no scope, also with several; its line then SHALL name no scope.
 
 #### Scenario: Latent not installed
 - **GIVEN** Latent is not installed and the selected agent has `kinetic-read: [Wiki]` and `kinetic-search: [wiki pages]`
@@ -72,12 +77,12 @@ When a scope applies to a call but the search cannot run by meaning in it (Laten
 #### Scenario: A tag without a query
 - **GIVEN** Latent is ready and the selected agent has `kinetic-search: [wiki pages]`
 - **WHEN** the agent searches for the tag `#topic` with no query
-- **THEN** the tag search runs inside the read scope, and the first line says the scope could not be applied because a search in a scope needs a query
+- **THEN** the tag search runs inside the read scope, and the first line says the search scopes could not be applied because a search in a scope needs a query
 
-#### Scenario: Several scopes and Latent not installed
-- **GIVEN** Latent is not installed and the selected agent has `kinetic-search: [wiki pages, wiki sources]`
-- **WHEN** the agent searches for "delta lake" without a scope
-- **THEN** the call is refused and lists both scopes, as when Latent is ready
+#### Scenario: A tag without a query and several scopes
+- **GIVEN** the selected agent has `kinetic-search: [wiki pages, wiki sources]`
+- **WHEN** the agent searches for the tag `#topic` with no query and no scope
+- **THEN** the tag search runs inside the read scope, and the first line says the search scopes could not be applied because a search in a scope needs a query
 
 ### Requirement: Chat and agents without search scopes keep the search tool as it is
 The search tool of "Chat", of a selected agent without search scopes, and of a note agent started by delegation from "Chat" SHALL have no scope argument, and its description, results and log lines SHALL be the same as without this capability.

@@ -42,15 +42,16 @@ Decided without Christoph (runs file, from the issue): one listed scope is the d
 
 An agent with `kinetic-search` but no search tool in its mapped tool list gets no search tool, so the field has no effect; no warning (the Agents section shows the tools already).
 
-### D2. Q1: where the rules live and how the agent's list reaches the tool (**Proposed**)
+### D2. Q1: where the rules live and how the agent's list reaches the tool (accepted by Christoph on 2026-12-12 (gate P))
 
 - **Rules:** a new pure module `src/core/vault-tools/search-scopes.ts` beside `semantic-search.ts`, not inside it. It holds no Latent call and no log; it answers from its inputs:
 
 ```ts
 export type ScopeNotApplied = 'not installed' | 'unreachable' | 'no scopes' | 'scopes failed' | 'no query' | TextReason;
-/** Step 1: the agent's list and the argument. */
-export function pickScope(list: readonly string[], arg: unknown):
+/** Step 1: the agent's list and the argument. A call without a query is never `missing`. */
+export function pickScope(list: readonly string[], arg: unknown, hasQuery: boolean):
   | { ok: true; name: string; how: 'default' | 'chosen' }
+  | { ok: true; name: null; how: 'none' } // no query and no scope named
   | { ok: false; refusal: 'missing' | 'not listed' | 'invalid' };
 /** Step 2: Latent's scopes against the agent's list. */
 export function checkScope(name: string, list: readonly string[], latent: readonly SemanticScope[]):
@@ -67,15 +68,15 @@ Alternatives: inside `semantic-search.ts` (one file fewer, but mixes rules that 
 
 After today's argument, folder and read-scope checks, for a tool set whose agent has `search`:
 
-1. `pickScope(list, args.scope)`: a non-string `scope` is "Invalid arguments: scope must be a text."; a given name is matched trimmed and ignoring case against the list and becomes the list's spelling (`chosen`); no name with one entry is that entry (`default`); no name with several is refused (`missing`); a name not in the list is refused (`not listed`). Refusals happen before Latent is asked, so they hold with Latent absent (spec "Several scopes and Latent not installed").
-2. Query empty (a tag search): not applied, `no query` (Q3); the text search runs.
+1. `pickScope(list, args.scope, hasQuery)`: a non-string `scope` is "Invalid arguments: scope must be a text."; a given name is matched trimmed and ignoring case against the list and becomes the list's spelling (`chosen`); a name not in the list is refused (`not listed`). With a query, no name with one entry is that entry (`default`) and no name with several is refused (`missing`). Without a query, no name is no scope (`none`), however many the agent has: the call cannot run in a scope, so it never has to choose one. Refusals happen before Latent is asked, so they hold with Latent absent (spec "Several scopes and Latent not installed").
+2. Query empty (a tag search): not applied, `no query` (Q3); the text search runs, and its line names the scope only when the call named one.
 3. `ctx.semantic()` null, or `status().available` false: not applied, `not installed` (`absent`, `unloaded`, no index) or `unreachable` (`failed`).
 4. Latent available: `index.scopes()`. `unsupported` → not applied, `no scopes`; any other failure → not applied, `scopes failed`. A list → `checkScope`: a name Latent does not list is refused `unknown`, one it lists as not usable is refused `unusable`; both refusals list `usable`, the agent's names that Latent lists as usable, in the agent's order (never another Latent scope).
 5. `chooseSearch` as today. `text` → not applied with its `TextReason` (and progress). `latent` → `searchByMeaning` with `scope`; a fallback (any failure, including `invalid` when the scope became unusable between step 4 and the search) → not applied, `latent failed`.
 
 A tool set without `search` skips all of this and ignores a `scope` argument, as today's handler ignores unknown arguments (pick 3 A).
 
-### D4. Q2: when `scopes()` is called (**Proposed**)
+### D4. Q2: when `scopes()` is called (accepted by Christoph on 2026-12-12 (gate P))
 
 Once per scoped call, in step 4, whenever Latent is available (also while it starts or indexes, so a typo is refused the same way in every state), and never cached. Latent has no change event and says to ask again when the list is needed; the user can rename a scope in Latent's settings at any moment; the call is in-process and reads settings, so its cost is small next to a search. A call that is refused in step 1 or that has no query never asks.
 
@@ -83,12 +84,12 @@ Port: `scopes(): Promise<SemanticOutcome<SemanticScope[]>>`, `SemanticScope = { 
 
 Alternatives: once per session with a refresh on `invalid` (stale after a settings change, and `invalid` does not say which argument was wrong); only Latent's `invalid-argument` on the search, without `scopes()` (cannot tell unknown from unusable, cannot list the usable ones, and refuses only while Latent is ready).
 
-### D5. Q3: the empty list and the tag-only call (**Proposed**)
+### D5. Q3: the empty list and the tag-only call (accepted by Christoph on 2026-12-12 (gate P))
 
 - **Empty list = no field.** `kinetic-search: []` gives the agent no scopes and today's tool, like an empty `kinetic-read` gives no narrowing (custom-agents, "No field or an empty list"). Refusing every search for an empty list would make a typo-free but empty field silently break the agent.
-- **Tag only = not applied.** Latent's `search` needs a query of at least one character, so a tag-only call cannot run in a scope. It runs today's tag search inside the read scope with the "not applied" line, reason `no query`. Alternatives: refuse it (the agent would lose tag search entirely); send the tag as the query in keyword mode (searches the tag as words, not the tag, and differs from the tag search agents know).
+- **Tag only = not applied.** Latent's `search` needs a query of at least one character, so a tag-only call cannot run in a scope. It runs today's tag search inside the read scope with the "not applied" line, reason `no query`. It is never refused for naming no scope, also with several (gate P finding F1); a scope it does name must still be a text on the agent's list, and is not checked against Latent (D4). Alternatives: refuse it (the agent would lose tag search entirely); send the tag as the query in keyword mode (searches the tag as words, not the tag, and differs from the tag search agents know).
 
-### D6. Q4: the wording (**Proposed**)
+### D6. Q4: the wording (accepted by Christoph on 2026-12-12 (gate P))
 
 Refusals use `refused(reason, clause)` (`results.ts`), so they read "Not a user decision: the plugin refused this call because …". Names in backticks, joined by ", ".
 
@@ -103,6 +104,8 @@ The "not applied" line is the result's first line and replaces today's `textReas
 
 `Search scope \`wiki pages\` not applied: <why> <kind> over every note you may read, not only the scope.`
 
+A call without a query that named no scope has a line that names none: `Search scopes not applied: a search in a scope needs a query. Tag search over every note you may read.`
+
 `<kind>` is `Text search (all words must appear)` or, without a query, `Tag search`. `<why>` reuses `textReasonLine`'s texts for the `TextReason`s ("Latent is still indexing (1,234 of 5,000 notes).", "Latent is still starting.", "Latent reports an error.", "Latent cannot search by meaning right now.", "Latent's search failed.", "Latent could not be reached.") and adds: `not installed` "Latent is not installed or not turned on.", `no scopes` "this version of Latent has no search scopes.", `scopes failed` "Latent could not list its search scopes.", `no query` "a search in a scope needs a query."
 
 A search by meaning in a scope names it in its head line: `Search by meaning (Latent) in the search scope \`wiki pages\`. These are candidates: …` (and the same insert in the weaker-matches and no-notes lines).
@@ -115,7 +118,7 @@ No new source. Counts and outcomes only; never a scope name, the query, an excer
 
 | Source | Level | Where | Text / details | Redacted |
 | --- | --- | --- | --- | --- |
-| `vault-tools` | debug | `search.ts`, end of a scoped search (changed line) | today's line plus `, scope <default\|chosen\|not applied (<reason>)> of <n> scopes` before the duration | scope names, query |
+| `vault-tools` | debug | `search.ts`, end of a scoped search (changed line) | today's line plus `, scope <default\|chosen\|not applied (<reason>)> of <n> scopes` before the duration (a tag-only call: `not applied (no query)`, with or without a scope named) | scope names, query |
 | `vault-tools` | debug | `search.ts`, a refused scope (new) | `vault_search_notes: scope refused (<missing\|not listed\|invalid\|unknown\|unusable>), <n> scopes` | scope names |
 | `vault-tools` | warn | `semantic-search.ts`, failed Latent search (unchanged) | `vault_search_notes: Latent search failed (<reason>), text search ran` | — |
 | `semantic-context` | debug | adapter, `scopes()` (new) | `Latent call` `{ method: 'scopes', ms, scopes, usable }`; `Latent call refused` `{ method: 'scopes', reason: 'unsupported' }` | scope names |
@@ -126,9 +129,9 @@ No new source. Counts and outcomes only; never a scope name, the query, an excer
 
 Each new or changed line gets a recording-Log test (source, level, text, no scope name).
 
-### D8. No ADR
+### D8. No ADR (accepted by Christoph on 2026-12-12 (gate P))
 
-ADR 0046 already names `kinetic-search` as a Kinetic field under its rules (wrong type invalid, never passed to Copilot, combined with the read folders), and ADR 0048 already says new port calls such as search scopes are added "when a consumer needs them, each behind `supports()`" and that every hit is filtered by the read scope. Nothing here contradicts or extends them across another capability. If gate P wants the rule "a scope only narrows; a scope that cannot be applied falls back inside the read scope" bound for #85 and later tools, it can become ADR 0050.
+ADR 0046 already names `kinetic-search` as a Kinetic field under its rules (wrong type invalid, never passed to Copilot, combined with the read folders), and ADR 0048 already says new port calls such as search scopes are added "when a consumer needs them, each behind `supports()`" and that every hit is filtered by the read scope. Nothing here contradicts or extends them across another capability. If gate P wants the rule "a scope only narrows; a scope that cannot be applied falls back inside the read scope" bound for #85 and later tools, it can become ADR 0050. #85 `semantic-related-tools`, the second consumer of the rules, may raise it.
 
 ### Libraries considered
 
