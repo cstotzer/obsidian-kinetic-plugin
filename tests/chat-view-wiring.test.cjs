@@ -875,7 +875,7 @@ test('agent picker: /agent <name> selects like the menu, /agent alone opens the 
 test('wiring: the view asks the vault tools for the selected agent\'s folders (agent-scopes 3.1)', async () => {
   const asked = [];
   const curator = { ...noteAgent('curator', 'Curator'), folders: { read: ['Wiki'], write: null } };
-  const vaultTools = { ...reviewWorld().vaultTools, tools: (agent) => { asked.push(agent); return []; } };
+  const vaultTools = { ...reviewWorld().vaultTools, tools: (agent) => { asked.push(agent); return []; }, agentFolders: (entries) => ({ name: entries.name, read: null, write: null, ignored: [] }) };
   let session = null;
   const runtime = { state: { status: 'ready' }, beginActivity: () => () => {}, createSession: async () => { session = fakeSession(); return session; } };
   const ui = await openView({
@@ -893,6 +893,33 @@ test('wiring: the view asks the vault tools for the selected agent\'s folders (a
   ui.enter();
   await settle();
   assert.deepEqual(asked, [{ name: 'curator', read: ['Wiki'], write: null }]);
+  session.emit('session.idle');
+  await settle();
+});
+
+test('wiring: the selected agent is told its folders through the vault tools (agent-folders-hint 2.1)', async () => {
+  const asked = [];
+  const curator = { ...noteAgent('curator', 'Curator'), folders: { read: ['Wiki'], write: null } };
+  const vaultTools = { ...reviewWorld().vaultTools, tools: () => [], agentFolders: (entries) => { asked.push(entries); return { name: entries.name, read: ['Wiki'], write: null, ignored: [] }; } };
+  let session = null;
+  let options = null;
+  const runtime = { state: { status: 'ready' }, beginActivity: () => () => {}, createSession: async (sessionOptions) => { options = sessionOptions; session = fakeSession(); return session; } };
+  const ui = await openView({
+    vaultTools,
+    hostValues: {
+      runtime,
+      customAgents: {
+        agents: () => [curator.definition], settled: async () => ({ invalid: 0 }), builtinTools: new Set(),
+        snapshot: () => ({ all: [curator], valid: [curator], invalid: [] }), onChange: () => () => {},
+      },
+    },
+  });
+  ui.view.conversations.current().agent = 'curator';
+  ui.type('hello');
+  ui.enter();
+  await settle();
+  assert.deepEqual(asked, [{ name: 'curator', read: ['Wiki'], write: null }]);
+  assert.match(options.agents.find((a) => a.name === 'curator').prompt, /\n\nYour folders: you read notes only in `Wiki`\. /);
   session.emit('session.idle');
   await settle();
 });

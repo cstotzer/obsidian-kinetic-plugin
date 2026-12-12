@@ -28,7 +28,7 @@ export interface ChatViewHost {
   runtime(): RuntimeManager<CopilotSession> | null;
   activeNote(): ActiveNotePort;
   models(): readonly CatalogModel[];
-  vaultTools(): Pick<VaultTools, 'tools' | 'agents' | 'writesEnabled' | 'reviews' | 'declinedNotes'> | null;
+  vaultTools(): Pick<VaultTools, 'tools' | 'agents' | 'agentFolders' | 'writesEnabled' | 'reviews' | 'declinedNotes'> | null;
   /** The instruction notes for a session about to open (instruction-notes); never rejects. */
   instructionNotes(): Promise<InstructionNotes>;
   /** What a new session would get, read without a log line (instruction-notes); never rejects. */

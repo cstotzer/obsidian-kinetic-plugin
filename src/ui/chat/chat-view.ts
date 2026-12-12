@@ -120,6 +120,8 @@ export class CopilotChatView extends ItemView {
       // Read per new session: a settings change applies to the next conversation (vault-tools).
       // A selected note agent's folders narrow the session's tools (agent-scopes).
       tools: (agent) => host.vaultTools()?.tools(agent) ?? [],
+      // Without VaultTools there is no folder line (agent-folders-hint).
+      agentFolders: (agent) => host.vaultTools()?.agentFolders(agent) ?? { name: agent.name, read: null, write: null, ignored: [] },
       // The selected agent's skills, read per new or resumed session and live after it (vault-skills).
       ...(host.skills() ? { skills: host.skills()!, skillsChanged: (listener: () => void) => host.skills()!.onChange(listener) } : {}),
       // The Notes Explorer first, then the valid agent notes (custom-agents), read per new or resumed session after the notes are settled.

@@ -169,3 +169,14 @@ test('tools(agent): log lines are exact and hold no note text; ignored entries a
   assert.deepEqual(warn.map((e) => [e.source, e.text]), [['vault-tools', 'Path refused (agent read): vault_read_note Projects/b.md (agent wiki)']]);
   assert.doesNotMatch(entries.map((e) => e.text).join('\n'), /secret text|other text/);
 });
+
+// ── agentFolders (agent-folders-hint 2.1) ────────────────────────────────────
+test('agentFolders(entries): the effective folders as the tools check them, ignored entries left out, read live', () => {
+  const { service, settings } = agentService({ vaultWriteToolsEnabled: true, vaultToolsFolders: ['Wiki'] });
+  const entries = { name: 'wiki', read: ['Wiki', 'Archive'], write: ['Wiki/pages'] };
+  const folders = service.agentFolders(entries);
+  assert.deepEqual([folders.name, folders.read, folders.write], ['wiki', ['Wiki'], ['Wiki/pages']]);
+  settings.vaultToolsFolders = ['Archive'];
+  assert.deepEqual(service.agentFolders(entries).read, ['Archive']);
+  assert.deepEqual([service.agentFolders({ name: 'none', read: null, write: null }).read, service.agentFolders({ name: 'none', read: null, write: null }).write], [null, null]);
+});
