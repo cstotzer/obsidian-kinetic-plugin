@@ -180,3 +180,10 @@ test('a pickable agent carries its kinetic-skills; "Chat" carries none', () => {
   assert.deepEqual(resolveSelection('w', snap).agent.skills, ['wiki']);
   assert.equal(chatAgentEntry().skills, undefined);
 });
+
+// ── kinetic-search (agent-search-scopes 1.3) ─────────────────────────────────
+test('a pickable agent carries its kinetic-search; "Chat" carries none', () => {
+  const snap = snapshot([{ ...valid('curator', 'Curator'), search: ['wiki pages'] }]);
+  assert.deepEqual(resolveSelection('curator', snap).agent.search, ['wiki pages']);
+  assert.equal(chatAgentEntry().search, undefined);
+});

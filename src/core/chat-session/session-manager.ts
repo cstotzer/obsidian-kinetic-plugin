@@ -225,10 +225,18 @@ interface AgentsAtOpen {
   folders?: { read: number | 'all'; write: number | 'all' };
   /** Whether the selected note agent was told its folders; absent for "Chat". */
   foldersLine?: boolean;
+  /** The number of the selected note agent's search scopes; absent without any (agent-search-scopes). */
+  searchScopes?: number;
 }
 
 /** `all` for no entries (no narrowing), else their number: counts only, never a folder. */
 const folderCount = (entries: readonly string[] | null): number | 'all' => entries?.length || 'all';
+
+/** The selected agent's scope count for its session lines: a number only, never a name. */
+const searchScopeCount = (agent: AgentAtOpen): { searchScopes?: number } => (agent.folders?.search?.length ? { searchScopes: agent.folders.search.length } : {});
+
+/** The scope count as the field of a session line, absent without scopes. */
+const searchScopeLine = ({ searchScopes }: { searchScopes?: number }): { agentSearchScopes?: number } => (searchScopes ? { agentSearchScopes: searchScopes } : {});
 
 /** The number of skills a resumed session got, for its info line: a count only. */
 const skillCount = (options: SessionOptions): { skills?: number } => (options.skills ? { skills: options.skills.list().length } : {});
@@ -377,6 +385,7 @@ export class ChatSessionManager {
     const agentState: AgentsAtOpen = {
       invalid: invalidAgents, removed: agentToolsRemoved, foldersLine,
       ...(agent.folders ? { folders: { read: folderCount(agent.folders.read), write: folderCount(agent.folders.write) } } : {}),
+      ...searchScopeCount(agent),
     };
     // The reply starts with the "earlier turns" divider when messages precede the turn's own user message and reply,
     // which the chat adds before it sends.
@@ -385,7 +394,7 @@ export class ChatSessionManager {
       try {
         const session = await runtime.resumeSession(lastId, options, signal);
         this.register(thread, session, options, true, instructions, agentState);
-        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT, ...(agentState.folders ? { agentFolders: agentState.folders } : {}), ...skillCount(options) });
+        this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT, ...(agentState.folders ? { agentFolders: agentState.folders } : {}), ...searchScopeLine(agentState), ...skillCount(options) });
         // A note agent ran in this session: the next "Chat" resume of it deselects (ADR 0044).
         if (agent.name !== undefined && thread.agentSession !== lastId) {
           thread.agentSession = lastId;
@@ -450,7 +459,8 @@ export class ChatSessionManager {
     result.name = definition.name;
     result.skills = resolution.agent.skills;
     const { folders } = resolution.agent;
-    if (folders) result.folders = { name: definition.name, ...folders };
+    const { search } = resolution.agent;
+    if (folders) result.folders = { name: definition.name, ...folders, ...(search?.length ? { search } : {}) };
     const rule = agentModel(definition, this.options.models?.() ?? null);
     if ('locked' in rule) {
       if (thread.model !== rule.locked) {
@@ -584,6 +594,7 @@ export class ChatSessionManager {
       ...(agentState.folders ? { agentFolders: agentState.folders } : {}),
       // A boolean, never the line or a folder.
       ...(agentState.foldersLine !== undefined ? { agentFoldersLine: agentState.foldersLine } : {}),
+      ...searchScopeLine(agentState),
       // Skill names only, never a skill's text or description.
       ...(options.skills ? { skills: options.skills.list().map((skill) => skill.name) } : {}),
       // Names and tool names only, never an agent's prompt or description.
@@ -764,8 +775,8 @@ export class ChatSessionManager {
     const { options, agentToolsRemoved, foldersLine } = this.sessionOptions(thread, instructions, agent, lastId);
     try {
       const session = await runtime.resumeSession(lastId, options, signal);
-      this.register(thread, session, options, true, instructions, { invalid: invalidAgents, removed: agentToolsRemoved, foldersLine });
-      this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT, ...skillCount(options) });
+      this.register(thread, session, options, true, instructions, { invalid: invalidAgents, removed: agentToolsRemoved, foldersLine, ...searchScopeCount(agent) });
+      this.log.info('Session resumed', { conversation: thread.id, session: lastId, model: thread.model, selectedAgent: options.selectedAgent ?? CHAT_AGENT, ...searchScopeLine(searchScopeCount(agent)), ...skillCount(options) });
       if (agent.name !== undefined && thread.agentSession !== lastId) {
         thread.agentSession = lastId;
         agent.changed = true;

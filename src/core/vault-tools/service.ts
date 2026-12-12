@@ -107,12 +107,13 @@ export class VaultTools {
 
   /**
    * The tools for a new chat session: the three read tools, and the two write tools while note changes are on.
-   * A selected agent with Kinetic folders gets its own set, narrowed to them (agent-scopes, design.md D4); the
-   * write queue and the journal stay shared. "Chat" and agents without folders get the shared set.
+   * A selected agent with Kinetic folders gets its own set, narrowed to them (agent-scopes, design.md D4), and one
+   * with search scopes gets its own set whose search tool offers them (agent-search-scopes, design.md D2); the
+   * write queue and the journal stay shared. "Chat" and agents with neither get the shared set.
    */
   tools(agent?: AgentFolderEntries): readonly PluginTool[] {
-    const narrowed = (agent?.read?.length ?? 0) + (agent?.write?.length ?? 0) > 0;
-    const all = narrowed ? this.build({ ...this.ctx, agent }) : this.all;
+    const own = (agent?.read?.length ?? 0) + (agent?.write?.length ?? 0) + (agent?.search?.length ?? 0) > 0;
+    const all = own ? this.build({ ...this.ctx, agent }) : this.all;
     return this.writesEnabled ? all : all.filter((tool) => tool.access === 'read');
   }
 
