@@ -1,0 +1,174 @@
+// The search by meaning of vault_search_notes (vault-tools and semantic-context;
+// design.md of semantic-tools, D1 to D6): which search runs, the session's read
+// scope as a Latent filter, and Latent's hits as result lines. Every hit passes
+// the read scope's check before it becomes a line (ADR 0048). Pure: the index is
+// the `SemanticIndex` port; nothing here touches Obsidian or Latent.
+
+import { noteLink } from '../notes/note-identity';
+import type { SemanticFailure, SemanticFilter, SemanticHit, SemanticIndex, SemanticStatus } from '../ports/semantic-index';
+import { scopeOf, type VaultToolContext } from './context';
+import { checkPath, type ScopeContext } from './scope';
+
+/** Why a search with a text ran as a text search although Latent is installed; also the reason its log line names. */
+export type TextReason = 'starting' | 'indexing' | 'error' | 'no meaning' | 'latent unreachable' | 'latent failed';
+
+export interface IndexingProgress {
+  done: number;
+  total: number;
+}
+
+export type SearchChoice =
+  | { use: 'latent' }
+  /** `reason` null: today's search, with no line about Latent. */
+  | { use: 'text'; reason: TextReason | null; progress?: IndexingProgress };
+
+/** A filter larger than this leaves the scope part out (Latent takes at most 64); the per-hit check keeps the scope. */
+export const MAX_SCOPE_FILTERS = 60;
+/** How long a search by meaning waits for the notes agents just wrote. */
+export const SETTLE_TIMEOUT_MS = 2_000;
+/** As the text search's excerpt. */
+export const SNIPPET_MAX_CHARS = 160;
+
+const CANDIDATE_ADVICE = 'Read a note before you rely on it; if none answers the question, tell the user the answer is not in their notes.';
+const CANDIDATES_LINE = 'Search by meaning (Latent). These are candidates: read a note before you rely on it; if none answers the question, tell the user the answer is not in their notes.';
+const WEAKER_LINE = `Search by meaning (Latent). No close match; these are weaker matches. ${CANDIDATE_ADVICE}`;
+const NONE_LINE = 'Search by meaning (Latent). No notes found. Tell the user the answer is not in their notes; do not guess.';
+const PARTIAL_LINE = 'Latent\'s index does not hold every note yet; a note may be missing.';
+const UNSETTLED_LINE = 'Notes changed in the last minutes may not be found yet.';
+
+/** Which search runs for these arguments and Latent's status (design.md, D1); `status` null: no index. */
+export function chooseSearch(status: SemanticStatus | null, { query }: { query: string; tag: string | null }): SearchChoice {
+  const text = (reason: TextReason | null): SearchChoice => ({ use: 'text', reason });
+  if (query === '' || !status) return text(null);
+  if (!status.available) return text(status.reason === 'failed' ? 'latent unreachable' : null);
+  switch (status.state) {
+    case 'starting': return text('starting');
+    case 'indexing': return { use: 'text', reason: 'indexing', ...(status.progress ? { progress: status.progress } : {}) };
+    case 'error': return text('error');
+    case 'ready': return status.semantic ? { use: 'latent' } : text('no meaning');
+    default: return text('no meaning');
+  }
+}
+
+/** The line on top of a text search that did not run by meaning (design.md, D4). */
+export function textReasonLine(reason: TextReason, progress?: IndexingProgress, locale?: string): string {
+  const counted = progress ? ` (${progress.done.toLocaleString(locale)} of ${progress.total.toLocaleString(locale)} notes)` : '';
+  const why: Record<TextReason, string> = {
+    starting: 'Latent is still starting.',
+    indexing: `Latent is still indexing${counted}.`,
+    error: 'Latent reports an error.',
+    'no meaning': 'Latent cannot search by meaning right now.',
+    'latent failed': 'Latent\'s search failed.',
+    'latent unreachable': 'Latent could not be reached.',
+  };
+  return `Text search (all words must appear): ${why[reason]}`;
+}
+
+const anyOf = (folders: readonly string[]): SemanticFilter => ({ any: folders.map((folder) => ({ folder })) });
+/** The vault root as an entry narrows nothing (Latent refuses an empty folder). */
+const narrows = (folders: readonly string[]): boolean => folders.length > 0 && !folders.includes('');
+const allOf = (clauses: readonly SemanticFilter[]): SemanticFilter | undefined =>
+  clauses.length > 1 ? { all: clauses } : clauses[0];
+
+/** The read scope as clauses that must all hold, as `checkPath` decides it for a note. */
+function scopeClauses(scope: ScopeContext): SemanticFilter[] {
+  const { folders, kinetic, hadOthers } = scope.allowed;
+  // Every entry outside the Kinetic folder ignored: nothing outside it is in the scope.
+  const outside: SemanticFilter[] | null = hadOthers && folders.length === 0
+    ? null
+    : [...(narrows(folders) ? [anyOf(folders)] : []), { not: { folder: scope.kineticFolder } }];
+  const clauses: SemanticFilter[] = [];
+  if (kinetic.length > 0) {
+    const opened: SemanticFilter[] = kinetic.map((folder) => ({ folder }));
+    const rest = outside && allOf(outside);
+    clauses.push({ any: rest ? [rest, ...opened] : opened });
+  } else if (outside) {
+    clauses.push(...outside);
+  }
+  const read = scope.agent?.read;
+  if (read && narrows(read)) clauses.push(anyOf(read));
+  return clauses;
+}
+
+/** The session's read scope as a Latent filter. */
+export function scopeFilter(scope: ScopeContext): SemanticFilter | undefined {
+  return allOf(scopeClauses(scope));
+}
+
+function filterCount(filter: SemanticFilter): number {
+  if ('all' in filter) return filter.all.reduce((sum, child) => sum + filterCount(child), 1);
+  if ('any' in filter) return filter.any.reduce((sum, child) => sum + filterCount(child), 1);
+  if ('not' in filter) return 1 + filterCount(filter.not);
+  return 1;
+}
+
+/** The `where` of a search: the scope, the folder argument and the tag. `leftOut`: the size of a filter whose scope part was dropped. */
+export function searchFilter(scope: ScopeContext, folder: string | null, tag: string | null): { where: SemanticFilter | undefined; leftOut: number | null } {
+  const asked: SemanticFilter[] = [...(folder ? [{ folder }] : []), ...(tag ? [{ tag }] : [])];
+  const where = allOf([...scopeClauses(scope), ...asked]);
+  const count = where ? filterCount(where) : 0;
+  return count > MAX_SCOPE_FILTERS ? { where: allOf(asked), leftOut: count } : { where, leftOut: null };
+}
+
+/** A hit as one line, or null when it is outside the read scope (never named then). */
+function hitLine(hit: SemanticHit, scope: ScopeContext): string | null {
+  const checked = checkPath(hit.locator.path, 'note', scope);
+  if (!checked.ok) return null;
+  const { headings, headingOrdinals } = hit.locator;
+  // `[[Note#Heading]]` opens the first heading of that name, so a repeated one links the note.
+  const repeated = headingOrdinals?.some((ordinal) => ordinal > 1) ?? false;
+  const link = noteLink(checked.path, repeated ? undefined : headings?.[headings.length - 1]);
+  const snippet = hit.snippet.replace(/\s+/g, ' ').trim().slice(0, SNIPPET_MAX_CHARS);
+  return snippet === '' ? link : `${link} — "${snippet}"`;
+}
+
+export interface MeaningSearch {
+  index: SemanticIndex;
+  query: string;
+  limit: number;
+  folder: string | null;
+  tag: string | null;
+  /** When the tool call began, for its log line. */
+  started: number;
+}
+
+export type MeaningResult = { lines: string[] } | { fallback: SemanticFailure };
+
+/** Waits for the notes agents just wrote; true when recent changes may not be found. */
+async function settleRecent(ctx: VaultToolContext, index: SemanticIndex): Promise<boolean> {
+  const recent = ctx.recentWrites?.() ?? [];
+  if (recent.length === 0) return false;
+  const outcome = await index.settle(recent, { timeoutMs: SETTLE_TIMEOUT_MS });
+  if (outcome.ok) return !outcome.value.settled;
+  return outcome.reason !== 'unsupported';
+}
+
+/**
+ * Searches by meaning: `settle`, the search, one retry without the cutoff when
+ * it cut everything, then the hits inside the scope as lines. A failed search
+ * answers `fallback`: the text search runs instead.
+ */
+export async function searchByMeaning(ctx: VaultToolContext, scope: ScopeContext, search: MeaningSearch): Promise<MeaningResult> {
+  const { index, query, limit } = search;
+  const unsettled = await settleRecent(ctx, index);
+  const { where } = searchFilter(scope, search.folder, search.tag);
+  const options = { limit, level: 'section' as const, ...(where ? { where } : {}) };
+
+  const first = await index.search(query, options);
+  if (!first.ok) return { fallback: first.reason };
+  let answer = first.value;
+  let weaker = false;
+  if (answer.hits.length === 0 && (answer.cut ?? 0) > 0) {
+    const second = await index.search(query, { ...options, relevance: 'all' });
+    if (second.ok) {
+      answer = second.value;
+      weaker = true;
+    }
+  }
+
+  // Checked against the scope as it is now, not as it was when the filter was built.
+  const current = scopeOf(ctx);
+  const hits = answer.hits.map((hit) => hitLine(hit, current)).filter((line): line is string => line !== null).slice(0, limit);
+  const head = hits.length === 0 ? NONE_LINE : weaker ? WEAKER_LINE : CANDIDATES_LINE;
+  return { lines: [head, ...(answer.partial ? [PARTIAL_LINE] : []), ...(unsettled ? [UNSETTLED_LINE] : []), ...hits] };
+}
