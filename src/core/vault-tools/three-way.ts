@@ -180,10 +180,16 @@ export function revertWrite(current: string, write: { before: string; after: str
       kept++;
     }
   }
+  if (mine.length > 0 && options.agentText !== undefined) {
+    const declined = revertWrite(options.agentText, write).text;
+    const text = revertWrite(current, { before: declined, after: options.agentText }, { overwrite: true }).text;
+    return { text, reverted, kept, keptLater, overwritten: mine.length };
+  }
   const spans = overwriteSpans(mine);
-  const edits: Edit[] = apply.filter((a) => !spans.some((s) => a.start >= s.start && a.end <= s.end));
-  for (const span of spans) edits.push(overwriteEdit(span, user, other, agentLines, agent));
-  edits.sort((x, y) => x.at - y.at);
+  const edits: (Edit & { start: number })[] = apply.filter((a) => !spans.some((s) => a.start >= s.start && a.end <= s.end));
+  for (const span of spans) edits.push({ ...overwriteEdit(span, user, other, agentLines, agent), start: span.start });
+  // Edits that land on the same line of the current text go in the origin's order, so they apply from the last one.
+  edits.sort((x, y) => x.at - y.at || x.start - y.start);
   for (const a of edits.reverse()) target.splice(a.at, a.remove, ...a.insert);
   return { text: target.join('\n'), reverted, kept, keptLater, overwritten: mine.length };
 }

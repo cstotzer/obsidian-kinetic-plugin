@@ -698,3 +698,89 @@ test('change-sets 2.2: a user line next to a later reply\'s insertion does not d
   const lines = t.vault.textOf(PLAN).split('\n');
   assert.equal(new Set(lines).size, lines.length, lines.join());
 });
+
+// ── change-sets 4.3 (VERIFY-1): Overwrite leaves no agent line, with the user's edits between replies ──
+
+/** Plays a script of agent writes (`[turn, before, after]`) and user edits (`['user', text]`) on PLAN. */
+function scripted(script, base = L('a', 'b', 'c', 'd', 'e', '')) {
+  const t = setup({ notes: { [PLAN]: base } });
+  for (const step of script) {
+    if (step[0] === 'user') {
+      t.vault.setText(PLAN, L(...step[1], ''));
+      continue;
+    }
+    const [turn, before, after] = step;
+    t.vault.setText(PLAN, L(...after, ''));
+    t.write(PLAN, { before: L(...before, ''), after: L(...after, ''), turn });
+  }
+  return t;
+}
+
+const agentLines = (text) => text.split('\n').filter((line) => /^t\d/.test(line));
+
+test('change-sets 4.3: a whole-note Overwrite does not take a gap edit for a later reply\'s', async () => {
+  const t = scripted([
+    ['user', ['b', 'c', 'd', 'e']],
+    ['t1', ['b', 'c', 'd', 'e'], ['b', 'c']],
+    ['user', ['b']],
+    ['t2', ['b'], ['t2a', 't2b']],
+    ['user', ['t2a', 'u1']],
+    ['t3', ['t2a', 'u1'], ['t2a', 't3a']],
+  ]);
+  const outcome = await t.reviews.decline('c1', PLAN, 'button', { overwrite: true });
+  assert.equal(outcome.how, 'reverted');
+  assert.deepEqual(agentLines(t.vault.textOf(PLAN)), []);
+  assert.equal(t.vault.textOf(PLAN), L('b', 'c', 'd', 'e', ''), 'the text before the first reply');
+});
+
+test('change-sets 4.3: replies declined one by one with Overwrite leave no later reply\'s line', async () => {
+  const t = scripted([
+    ['user', ['a', 'b', 'd', 'e']],
+    ['t1', ['a', 'b', 'd', 'e'], ['a', 'b', 't1a', 'd', 'e']],
+    ['user', ['a', 'b', 'u1', 'e', 'u2']],
+    ['t2', ['a', 'b', 'u1', 'e', 'u2'], ['a', 'b', 't2a', 't2b', 'u1', 't2c', 'e']],
+    ['user', ['a', 'b', 't2b', 'u1', 't2c']],
+    ['t3', ['a', 'b', 't2b', 'u1', 't2c'], ['a', 'b', 't3a', 't2b', 'u1', 't3b']],
+    ['user', ['b', 't3a', 'u3', 'u1']],
+  ]);
+  for (const turn of ['t1', 't3', 't2']) await t.reviews.declineReply('c1', turn, 'button', { overwrite: true });
+  assert.deepEqual(agentLines(t.vault.textOf(PLAN)), []);
+  assert.equal(t.reviews.openCount, 0);
+});
+
+test('change-sets 4.3: seeded random runs: Overwrite, reply by reply or for the whole note, leaves no agent line', async () => {
+  let seed = 4242;
+  const rng = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  const pick = (n) => Math.floor(rng() * n);
+  let token = 0;
+  const mutate = (lines, who) => {
+    const out = [...lines];
+    for (let k = 1 + pick(4); k > 0; k--) {
+      const kind = pick(3);
+      const at = pick(out.length + 1);
+      if (kind === 0 && out.length > 1) out.splice(Math.min(at, out.length - 1), 1);
+      else if (kind === 1 && out.length > 0) out[Math.min(at, out.length - 1)] = `${who}x${++token}`;
+      else out.splice(at, 0, `${who}x${++token}`);
+    }
+    return out;
+  };
+  for (let run = 0; run < 400; run++) {
+    const script = [];
+    let lines = ['a', 'b', 'c', 'd', 'e'];
+    for (const turn of ['t1', 't2', 't3']) {
+      if (rng() < 0.9) script.push(['user', (lines = mutate(lines, 'u'))]);
+      const after = mutate(lines, turn);
+      script.push([turn, lines, after]);
+      lines = after;
+    }
+    if (rng() < 0.9) script.push(['user', mutate(lines, 'u')]);
+    const order = ['t1', 't2', 't3'].sort(() => rng() - 0.5);
+    const byReply = scripted(script);
+    for (const turn of order) await byReply.reviews.declineReply('c1', turn, 'button', { overwrite: true });
+    const whole = scripted(script);
+    await whole.reviews.decline('c1', PLAN, 'button', { overwrite: true });
+    assert.deepEqual(agentLines(byReply.vault.textOf(PLAN)), [], `run ${run}, order ${order.join()}`);
+    assert.deepEqual(agentLines(whole.vault.textOf(PLAN)), [], `run ${run}, whole note`);
+    assert.equal(byReply.reviews.openCount, 0, `run ${run}`);
+  }
+});

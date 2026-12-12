@@ -129,14 +129,11 @@ function openReview(conversationId: string, path: string, parts: ReviewPart[]): 
 const written = (part: ReviewPart): { before: string; after: string } => ({ before: part.before as string, after: part.after });
 
 /** The agent's text after each of `parts`, from the first one's `before` on; a user edit between parts is not in it. */
-function agentTexts(parts: readonly ReviewPart[]): string[] {
-  const texts: string[] = [];
-  let text = parts[0]?.before ?? '';
-  for (const part of parts) {
-    text = part.before === null ? part.after : mergeAgentWrite(text, written(part));
-    texts.push(text);
-  }
-  return texts;
+/** The note as the agent alone would have left it after `parts`, from `start` on: a gap between parts (the user's edit) drops out (D3). */
+function agentText(start: string, parts: readonly ReviewPart[]): string {
+  let text = start;
+  for (const part of parts) text = part.before === null ? part.after : mergeAgentWrite(text, written(part));
+  return text;
 }
 
 interface Reverted {
@@ -147,14 +144,21 @@ interface Reverted {
   overwritten: number;
 }
 
-/** Takes `declined` (newest first) back from `current`, telling the user's lines from a later write's by the agent's own text. */
-function revertParts(current: string, declined: readonly ReviewPart[], agentText: string, overwrite: boolean): Reverted {
+/**
+ * Takes `declined` (newest first) back from `current`, telling the user's lines from a later write's by the agent's
+ * own text: `since` (the parts from the oldest declined one on) up to `upto`, replayed without the parts already
+ * taken back. Replaying keeps the user's gap edits out of it, also after a part is taken back (D3).
+ */
+function revertParts(current: string, declined: readonly ReviewPart[], since: readonly ReviewPart[], upto: number, overwrite: boolean): Reverted {
   const result = { text: current, reverted: 0, kept: 0, keptLater: 0, overwritten: 0 };
-  let agent = agentText;
+  const start = since[0]?.before ?? '';
+  const done = new Set<ReviewPart>();
   for (const part of declined) {
-    if (part.before === null) continue;
+    const at = since.indexOf(part);
+    if (part.before === null || at < 0 || at > upto) continue;
+    const agent = agentText(start, since.slice(0, upto + 1).filter((p) => !done.has(p)));
     const r = revertWrite(result.text, written(part), { agentText: agent, overwrite });
-    agent = revertWrite(agent, written(part)).text;
+    done.add(part);
     result.text = r.text;
     result.reverted += r.reverted;
     result.kept += r.kept;
@@ -566,22 +570,20 @@ export class ReviewSet {
       return !unbroken(review.parts) || current !== review.parts[review.parts.length - 1].after;
     }
     const since = review.parts.slice(review.parts.indexOf(declined[0]));
-    const agent = agentTexts(since);
-    return revertParts(current, [...declined].reverse(), agent[agent.length - 1], false).kept > 0;
+    return revertParts(current, [...declined].reverse(), since, since.length - 1, false).kept > 0;
   }
 
   private async declineEdited(review: Review, declined: readonly ReviewPart[], overwrite: boolean): Promise<Ran> {
     const newestFirst = [...declined].reverse();
     // The parts from the oldest declined one on, as they are when the decline starts.
     const since = review.parts.slice(review.parts.indexOf(declined[0]));
-    const agent = agentTexts(since);
     let result: Reverted = { text: '', reverted: 0, kept: 0, keptLater: 0, overwritten: 0 };
     const transformed = await this.options.port.transform(review.path, (text) => {
-      result = revertParts(text, newestFirst, agent[agent.length - 1], overwrite);
+      result = revertParts(text, newestFirst, since, since.length - 1, overwrite);
       return result.text === text ? null : result.text;
     });
     if (transformed === 'missing') return { outcome: { type: 'refused', path: review.path, reason: 'note-missing' }, overwrote: false };
-    this.rebase(review, since, agent, newestFirst, overwrite);
+    this.rebase(review, since, newestFirst, overwrite);
     this.drop(review, declined);
     const { reverted, kept, keptLater, overwritten } = result;
     return {
@@ -595,13 +597,13 @@ export class ReviewSet {
    * declining them does not bring the declined text back (D2). A part left
    * without a change is dropped.
    */
-  private rebase(review: Review, since: readonly ReviewPart[], agent: readonly string[], declined: readonly ReviewPart[], overwrite: boolean): void {
+  private rebase(review: Review, since: readonly ReviewPart[], declined: readonly ReviewPart[], overwrite: boolean): void {
     since.forEach((part, i) => {
       if (declined.includes(part) || part.before === null) return;
       const at = review.parts.indexOf(part);
       if (at < 0) return;
-      const before = revertParts(part.before, declined, agent[i - 1] ?? part.before, overwrite).text;
-      const after = revertParts(part.after, declined, agent[i], overwrite).text;
+      const before = revertParts(part.before, declined, since, i - 1, overwrite).text;
+      const after = revertParts(part.after, declined, since, i, overwrite).text;
       if (before === after) review.parts.splice(at, 1);
       else review.parts[at] = { ...part, before, after, changes: changeCount(before, after) };
     });

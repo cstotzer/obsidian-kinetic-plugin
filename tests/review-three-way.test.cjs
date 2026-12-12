@@ -132,3 +132,21 @@ test('overwrite restores a deletion where the user inserted a line', () => {
   const r = revertWrite(L('A', 'mine', 'C', ''), { before: b, after: a }, { agentText: a, overwrite: true });
   assert.equal(r.text, b);
 });
+
+// change-sets 4.3 (VERIFY-1): edits that land on the same line of the current text go in the origin's order.
+test('overwrite: a span and a plain revert on the same current line keep the origin order', () => {
+  const write = { before: L('b', 'x', 'draft', ''), after: L('new', 'b', 'x', 'final', '') };
+  // The user deleted every line but the agent's last one: the span of the first change and the revert of the last
+  // change both land on line 0 of the current text.
+  const r = revertWrite(L('final', ''), write, { overwrite: true });
+  assert.equal(r.text, L('b', 'x', 'draft', ''));
+});
+
+test('overwrite with the agent\'s text takes the write back over the user\'s lines and keeps a later write\'s line', () => {
+  const write = { before: L('a', 'b', 'c', 'd', ''), after: L('a', 'B', 'c', 'd', '') };
+  // A later write added "Later" at the end; the user then rewrote "B" and removed "d".
+  const agentText = L('a', 'B', 'c', 'd', 'Later', '');
+  const r = revertWrite(L('a', 'B!', 'c', 'Later', ''), write, { agentText, overwrite: true });
+  assert.equal(r.text, L('a', 'b', 'c', 'Later', ''));
+  assert.deepEqual([r.overwritten, r.keptLater], [1, 0]);
+});
