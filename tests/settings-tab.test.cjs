@@ -130,7 +130,8 @@ test('the tab shows the sections Copilot CLI, Chat, Conversations, Vault tools, 
   // vault-agents 5.1: the Agents section sits after the Kinetic folder and before Vault tools.
   assert.deepEqual(under('Agents'), ['Agent notes', 'New agent']);
   assert.deepEqual(under('Skills'), ['Skill notes', 'New skill']);
-  assert.deepEqual(under('Vault tools'), ['Agents can change notes', 'Allowed folders', 'Writable folders']);
+  // MODIFIED by semantic-tools: the Latent status line first.
+  assert.deepEqual(under('Vault tools'), ['Semantic search', 'Agents can change notes', 'Allowed folders', 'Writable folders']);
   const actions = under('Editor actions');
   assert.equal(actions[0], 'Default action model');
   assert.equal(actions[1], 'Actions');
@@ -1436,4 +1437,42 @@ test('Agents: an agent\'s skills line: listed with an unknown name, none, and al
   assert.ok(a.includes('skills: wiki-ingest') && a.includes('unknown skills: nope (no valid skill by that name)'), a);
   assert.ok(b.includes('skills: none') && !b.includes('unknown'), b);
   assert.ok(c.includes('skills: all skills'), c);
+});
+
+// ── semantic-tools 4.2: the "Semantic search" status line ────────────────────
+
+const { semanticStatusText } = loadSource('ui/settings/vault-tools-section.ts', mocks);
+
+const latent = (over = {}) => ({ available: true, apiVersion: '1.0', state: 'ready', semantic: true, partial: false, counts: { notes: 5000, sections: 9000 }, ...over });
+
+test('Semantic search: the text of each status (design.md D7)', () => {
+  const text = (status) => semanticStatusText(status, 'en-US');
+  const unready = 'Agents search your notes by text until it is ready.';
+  const cannot = 'Latent can\'t search by meaning right now. Agents search your notes by text.';
+  for (const reason of ['absent', 'unloaded']) {
+    assert.equal(text({ available: false, reason }), 'Latent is not installed or not enabled. Agents search your notes by text.');
+  }
+  assert.equal(text({ available: false, reason: 'failed' }), 'Latent could not be reached. Agents search your notes by text.');
+  assert.equal(text(latent({ state: 'starting' })), `Latent is starting. ${unready}`);
+  assert.equal(text(latent({ state: 'indexing', progress: { done: 1234, total: 5000 } })), `Latent is indexing (1,234 of 5,000 notes). ${unready}`);
+  assert.equal(text(latent({ state: 'indexing' })), `Latent is indexing. ${unready}`);
+  assert.equal(text(latent()), 'Latent is ready (5,000 notes). Agents search your notes by meaning.');
+  for (const over of [{ semantic: false }, { state: 'error' }, { state: 'paused' }]) assert.equal(text(latent(over)), cannot);
+});
+
+test('Semantic search: the first row under "Vault tools", with no control, reading the status once per render', async () => {
+  const { plugin } = await loadPlugin({});
+  let reads = 0;
+  openTab(plugin, { semanticStatus: () => { reads++; return latent({ state: 'starting' }); } });
+  assert.equal(reads, 1);
+  assert.equal(under('Vault tools')[0], 'Semantic search');
+  const row = ui.setting('Semantic search');
+  assert.equal(row.desc, 'Latent is starting. Agents search your notes by text until it is ready.');
+  assert.deepEqual(row.controls, []);
+});
+
+test('Semantic search: without Latent the plugin\'s own context says it is not installed', async () => {
+  const { plugin } = await loadPlugin({});
+  openTab(plugin);
+  assert.equal(ui.setting('Semantic search').desc, 'Latent is not installed or not enabled. Agents search your notes by text.');
 });

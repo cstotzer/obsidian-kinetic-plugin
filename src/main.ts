@@ -1045,6 +1045,8 @@ export default class CopilotPlugin extends Plugin {
       log: this.logger.forSource('vault-tools'),
       settings: () => this.settingsStore.get('vaultTools'),
       kineticFolder: () => this.kineticFolder(),
+      // Built later in onload, so read on each call (semantic-tools).
+      semanticIndex: () => this.semanticIndex,
       conversationExists: (id) => this.conversations.data.threads.some((thread) => thread.id === id),
       reviewCount: count,
     });
@@ -1119,6 +1121,7 @@ export default class CopilotPlugin extends Plugin {
       },
       defaultLogFilePath: this.defaultLogFilePath,
       openLogFolder: () => this.openLogFolder(),
+      semanticStatus: () => this.semanticIndex?.status() ?? { available: false, reason: 'absent' },
       checkFolders: (entries) => effectiveFolders(entries, { normalize: (path) => this.vaultPort.normalize(path), configDir: this.vaultPort.configDir, kineticFolder: this.kineticFolder() }),
       checkWritableFolders: (writable, allowed) => {
         const base = { normalize: (path: string) => this.vaultPort.normalize(path), configDir: this.vaultPort.configDir, kineticFolder: this.kineticFolder() };
