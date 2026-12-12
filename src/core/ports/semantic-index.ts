@@ -1,6 +1,6 @@
 // The semantic index as core sees it (semantic-context, ADR 0048): search by
-// meaning, related notes, section reads, a note's links and waiting for written
-// notes. The types are core's own copies of Latent's `api.v1` shapes; the Latent
+// meaning, related notes, section reads, a note's links, waiting for written
+// notes and the user's search scopes. The types are core's own copies of Latent's `api.v1` shapes; the Latent
 // adapter (src/adapters/latent/) maps them. Every call resolves an outcome and
 // never rejects (ADR 0022: plugin tools never throw).
 //
@@ -81,7 +81,16 @@ export interface SemanticSearchOptions {
   mode?: 'hybrid' | 'semantic' | 'keyword';
   where?: SemanticFilter;
   relevance?: SemanticRelevance;
+  /** The name of one of the user's Latent search scopes (see `scopes()`); it only narrows the result, it is not access. */
+  scope?: string;
   signal?: AbortSignalLike;
+}
+
+/** One of the user's named search scopes. The filter behind it is never shown. */
+export interface SemanticScope {
+  name: string;
+  /** False when its filter or name needs fixing in Latent's settings; a search naming it is refused. */
+  usable: boolean;
 }
 
 export type SemanticRelatedOptions = Omit<SemanticSearchOptions, 'mode'>;
@@ -150,4 +159,6 @@ export interface SemanticIndex {
   readSection(locator: SemanticLocator, options?: { maxChars?: number; signal?: AbortSignalLike }): Promise<SemanticOutcome<SemanticSection>>;
   links(path: string, options?: SemanticLinksOptions): Promise<SemanticOutcome<SemanticLinks>>;
   settle(paths: readonly string[], options?: { timeoutMs?: number; signal?: AbortSignalLike }): Promise<SemanticOutcome<SemanticSettle>>;
+  /** The user's search scopes, in the settings' order; `unsupported` when the backend has none. */
+  scopes(): Promise<SemanticOutcome<SemanticScope[]>>;
 }

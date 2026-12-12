@@ -22,7 +22,7 @@ const hit = (path, over = {}) => ({ locator: { path, ...over.locator }, title: '
 const answer = (hits, over = {}) => ({ ok: true, value: { hits, partial: false, mode: 'hybrid', ...over } });
 
 /** A SemanticIndex that answers from queues and records every call in order. */
-function fakeIndex({ status = ready(), searches = [], settle = { ok: true, value: { settled: true, pending: [] } } } = {}) {
+function fakeIndex({ status = ready(), searches = [], settle = { ok: true, value: { settled: true, pending: [] } }, scopes = { ok: true, value: [] } } = {}) {
   const calls = [];
   const queue = [...searches];
   return {
@@ -35,6 +35,10 @@ function fakeIndex({ status = ready(), searches = [], settle = { ok: true, value
     settle: async (paths, options) => {
       calls.push(['settle', paths, options]);
       return settle;
+    },
+    scopes: async () => {
+      calls.push(['scopes']);
+      return scopes;
     },
   };
 }
