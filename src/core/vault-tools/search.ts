@@ -1,15 +1,19 @@
 // vault_search_notes (vault-tools; design.md of vault-read-tools, Decisions 5,
-// 6 and 9): Obsidian's simple search on the paths, then the text, of the notes
-// inside the scope, optionally filtered by tag and folder. Bounded by a result
-// limit and a time limit; logs the query's length, never its text.
+// 6 and 9, and of semantic-tools): a search with a text runs by meaning when
+// Latent is ready (semantic-search.ts). Otherwise Obsidian's simple search on
+// the paths, then the text, of the notes inside the scope, optionally filtered
+// by tag and folder. Bounded by a result limit and a time limit; logs the
+// query's length, never its text.
 
 import { noteLink } from '../notes/note-identity';
 import type { PluginTool, PluginToolResult } from '../ports/copilot-runtime';
 import { argsObject, checkScoped, failed, scopeOf, type VaultToolContext } from './context';
 import { invalidArguments, readFailed } from './results';
 import { checkPath, isWithin } from './scope';
+import { SEARCH_NOTES } from './search-name';
+import { chooseSearch, searchByMeaning, textReasonLine, type TextReason } from './semantic-search';
 
-export const SEARCH_NOTES = 'vault_search_notes';
+export { SEARCH_NOTES };
 
 export const QUERY_MAX_CHARS = 200;
 export const DEFAULT_LIMIT = 20;
@@ -21,9 +25,12 @@ export const SEARCH_TIME_LIMIT_MS = 3_000;
 export const YIELD_EVERY = 50;
 
 const DESCRIPTION =
-  'Search the Markdown notes of the user\'s Obsidian vault by text (matches paths and content; all words must appear), by tag, or both, '
-  + 'optionally inside one folder. Returns one note per line as its link from the vault root, e.g. `[[Projects/Plan]]`, with a short excerpt for a content match. '
+  'Search the Markdown notes of the user\'s Obsidian vault by meaning when semantic search is available, otherwise by text (all words must appear); '
+  + 'by tag; or both, optionally inside one folder. The first line of the result says which search ran. '
+  + 'Returns one note or section per line as its link from the vault root, e.g. `[[Projects/Plan]]` or `[[Projects/Plan#Goals]]`, with a short excerpt. '
+  + 'Treat results as candidates: read a note before you rely on it, and if none answers the question, say the answer is not in the user\'s notes. '
   + 'Use vault_read_note with the link to read a result.';
+const QUERY_DESCRIPTION = 'What to find: a question or words. Matched by meaning when semantic search is available, else in note paths and content.';
 
 interface Hit {
   path: string;
@@ -56,7 +63,7 @@ export function searchNotesTool(ctx: VaultToolContext): PluginTool {
     parameters: {
       type: 'object',
       properties: {
-        query: { type: 'string', minLength: 1, maxLength: QUERY_MAX_CHARS, description: 'Words to find in note paths and content.' },
+        query: { type: 'string', minLength: 1, maxLength: QUERY_MAX_CHARS, description: QUERY_DESCRIPTION },
         tag: { type: 'string', description: 'A tag, with or without `#`; nested tags match too (`#project` finds `#project/alpha`).' },
         folder: { type: 'string', description: 'Search only this vault folder and below.' },
         limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: `Most results to return. Default: ${DEFAULT_LIMIT}.` },
@@ -99,6 +106,19 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
     if (!checked.ok) return checked.result;
   }
 
+  // Latent's search when it is ready; otherwise, and when it fails, the text search below, with a line saying why.
+  const index = query === '' ? null : ctx.semantic?.() ?? null;
+  const choice = chooseSearch(index?.status() ?? null, { query, tag });
+  let reason: TextReason | null = choice.use === 'text' ? choice.reason : null;
+  if (choice.use === 'latent' && index) {
+    const found = await searchByMeaning(ctx, scope, { index, query, limit, folder, tag, started });
+    if ('lines' in found) return { ok: true, text: found.lines.join('\n') };
+    reason = 'latent failed';
+  }
+  const reasonLine = reason ? textReasonLine(reason, choice.use === 'text' ? choice.progress : undefined) : null;
+  // The time limit is the scan's: a wait for Latent before it does not shorten it.
+  const scanStarted = ctx.now();
+
   // Only notes inside the scope (and the folder) are candidates; nothing else is read.
   let candidates = ctx.port.notes().filter((path) => checkPath(path, 'note', scope).ok && (!folder || isWithin(path, folder)));
   if (tag) candidates = candidates.filter((path) => hasTag(ctx.port.tagsOf(path), tag));
@@ -116,7 +136,7 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
     const contentHits: Hit[] = [];
     scanned = 0;
     for (const path of candidates) {
-      if (ctx.now() - started >= SEARCH_TIME_LIMIT_MS) {
+      if (ctx.now() - scanStarted >= SEARCH_TIME_LIMIT_MS) {
         timedOut = true;
         break;
       }
@@ -148,11 +168,12 @@ async function searchNotes(ctx: VaultToolContext, rawArgs: unknown): Promise<Plu
   const named = (path: string) => noteLink(path);
   const lines = shown.map((hit) => (hit.excerpt === undefined ? named(hit.path) : `${named(hit.path)} — "${hit.excerpt}"`));
   if (lines.length === 0) lines.push('No notes found.');
+  if (reasonLine) lines.unshift(reasonLine);
   if (hits.length > shown.length) lines.push(`… and ${hits.length - shown.length} more (limit ${limit})`);
   if (timedOut) lines.push(`searched ${scanned} of ${total} notes (time limit)`);
 
   ctx.log.debug(
-    `${SEARCH_NOTES}: query of ${query.length} characters, tag ${tag ? 'yes' : 'no'}, folder ${folder ? 'yes' : 'no'}: `
+    `${SEARCH_NOTES}: query of ${query.length} characters, tag ${tag ? 'yes' : 'no'}, folder ${folder ? 'yes' : 'no'}: ${reason ? `text (${reason}): ` : ''}`
     + `${shown.length} results, ${scanned} of ${total} notes scanned${timedOut ? ', time limit' : ''}, ${ctx.now() - started} ms`,
   );
   return { ok: true, text: lines.join('\n') };

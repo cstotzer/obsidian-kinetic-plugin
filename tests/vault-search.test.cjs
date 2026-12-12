@@ -173,7 +173,7 @@ test('search: a root note, a path-only hit and two notes of one name show their 
 
 test('search: the description says each result is a note link from the vault root, with no .md example', () => {
   const { search } = setup();
-  assert.match(search.description, /one note per line as its link from the vault root, e\.g\. `\[\[Projects\/Plan\]\]`/);
+  assert.match(search.description, /one note or section per line as its link from the vault root, e\.g\. `\[\[Projects\/Plan\]\]`/);
   assert.ok(!/\.md/.test(search.description), search.description);
 });
 

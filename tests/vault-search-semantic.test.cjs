@@ -276,3 +276,169 @@ test('settle: a timeout or a failure adds its line and the search still runs; un
     assert.equal(index.calls.length, 2);
   }
 });
+
+// ── 3.1 the tool (D1, D4, D6) ────────────────────────────────────────────────
+
+const { searchNotesTool } = loadSource('core/vault-tools/search.ts');
+const call = { toolCallId: 'c' };
+
+const NOTES = { 'Projects/Plan.md': 'quarterly review of the plan', 'Notes/Review.md': 'a quarterly review' };
+const BASELINE = '[[Projects/Plan]] — "quarterly review of the plan"\n[[Notes/Review]] — "a quarterly review"';
+
+function tool(options = {}) {
+  const vault = options.vault ?? fakeVault({ notes: NOTES, tags: { 'Projects/Plan.md': ['#project'] } });
+  const t = vaultToolContext({ vault, ...options });
+  const index = options.index === undefined ? fakeIndex(options) : options.index;
+  if (index) t.ctx.semantic = () => index;
+  if (options.recent) t.ctx.recentWrites = () => options.recent;
+  const search = searchNotesTool(t.ctx);
+  return { ...t, index, search, run: (args = { query: 'quarterly review' }) => search.handler(args, call) };
+}
+
+test('tool: with Latent ready the result is Latent\'s lines and no note is read', async () => {
+  const { run, vault, index } = tool({ searches: [answer([hit('Projects/Plan.md')])] });
+  assert.deepEqual(await run(), { ok: true, text: `${CANDIDATES}\n[[Projects/Plan]] — "a snippet"` });
+  assert.equal(vault.readCount, 0);
+  assert.equal(index.calls[0][1], 'quarterly review');
+  assert.equal(index.calls[0][2].limit, 20);
+});
+
+test('tool: tag and folder reach Latent as filters', async () => {
+  const { run, index } = tool();
+  await run({ query: 'budget', tag: 'Finance', folder: 'Projects', limit: 7 });
+  assert.deepEqual(index.calls[0][2], { limit: 7, level: 'section', where: { all: [notKinetic, { folder: 'Projects' }, { tag: '#finance' }] } });
+});
+
+test('tool: while Latent indexes, the indexing line comes first and the rest is the text search\'s result', async () => {
+  const { run, index } = tool({ status: ready({ state: 'indexing', progress: { done: 1234, total: 5000 } }) });
+  const n = (value) => value.toLocaleString();
+  assert.equal((await run()).text, `Text search (all words must appear): Latent is still indexing (${n(1234)} of ${n(5000)} notes).\n${BASELINE}`);
+  assert.equal(index.calls.length, 0);
+});
+
+test('tool: each failed first search gives the "search failed" line and the text results', async () => {
+  for (const reason of ['unavailable', 'not-ready', 'aborted', 'invalid', 'failed', 'weird']) {
+    const { run } = tool({ searches: [{ ok: false, reason }] });
+    assert.deepEqual(await run(), { ok: true, text: `Text search (all words must appear): Latent's search failed.\n${BASELINE}` }, reason);
+  }
+});
+
+test('tool: no index, absent or unloaded give exactly the text search\'s result', async () => {
+  for (const index of [null, fakeIndex({ status: { available: false, reason: 'absent' } }), fakeIndex({ status: { available: false, reason: 'unloaded' } })]) {
+    const { run } = tool({ index });
+    assert.deepEqual(await run(), { ok: true, text: BASELINE });
+  }
+});
+
+test('tool: a Latent that cannot be reached says so on top of the text result; no notes found stays under its line', async () => {
+  const status = { available: false, reason: 'failed' };
+  const head = 'Text search (all words must appear): Latent could not be reached.';
+  assert.equal((await tool({ status }).run()).text, `${head}\n${BASELINE}`);
+  assert.equal((await tool({ status }).run({ query: 'nothing here' })).text, `${head}\nNo notes found.`);
+});
+
+test('tool: a tag-only search stays the tag search, with no line about Latent', async () => {
+  const { run, index } = tool();
+  assert.deepEqual(await run({ tag: 'project' }), { ok: true, text: '[[Projects/Plan]]' });
+  assert.equal(index.calls.length, 0);
+});
+
+test('tool: a folder outside the scope is refused before Latent is asked', async () => {
+  const { run, index } = tool({ folders: ['Projects'] });
+  assert.equal((await run({ query: 'x', folder: 'Private' })).reason, 'refused: allowed');
+  assert.equal(index.calls.length, 0);
+});
+
+test('tool: the text scan\'s time limit does not count the wait for Latent', async () => {
+  const t = tool({ searches: [{ ok: false, reason: 'failed' }] });
+  const search = t.index.search;
+  t.index.search = async (...args) => {
+    t.clock.now += 5_000;
+    return search(...args);
+  };
+  assert.equal((await t.run()).text, `Text search (all words must appear): Latent's search failed.\n${BASELINE}`);
+});
+
+test('tool: the description calls the hits candidates and has no .md', () => {
+  const { search } = tool();
+  assert.match(search.description, /by meaning when semantic search is available, otherwise by text/);
+  assert.match(search.description, /candidates/);
+  assert.match(search.description, /\[\[Projects\/Plan#Goals\]\]/);
+  assert.ok(!/\.md/.test(search.description), search.description);
+  assert.match(search.parameters.properties.query.description, /Matched by meaning/);
+});
+
+// ── 3.2 log points (design.md, Log points) ───────────────────────────────────
+
+const lines = (entries) => entries.map((e) => `${e.level} ${e.source} ${e.text}`);
+const SECRETS = /salary|zebra|Secret|Wage/i;
+
+test('log: a search by meaning writes one debug line with counts only', async () => {
+  const hits = [hit('Projects/SecretA.md', { snippet: 'zebra' }), hit('Private/Wage.md'), hit('Projects/SecretB.md'), hit('Private/Wage2.md'), hit('Projects/SecretC.md')];
+  const t = tool({ folders: ['Projects'], recent: ['Projects/SecretA.md'], searches: [answer(hits)] });
+  const settle = t.index.settle;
+  t.index.settle = async (...args) => {
+    t.clock.now += 40;
+    return settle(...args);
+  };
+  await t.run({ query: 'salary review' });
+  assert.deepEqual(lines(t.entries), [
+    'debug vault-tools vault_search_notes: query of 13 characters, tag no, folder no: latent, 3 results of 5 hits (2 outside the scope), retry no, settle settled in 40 ms, 40 ms',
+  ]);
+  assert.doesNotMatch(t.logText(), SECRETS);
+});
+
+test('log: the settle field names pending, failed, unsupported and skipped; retry yes', async () => {
+  const cases = [
+    [{ ok: true, value: { settled: false, pending: ['a.md', 'b.md'] } }, 'pending 2'],
+    [{ ok: false, reason: 'failed' }, 'failed'],
+    [{ ok: false, reason: 'unsupported' }, 'unsupported'],
+    [undefined, 'skipped'],
+  ];
+  for (const [settle, field] of cases) {
+    const t = tool({ ...(settle ? { settle, recent: ['a.md'] } : {}), searches: [answer([], { cut: 1 }), answer([])] });
+    await t.run({ query: 'salary review', tag: 'project', folder: 'Projects' });
+    assert.deepEqual(lines(t.entries), [
+      `debug vault-tools vault_search_notes: query of 13 characters, tag yes, folder yes: latent, 0 results of 0 hits (0 outside the scope), retry yes, settle ${field} in 0 ms, 0 ms`,
+    ]);
+  }
+});
+
+test('log: the text search names its reason; without one the line is the baseline\'s', async () => {
+  const cases = [
+    [{ status: ready({ state: 'starting' }) }, 'starting'],
+    [{ status: ready({ state: 'indexing' }) }, 'indexing'],
+    [{ status: ready({ state: 'error' }) }, 'error'],
+    [{ status: ready({ semantic: false }) }, 'no meaning'],
+    [{ status: { available: false, reason: 'failed' } }, 'latent unreachable'],
+    [{ searches: [{ ok: false, reason: 'not-ready' }] }, 'latent failed'],
+    [{ status: { available: false, reason: 'absent' } }, null],
+  ];
+  for (const [options, reason] of cases) {
+    const t = tool(options);
+    await t.run({ query: 'salary review' });
+    const prefix = reason ? `text (${reason}): ` : '';
+    assert.deepEqual(lines(t.entries), [
+      `debug vault-tools vault_search_notes: query of 13 characters, tag no, folder no: ${prefix}0 results, 2 of 2 notes scanned, 0 ms`,
+    ]);
+    assert.doesNotMatch(t.logText(), SECRETS);
+  }
+});
+
+test('log: a failed Latent search warns for invalid, failed and unknown reasons, not for the ones of normal use', async () => {
+  for (const [reason, warns] of [['invalid', true], ['failed', true], ['weird', true], ['unavailable', false], ['not-ready', false], ['aborted', false]]) {
+    const t = tool({ searches: [{ ok: false, reason }] });
+    await t.run({ query: 'salary review' });
+    assert.deepEqual(lines(t.entries).filter((line) => line.startsWith('warn')),
+      warns ? [`warn vault-tools vault_search_notes: Latent search failed (${reason}), text search ran`] : [], reason);
+    assert.doesNotMatch(t.logText(), SECRETS);
+  }
+});
+
+test('log: a scope filter too large for Latent is noted at debug, without the folders', async () => {
+  const t = tool({ folders: Array.from({ length: 70 }, (_, i) => `Secret${i}`) });
+  await t.run({ query: 'salary review' });
+  assert.equal(lines(t.entries)[0], 'debug vault-tools vault_search_notes: scope filter left out (74 filters)');
+  assert.doesNotMatch(t.logText(), SECRETS);
+  assert.equal(t.index.calls[0][2].where, undefined);
+});

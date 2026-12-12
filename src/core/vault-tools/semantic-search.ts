@@ -8,6 +8,7 @@ import { noteLink } from '../notes/note-identity';
 import type { SemanticFailure, SemanticFilter, SemanticHit, SemanticIndex, SemanticStatus } from '../ports/semantic-index';
 import { scopeOf, type VaultToolContext } from './context';
 import { checkPath, type ScopeContext } from './scope';
+import { SEARCH_NOTES } from './search-name';
 
 /** Why a search with a text ran as a text search although Latent is installed; also the reason its log line names. */
 export type TextReason = 'starting' | 'indexing' | 'error' | 'no meaning' | 'latent unreachable' | 'latent failed';
@@ -26,6 +27,8 @@ export type SearchChoice =
 export const MAX_SCOPE_FILTERS = 60;
 /** How long a search by meaning waits for the notes agents just wrote. */
 export const SETTLE_TIMEOUT_MS = 2_000;
+/** The reasons of a failed search that are part of normal use; the adapter logs them, the text line names them. */
+const QUIET_FAILURES: readonly SemanticFailure[] = ['unavailable', 'not-ready', 'aborted'];
 /** As the text search's excerpt. */
 export const SNIPPET_MAX_CHARS = 160;
 
@@ -134,31 +137,52 @@ export interface MeaningSearch {
 
 export type MeaningResult = { lines: string[] } | { fallback: SemanticFailure };
 
-/** Waits for the notes agents just wrote; true when recent changes may not be found. */
-async function settleRecent(ctx: VaultToolContext, index: SemanticIndex): Promise<boolean> {
+interface Settled {
+  /** Recent changes may not be found. */
+  unsettled: boolean;
+  /** For the log line: `settled`, `pending <n>`, `failed`, `unsupported` or `skipped`. */
+  outcome: string;
+  ms: number;
+}
+
+/** Waits for the notes agents just wrote. */
+async function settleRecent(ctx: VaultToolContext, index: SemanticIndex): Promise<Settled> {
   const recent = ctx.recentWrites?.() ?? [];
-  if (recent.length === 0) return false;
-  const outcome = await index.settle(recent, { timeoutMs: SETTLE_TIMEOUT_MS });
-  if (outcome.ok) return !outcome.value.settled;
-  return outcome.reason !== 'unsupported';
+  if (recent.length === 0) return { unsettled: false, outcome: 'skipped', ms: 0 };
+  const from = ctx.now();
+  const answered = await index.settle(recent, { timeoutMs: SETTLE_TIMEOUT_MS });
+  const ms = ctx.now() - from;
+  if (answered.ok) {
+    const { settled, pending } = answered.value;
+    return { unsettled: !settled, outcome: settled ? 'settled' : `pending ${pending.length}`, ms };
+  }
+  const unsupported = answered.reason === 'unsupported';
+  return { unsettled: !unsupported, outcome: unsupported ? 'unsupported' : 'failed', ms };
 }
 
 /**
  * Searches by meaning: `settle`, the search, one retry without the cutoff when
  * it cut everything, then the hits inside the scope as lines. A failed search
- * answers `fallback`: the text search runs instead.
+ * answers `fallback`: the text search runs instead. Logs counts only, never the
+ * query, an excerpt, a path or a filter value.
  */
 export async function searchByMeaning(ctx: VaultToolContext, scope: ScopeContext, search: MeaningSearch): Promise<MeaningResult> {
-  const { index, query, limit } = search;
-  const unsettled = await settleRecent(ctx, index);
-  const { where } = searchFilter(scope, search.folder, search.tag);
+  const { index, query, limit, folder, tag } = search;
+  const settled = await settleRecent(ctx, index);
+  const { where, leftOut } = searchFilter(scope, folder, tag);
+  if (leftOut !== null) ctx.log.debug(`${SEARCH_NOTES}: scope filter left out (${leftOut} filters)`);
   const options = { limit, level: 'section' as const, ...(where ? { where } : {}) };
 
   const first = await index.search(query, options);
-  if (!first.ok) return { fallback: first.reason };
+  if (!first.ok) {
+    if (!QUIET_FAILURES.includes(first.reason)) ctx.log.warn(`${SEARCH_NOTES}: Latent search failed (${first.reason}), text search ran`);
+    return { fallback: first.reason };
+  }
   let answer = first.value;
+  let retried = false;
   let weaker = false;
   if (answer.hits.length === 0 && (answer.cut ?? 0) > 0) {
+    retried = true;
     const second = await index.search(query, { ...options, relevance: 'all' });
     if (second.ok) {
       answer = second.value;
@@ -168,7 +192,13 @@ export async function searchByMeaning(ctx: VaultToolContext, scope: ScopeContext
 
   // Checked against the scope as it is now, not as it was when the filter was built.
   const current = scopeOf(ctx);
-  const hits = answer.hits.map((hit) => hitLine(hit, current)).filter((line): line is string => line !== null).slice(0, limit);
+  const inside = answer.hits.map((hit) => hitLine(hit, current)).filter((line): line is string => line !== null);
+  const hits = inside.slice(0, limit);
   const head = hits.length === 0 ? NONE_LINE : weaker ? WEAKER_LINE : CANDIDATES_LINE;
-  return { lines: [head, ...(answer.partial ? [PARTIAL_LINE] : []), ...(unsettled ? [UNSETTLED_LINE] : []), ...hits] };
+  ctx.log.debug(
+    `${SEARCH_NOTES}: query of ${query.length} characters, tag ${tag ? 'yes' : 'no'}, folder ${folder ? 'yes' : 'no'}: `
+    + `latent, ${hits.length} results of ${answer.hits.length} hits (${answer.hits.length - inside.length} outside the scope), `
+    + `retry ${retried ? 'yes' : 'no'}, settle ${settled.outcome} in ${settled.ms} ms, ${ctx.now() - search.started} ms`,
+  );
+  return { lines: [head, ...(answer.partial ? [PARTIAL_LINE] : []), ...(settled.unsettled ? [UNSETTLED_LINE] : []), ...hits] };
 }
