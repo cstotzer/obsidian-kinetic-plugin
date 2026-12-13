@@ -1,6 +1,6 @@
 # 0047. Skill notes reach sessions through the provider, filtered by the selected agent
 
-- Status: Accepted (Christoph "yes" at gate P, 2026-12-10 23:49:14Z, `cmsg_01JFeYtwwdns7gBVg3jASaW58hgLpSMam3sKPbcqbiLJbb`, with the run path Q1 (a) folded in) Amendment by `skill-tool` (**Proposed**, gate P pending): see "Amendment (skill-tool)" below.
+- Status: Accepted (Christoph "yes" at gate P, 2026-12-10 23:49:14Z, `cmsg_01JFeYtwwdns7gBVg3jASaW58hgLpSMam3sKPbcqbiLJbb`, with the run path Q1 (a) folded in). Amendment by `skill-tool`: Accepted by Christoph on 2026-12-13, gate P of `skill-tool`: "Accept all, incl. amendments" (19:19:22Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5CQaUkDunyFG5JLPaX8MxjL`); see "Amendment (skill-tool)" below.
 - Date: 2026-12-11
 - Capabilities: custom-agents, chat-commands, chat-session, plugin-settings, vault-context; later `skill-tool`, A5 (header card), A6 (import)
 - Extends: [ADR 0024](0024-agents-skills-and-instructions-reach-the-cli-as-data.md) (config reaches the CLI as data). Amends [ADR 0043](0043-agent-notes-format-validity-and-tool-names.md) (skill notes follow the same format rules) and [ADR 0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md) (`kinetic-skills`). Change: `vault-skills`.
@@ -34,9 +34,9 @@ Users want reusable instructions (the wiki's `wiki-ingest`, a link lint) without
 - A skill run goes through the queue, chips, Edit and Regenerate like any message; only its prompt's order differs. A later capability that adds context to a prompt keeps the command line first for skill messages.
 - A skill named like a plugin `/` command (name or alias) is invalid; if the CLI's own commands become a menu source, their names join the reserved list.
 
-## Amendment (skill-tool, Proposed)
+## Amendment (skill-tool, Accepted by Christoph on 2026-12-13, gate P of `skill-tool`: "Accept all, incl. amendments" (19:19:22Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5CQaUkDunyFG5JLPaX8MxjL`))
 
 7. **The model may load a listed skill.** Chat sessions offer the CLI's `skill` built-in (ADR 0021 amendment). The model may load a skill the session lists whose note does not set `disable-model-invocation: true`; the pre-tool hook allows that load without a card and denies, with a reason the model sees, a load when the session has no skill for the model, a name the session does not list, and a skill not for the model (which still runs by `/name` and stays in the `/` menu). The decision reads the session's list at each call, so a reload applies at once. A skill's `allowed-tools` (`allowedTools`) is never read: every tool the skill uses asks or runs as without it. A selected agent need not list `skill` in its `tools` (ADR 0046 amendment). The chat shows one compact row "Loaded skill <name>" per load by the model, built from the `skill` tool call, never with the skill's text; a `/name` run shows none.
 8. **Skill notes notify on a real change only.** The registry tells sessions, the settings sections and the `/` menu only when a skill's name, note, description, argument hint, flags or validity changed; a body edit needs no notify because the text is read on every load.
 
-Consequence: every CLI or SDK update also re-runs the `skill` cases of the skills and tool-permissions integration tests (the argument that names the skill, no card, `disableModelInvocation` kept out, the event order).
+Consequence: every CLI or SDK update also re-runs the `skill` cases of the skills and tool-permissions integration tests (the argument that names the skill, no card, `disableModelInvocation` kept out, the event order). Probed on CLI 1.0.124: the argument is `skill`, no permission request, and the events of one load are `tool.execution_start`, `tool.execution_complete`, `skill.invoked` (`agent-invoked`), with the sub-agent's `agentId` inside one.
