@@ -252,6 +252,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export class ChatSessionManager {
   private readonly activeSessions = new Map<string, CopilotSession>();
   private readonly todoTrackers = new Map<string, TodoTracker>();
+  /** The hidden todo rows per conversation, for one Copilot session; in memory, kept when the session closes (todo-list-scope D4). */
+  private readonly hiddenTodos = new Map<string, { sessionId: string; ids: Set<string> }>();
   /** The plugin tool names each session was created with: their arguments and output are not logged. */
   private readonly pluginToolNames = new Map<string, ReadonlySet<string>>();
   /** The instruction notes each open session got, for the chat's "Instructions:" row (instruction-notes); paths, sizes and statuses only. */
@@ -605,7 +607,16 @@ export class ChatSessionManager {
       instructionNotes: (instructions?.notes ?? []).map(({ path, size, status }) => ({ path, size, status })),
       ...(resumed ? { resumed: true } : {}),
     });
-    this.todoTrackers.set(thread.id, new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now));
+    let hidden = this.hiddenTodos.get(thread.id);
+    // Another session has its own todo table, whose ids may repeat the old ones.
+    if (!hidden || hidden.sessionId !== session.id) {
+      hidden = { sessionId: session.id, ids: new Set() };
+      this.hiddenTodos.set(thread.id, hidden);
+    }
+    const tracker = new TodoTracker(session, this.log, (items) => this.options.onTodos?.(thread.id, items), this.now, hidden.ids);
+    // A resumed session still has its list: a finished one is hidden at its first read.
+    if (resumed) tracker.sweep('reopen');
+    this.todoTrackers.set(thread.id, tracker);
     this.sessionNotes.set(thread.id, instructions?.notes ?? []);
     this.options.instructionChanges?.begin(thread.id, instructions?.notes ?? []);
     const leftOut = (instructions?.notes ?? []).filter((note) => note.status === 'left-out');
@@ -639,6 +650,8 @@ export class ChatSessionManager {
       if (opened.resumed) onEvent({ type: 'session-resumed', at: this.now() });
       if (opened.notResumed) onEvent({ type: 'session-not-resumed', at: this.now() });
       const tracker = this.todoTrackers.get(thread.id);
+      // The next prompt starts: a finished list goes (todo-list-scope D2).
+      tracker?.sweep('turn-start');
       const stats = new TurnStats(this.pluginToolNames.get(thread.id) ?? new Set());
       const started = this.now();
       this.log.info('Turn started', { thread: thread.id, model: thread.model });
