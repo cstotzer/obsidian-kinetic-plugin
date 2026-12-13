@@ -304,3 +304,54 @@ test('finish("cancelled") with the cause "chat-closed" ends running tools and su
   const stopped = R.listItems(R.finish(state, { status: 'cancelled' }, 5).state);
   assert.equal(stopped[0].endingReason, 'cancelled: turn stopped');
 });
+
+// ── skill loads (skill-tool 3.1) ──
+const reduceAll = (events) => events.reduce((state, event) => R.reduce(state, event).state, R.emptyTranscript());
+const skillStart = (extra = {}) => ({ type: 'tool-start', at: 1, toolCallId: 'c1', toolName: 'skill', arguments: { skill: 'wiki-ingest' }, ...extra });
+const SKILL_TEXT = 'SECRET skill text';
+
+test('a skill load keeps the name, and no arguments, output or detail', () => {
+  const [item] = R.listItems(reduceAll([
+    skillStart({ title: 'SECRET title' }),
+    { type: 'tool-output', at: 2, toolCallId: 'c1', text: SKILL_TEXT },
+    { type: 'tool-complete', at: 3, toolCallId: 'c1', success: true, output: SKILL_TEXT, detail: SKILL_TEXT },
+  ]));
+  assert.deepEqual(item, { kind: 'tool', id: 'c1', name: 'skill', status: 'succeeded', summary: 'wiki-ingest', mainArg: 'wiki-ingest', startedAt: 1, endedAt: 3, ending: 'succeeded', endingReason: '' });
+});
+
+test('a failed skill load keeps the CLI error as its reason; a refused one the hook\'s, and neither the output', () => {
+  const failed = R.listItems(reduceAll([
+    skillStart(),
+    { type: 'tool-complete', at: 3, toolCallId: 'c1', success: false, output: SKILL_TEXT, errorMessage: 'Skill not found: wiki-ingest', errorCode: 'failure' },
+  ]))[0];
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.endingReason, 'Skill not found: wiki-ingest');
+  assert.equal(failed.output, undefined);
+  const refused = R.listItems(reduceAll([
+    skillStart(),
+    { type: 'tool-ending', at: 2, toolCallId: 'c1', kind: 'hook', ending: 'failed', reason: 'skill not available', reasonCode: 'skill-not-available', detail: 'why not' },
+    { type: 'tool-complete', at: 3, toolCallId: 'c1', success: false, output: SKILL_TEXT, errorMessage: 'Denied by preToolUse hook: why not', errorCode: 'denied' },
+  ]))[0];
+  assert.equal(refused.endingReason, 'skill not available');
+  assert.equal(refused.endingDetail, 'why not');
+  assert.equal(refused.output, undefined);
+});
+
+test('a skill load inside a sub-agent shows in that sub-agent\'s block', () => {
+  const [sub] = R.transcriptTree(reduceAll([
+    { type: 'tool-start', at: 1, toolCallId: 't1', toolName: 'task', arguments: { description: 'x' } },
+    { type: 'subagent-start', at: 2, toolCallId: 't1', childAgentId: 'a1', name: 'general-purpose' },
+    skillStart({ agentId: 'a1' }),
+  ]));
+  assert.equal(sub.kind, 'subagent');
+  assert.deepEqual(sub.items.map((i) => [i.name, i.mainArg]), [['skill', 'wiki-ingest']]);
+});
+
+test('an MCP tool named skill is not a skill load: it keeps its arguments and output', () => {
+  const [item] = R.listItems(reduceAll([
+    skillStart({ mcpServer: 'kb' }),
+    { type: 'tool-complete', at: 3, toolCallId: 'c1', success: true, output: 'mcp output' },
+  ]));
+  assert.equal(item.output, 'mcp output');
+  assert.ok(item.argsText);
+});

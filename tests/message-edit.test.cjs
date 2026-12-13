@@ -231,3 +231,11 @@ test('editDialogText: a command block after the edited message is not counted in
   const text = editDialogText(planEdit(t, 'u2'), { draft: false });
   assert.match(text.body, /^Edit this message\? It and the 3 messages after it are removed/);
 });
+
+test('dropFrom: a skill row goes with its turn (skill-tool)', () => {
+  const row = { kind: 'tool', id: 'c1', name: 'skill', status: 'succeeded', summary: 'wiki-ingest', mainArg: 'wiki-ingest', startedAt: 1 };
+  const t = threeTurns();
+  t.messages[3] = { ...reply('a2'), items: [row] };
+  dropFrom(t, 2, 99);
+  assert.ok(!JSON.stringify(t.messages).includes('wiki-ingest'));
+});

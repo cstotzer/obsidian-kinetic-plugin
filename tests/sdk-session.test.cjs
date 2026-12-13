@@ -329,3 +329,24 @@ test('send with a skill: stopped while the command runs, nothing is sent; reload
   await session.reloadSkills();
   assert.equal(world.reloads, 1);
 });
+
+// ── skill loads (skill-tool 3.1) ──
+test('skill.invoked maps to activity for every trigger, and is logged without the skill text, arguments, tools or path', () => {
+  const { logger, entries } = recordingLogger('debug');
+  const handlers = [];
+  const sdk = { on: (h) => { handlers.push(h); return () => {}; }, send: async () => 'id', abort: async () => {}, disconnect: async () => {}, rpc: { plan: { readSqlTodosWithDependencies: async () => ({ rows: [] }) } } };
+  const session = new SdkSession(sdk, logger.forSource('chat-session'), () => 42);
+  const got = [];
+  session.on((e) => got.push(e));
+  const data = (trigger) => ({ name: 'wiki-ingest', trigger, content: 'SECRET body', arguments: 'SECRET args', allowedTools: ['SECRET_tool'], path: '/SECRET/path', description: 'SECRET description' });
+  for (const trigger of ['user-invoked', 'agent-invoked', 'context-load']) handlers[0]({ type: 'skill.invoked', data: data(trigger) });
+  handlers[0]({ type: 'skill.invoked', data: data('agent-invoked'), agentId: 'agent-1' });
+  assert.deepEqual(got, [...Array(3).fill({ type: 'activity', at: 42 }), { type: 'activity', at: 42, agentId: 'agent-1' }]);
+  assert.deepEqual(entries.map((e) => [e.source, e.level, e.text]), [
+    ['chat-session', 'debug', 'Skill loaded {"name":"wiki-ingest","trigger":"user-invoked"}'],
+    ['chat-session', 'debug', 'Skill loaded {"name":"wiki-ingest","trigger":"agent-invoked"}'],
+    ['chat-session', 'debug', 'Skill loaded {"name":"wiki-ingest","trigger":"context-load"}'],
+    ['chat-session', 'debug', 'Skill loaded {"name":"wiki-ingest","trigger":"agent-invoked","agent":"agent-1"}'],
+  ]);
+  assert.ok(!JSON.stringify(entries).includes('SECRET'));
+});
