@@ -5,6 +5,8 @@
 //   1. a denied tool call: tool.execution_start before permission.requested,
 //      and tool.execution_complete with error.code "denied";
 //   2. todos: session.todos_changed fires and the experimental todo read returns rows;
+//   3. a second list in the same session: the first list's rows stay, with their ids and
+//      status, and the new rows have other ids (todo-list-scope design.md D3);
 //   4. without a user-input handler no user_input.requested arrives and the turn ends.
 
 const test = require('node:test');
@@ -140,6 +142,30 @@ test('the CLI events the chat transcript relies on', { skip: skipReason || false
         assert.equal(typeof row.id, 'string');
         assert.equal(typeof row.title, 'string');
       }
+    } finally {
+      await session.disconnect().catch(() => {});
+    }
+  });
+
+  await t.test('3. two todo lists in one session: the first rows keep their ids and stay done, the new rows have other ids', async () => {
+    const session = await newSession();
+    try {
+      const ask = async (first, second) => {
+        const { end } = await runAndRecord(session,
+          `Plan this as a new two-step task and track it with your todo list tool before doing anything: (1) ${first}, (2) ${second}. Add two new todos for it and leave earlier todos as they are. Then do the steps and mark both done.`);
+        assert.equal(end, 'session.idle');
+        return (await session.rpc.plan.readSqlTodosWithDependencies()).rows;
+      };
+      const before = await ask('think of a name for a cat', 'think of a colour');
+      assert.equal(before.length, 2, 'the first list has two rows');
+      assert.deepEqual(before.map((row) => row.status), ['done', 'done']);
+      const after = await ask('think of a city', 'write one sentence about it');
+      const ids = new Set(before.map((row) => row.id));
+      const kept = after.filter((row) => ids.has(row.id));
+      assert.deepEqual(kept.map((row) => [row.id, row.status]), before.map((row) => [row.id, 'done']), 'the first rows are still there, done');
+      const added = after.filter((row) => !ids.has(row.id));
+      assert.equal(added.length, 2, 'the second list has two rows with other ids');
+      t.diagnostic(`rows: ${before.length} then ${after.length}`);
     } finally {
       await session.disconnect().catch(() => {});
     }
