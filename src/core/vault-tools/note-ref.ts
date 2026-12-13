@@ -228,8 +228,8 @@ export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown)
     message: nameRefusal(segments, (folder) => !folder.includes('\\') && port.stat(folder)?.type === 'folder') as string,
   });
   const link = wrapped ? splitDisplay(wrapped[1]) : { target: '', display: '' };
-  // In a link `\` is not a folder separator, and placing it would turn it into one.
-  if (link.target.includes('\\')) return badName(linkSegments(parsed.linkpath));
+  // In a link, wrapped or bare, `\` is not a folder separator, and placing it would turn it into one.
+  if ((wrapped ? link.target : parsed.linkpath).includes('\\')) return badName(linkSegments(parsed.linkpath));
   const written = `[[${parsed.linkpath}]]`;
   const resolved = port.resolveLink(parsed.linkpath.replace(/^\/+/, ''));
   if (resolved) {

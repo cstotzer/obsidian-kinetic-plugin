@@ -648,6 +648,12 @@ test('name: a backslash in a bracketed link is refused, in a path it is a separa
   assert.equal(P.checkCreate(ctx, { path: 'A\\B.md', content: 'x' }).check.path, 'A/B.md');
 });
 
+test('name: a backslash in bare link text is refused, not turned into a folder (VERIFY-1)', () => {
+  const { ctx, entries } = setup();
+  refusedName(P.checkCreate(ctx, { path: 'Projects\\Plan', content: 'x' }), /the note name `Projects\\Plan` holds `\\`.*Use \[\[Projects Plan\]\] instead/);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn' || e.level === 'error').map((e) => [e.level, e.text]), [['warn', 'Write refused (invalid name): vault_create_note [[Projects\\Plan]]']]);
+});
+
 test('name: the refusal logs one warn line, no error and no note text', () => {
   const { ctx, entries, logText } = setup();
   P.checkCreate(ctx, { path: '[[Projects/Plan: v2?]]', content: 'secret text' });
