@@ -6,9 +6,28 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 
 ## 1. The name check
 
-- [ ] 1.1 Live check in the dev Obsidian (AGENTS.md, Manual checks; dev instance, `browser_evaluate` on `app.vault` in the dev vault only, created test files deleted afterwards): which of `* " \ / < > : | ? # ^ [ ]`, a leading dot, a trailing space or dot, `CON`, and a 256-byte name `app.vault.create` and `app.vault.createFolder` reject on macOS, and their error text; and whether `app.metadataCache.getFirstLinkpathDest` strips `#` or `|` from bare text (`Plan|v2`, `C# notes` with notes `Plan.md` and `C.md` present). Record both here. A rule that Obsidian accepts stays (design.md: same rules everywhere); a rejection the rules miss is recorded as a known-gap candidate, not added. Verify: the table is recorded.
-- [ ] 1.2 Baseline first (AGENTS.md: tests before changing covered code): against today's code, in `tests/vault-note-ref.test.cjs` and `tests/vault-write-plan.test.cjs`, pin what stays: `[[Plan|v2]]` creates `Plan.md`, `[[Ideas#Goals]]` is refused "link with heading", a path argument with `\` is normalized to a folder, the scope refusals of a create keep their text. Verify: `npm test` passes before any other change.
-- [ ] 1.3 `src/core/vault-tools/note-name.ts` (design.md D0, D1, D3, D5): `checkNoteName(segment, kind)` and `suggestName(segment)`. Tests (new `tests/vault-note-name.test.cjs`): each refused character, several characters named once each in order, leading dot, trailing space, trailing dot, each reserved family with and without an extension and in any case, 255 bytes with `.md` counted for a note and not for a folder (a multi-byte name over the limit), the suggestion (spaces collapse, ends trimmed, leading dots dropped), no suggestion for an empty, reserved or too-long result, and every suggestion passes `checkNoteName`. Verify: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 1.1 Live check in the dev Obsidian (AGENTS.md, Manual checks; dev instance, `browser_evaluate` on `app.vault` in the dev vault only, created test files deleted afterwards): which of `* " \ / < > : | ? # ^ [ ]`, a leading dot, a trailing space or dot, `CON`, and a 256-byte name `app.vault.create` and `app.vault.createFolder` reject on macOS, and their error text; and whether `app.metadataCache.getFirstLinkpathDest` strips `#` or `|` from bare text (`Plan|v2`, `C# notes` with notes `Plan.md` and `C.md` present). Record both here. A rule that Obsidian accepts stays (design.md: same rules everywhere); a rejection the rules miss is recorded as a known-gap candidate, not added. Verify: the table is recorded.
+
+  **Recorded (APPLY-1, 2026-12-13; dev Obsidian 1.15.1, macOS, vault `data-engineering-wiki-main`; `browser_evaluate` on `app.vault` in a scratch folder `zz-name-check`, deleted afterwards).**
+
+  | Input | `vault.create` (note `<name>.md`) | `vault.createFolder` |
+  | --- | --- | --- |
+  | `* " < > \| ? # ^ [ ]` | accepted | accepted |
+  | `:` | rejected: "File name cannot contain any of the following characters: \ / :" | rejected, same text |
+  | `\` | rejected: ENOENT (read as a folder separator) | accepted, not indexed |
+  | `/` | accepted as a note in a subfolder | "Folder already exists." (the subfolder) |
+  | leading dot | rejected: "Cannot read properties of null (reading 'path')", **after the file is written to disk** | accepted, not indexed |
+  | trailing space, trailing dot | accepted | accepted |
+  | `CON` | accepted | accepted |
+  | 256 bytes | rejected: ENAMETOOLONG | rejected: ENAMETOOLONG |
+  | 253 bytes (+`.md` = 256) | rejected: ENAMETOOLONG | accepted |
+
+  `metadataCache.getFirstLinkpathDest` with `zzPlan.md` and `zzC.md` present: `zzPlan\|v2`, `zzC# notes`, `zzPlan#` and `zz-name-check/zzPlan\|v2` resolve to nothing (`zzPlan` resolves): it strips neither `#` nor `|`.
+
+  Obsidian rejects nothing the rules miss. The rules refuse more than macOS Obsidian does (`* " < > \| ? # ^ [ ]`, trailing space or dot, `CON`), as decided (same rules on every OS).
+
+- [x] 1.2 Baseline first (AGENTS.md: tests before changing covered code): against today's code, in `tests/vault-note-ref.test.cjs` and `tests/vault-write-plan.test.cjs`, pin what stays: `[[Plan|v2]]` creates `Plan.md`, `[[Ideas#Goals]]` is refused "link with heading", a path argument with `\` is normalized to a folder, the scope refusals of a create keep their text. Verify: `npm test` passes before any other change.
+- [x] 1.3 `src/core/vault-tools/note-name.ts` (design.md D0, D1, D3, D5): `checkNoteName(segment, kind)` and `suggestName(segment)`. Tests (new `tests/vault-note-name.test.cjs`): each refused character, several characters named once each in order, leading dot, trailing space, trailing dot, each reserved family with and without an extension and in any case, 255 bytes with `.md` counted for a note and not for a folder (a multi-byte name over the limit), the suggestion (spaces collapse, ends trimmed, leading dots dropped), no suggestion for an empty, reserved or too-long result, and every suggestion passes `checkNoteName`. Verify: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 2. The create tool
 

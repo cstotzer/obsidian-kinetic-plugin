@@ -451,3 +451,22 @@ test('agent write: checkEdit and checkCreate refuse outside the write folders be
   assert.equal(create.reason, 'refused: agent write');
   assert.equal(vault.readCount, 0);
 });
+
+// ── Baseline before note-name-check (1.2): what a create keeps ───────────────
+
+test('create: a path with a backslash is a path with a folder', () => {
+  const { ctx } = setup();
+  assert.equal(P.checkCreate(ctx, { path: 'VT\\New.md', content: 'x' }).check.path, 'VT/New.md');
+});
+
+test('create: the scope refusals keep their text', () => {
+  const { ctx } = setup(undefined, { folders: ['Projects'] });
+  assert.equal(
+    P.checkCreate(ctx, { path: 'VT/A.md', content: 'x' }).feedback,
+    `${PREFIX}[[VT/A]] is outside the folders the user allows: \`Projects\`. Do not create or change another note instead; tell the user and ask where it should go.`,
+  );
+  assert.equal(
+    P.checkCreate(ctx, { path: '.obsidian/A.md', content: 'x' }).reason,
+    'refused: config',
+  );
+});
