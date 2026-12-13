@@ -7,6 +7,7 @@
 // Logs sizes and paths only, never note text.
 
 import { agentSuffix, argsObject, checkScoped, checkWritableScoped, scopeOf, type VaultToolContext } from './context';
+import { nameRefusal } from './note-name';
 import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink } from './note-ref';
 import { ASK_WHERE, ASK_WHERE_NAMED, agentReadRefusal, checkPath, listedFolders } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
@@ -39,6 +40,8 @@ export interface CreateCheck {
   content: string;
   /** What placed the new note (its path, its link's folder, or the folder for new notes), for the info line. */
   placement: NewNotePlacement;
+  /** The display text of a bracketed link, which the note's name ignores (the result says so). */
+  droppedDisplay?: string;
 }
 
 export type CheckResult<T> =
@@ -285,5 +288,11 @@ export function checkCreate(ctx: VaultToolContext, rawArgs: unknown): CheckResul
       return refuse(ctx, tool, path, 'folder exists with other case', `\`${otherFolder}/\` exists with a different case; create the note under that folder`);
     }
   }
-  return { ok: true, check: { tool, path, content, placement: placed.placement } };
+  // Last, the names that would be made: the note's and each folder not there yet (note-name-check, Decision 2).
+  const names = [...parts.slice(0, -1), parts[parts.length - 1].replace(/\.md$/i, '')];
+  const badName = nameRefusal(names, (folder) => ctx.port.stat(folder) !== null);
+  if (badName !== null) return refuse(ctx, tool, path, 'invalid name', badName);
+  const check: CreateCheck = { tool, path, content, placement: placed.placement };
+  if (placed.droppedDisplay !== undefined) check.droppedDisplay = placed.droppedDisplay;
+  return { ok: true, check };
 }
