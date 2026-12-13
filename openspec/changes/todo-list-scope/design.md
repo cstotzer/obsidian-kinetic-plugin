@@ -51,7 +51,7 @@ A sweep applies to **the list as of the moment it is asked for**:
 
 - no read running and a list read: the sweep runs on it at once;
 - a read running (for example the read right after a resume, or a late read from the previous turn): the sweep is kept pending and runs on **the read in flight only**, on its result when it lands, before `onChange` is called, so the old list never shows again; any queued read is only filtered, never swept, whether it was queued after the sweep was asked for (the turn's own `todos-changed`) or before it (the previous turn's last `todos-changed` or its turn-end read, queued behind the running read). The tracker coalesces queued reads into one flag and cannot tell the two apart; filtering both means the turn's new items are never hidden even if the agent finishes them within the turn (the cost is in Risks);
-- nothing read yet and no read running: the sweep stays pending for the next read (this happens only at reopen, when the read is about to start).
+- nothing read yet and no read running: at reopen the sweep stays pending for the read about to start; at turn start it does nothing, because a session not read by then is a new one whose agent has not written a list yet, and a pending sweep would hide the turn's own list.
 
 A pending sweep asked for twice (a resume followed at once by the turn start) runs once and keeps the reason `reopen`, so there is one debug line. A read that started before the sweep cannot hold rows the agent writes in the new turn: the prompt is sent after the sweep is asked for, and the agent writes rows only after the model answered. A failed read disables the list as today and drops a pending sweep.
 
