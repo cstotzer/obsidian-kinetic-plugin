@@ -37,7 +37,7 @@ A skill whose note has `disable-model-invocation: true` SHALL NOT be loaded by t
 - **THEN** the skill runs as before
 
 ### Requirement: Skill notes reload sessions only on a real change
-Open chat sessions, the settings sections and the `/` menu SHALL get a new skill list only when a skill's name, note, description, argument hint or flags changed, a skill appeared or went away, or a note became valid or invalid or changed its reason. An edit of a skill's body alone SHALL NOT reload anything; the next load SHALL use the edited body.
+Open chat sessions, the settings sections and the `/` menu SHALL get a new skill list only when a skill's name, note, description, argument hint, flags or ignored fields changed, a skill appeared or went away, or a note became valid or invalid or changed its reason. An edit of a skill's body alone, or of an ignored field's value alone, SHALL NOT reload anything; the next load SHALL use the edited body.
 
 #### Scenario: Opening the settings
 - **GIVEN** an open conversation with the skill `wiki-ingest` and no change to any skill note
@@ -53,3 +53,8 @@ Open chat sessions, the settings sections and the `/` menu SHALL get a new skill
 - **GIVEN** an open conversation with the skill `wiki-ingest`
 - **WHEN** the user changes its `description`
 - **THEN** the conversation's session gets the new description within a second, and the debug line says `changed: true`
+
+#### Scenario: An ignored field added while the settings are open
+- **GIVEN** the settings tab open and a valid skill `wiki-ingest` without ignored fields
+- **WHEN** the user adds `hooks: x` to its frontmatter
+- **THEN** the Skills section shows the warning that `hooks` is ignored, and the debug line says `changed: true`
