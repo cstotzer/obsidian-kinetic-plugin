@@ -21,7 +21,7 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 
 ## 4. Registry
 
-- [ ] 4.1 Notify only on a real change (D6): `SkillRegistry.pass` compares the snapshot's signature with the last; listeners only on a difference; "Skill notes reloaded" gains `changed`. Tests in `tests/skills-registry.test.cjs`: a `section` pass with nothing changed (no listener, `changed: false`), a body edit (no listener; `read()` gives the new body), a description, flag or argument-hint edit, a note added, removed, becoming invalid or changing its reason, a changed reserved-name list (each notifies, `changed: true`), the first pass of an empty vault; a session-manager case: opening the Skills section reloads no session. Verify: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
+- [x] 4.1 Notify only on a real change (D6): `SkillRegistry.pass` compares the snapshot's signature with the last; listeners only on a difference; "Skill notes reloaded" gains `changed`. Tests in `tests/skills-registry.test.cjs`: a `section` pass with nothing changed (no listener, `changed: false`), a body edit (no listener; `read()` gives the new body), a description, flag or argument-hint edit, a note added, removed, becoming invalid or changing its reason, a changed reserved-name list (each notifies, `changed: true`), the first pass of an empty vault; a session-manager case: opening the Skills section reloads no session. Verify: `npm test`, `npm run lint`, `npm run typecheck`, `npm run build:release` pass.
 
 ## 5. ADR, docs and checks
 
