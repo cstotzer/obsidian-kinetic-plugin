@@ -224,7 +224,8 @@ export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown)
   }
   const badName = (segments: readonly string[]): NewNoteArg => ({
     ok: false, kind: 'name', reason: 'invalid name', logName: name,
-    message: nameRefusal(segments, (folder) => port.stat(folder)?.type === 'folder') as string,
+    // A folder of the link is taken as there only without a `\`, so the refusal always has a name to give.
+    message: nameRefusal(segments, (folder) => !folder.includes('\\') && port.stat(folder)?.type === 'folder') as string,
   });
   const link = wrapped ? splitDisplay(wrapped[1]) : { target: '', display: '' };
   // In a link `\` is not a folder separator, and placing it would turn it into one.
