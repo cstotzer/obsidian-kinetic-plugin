@@ -6,10 +6,10 @@ Christoph saw it in daily use (2026-12-13): after a task is done, the next promp
 
 ## What Changes
 
-- **A finished todo list is hidden at the next prompt (Christoph's pick, 2026-12-13).** When a new turn starts in a conversation, or its Copilot session reopens (a resume, also the one an edit does before it rewinds), and every item the checklist shows is done, those items are hidden for the rest of that Copilot session. Items the agent adds after that show on their own.
+- **A finished todo list is hidden at the next prompt (Christoph's pick, 2026-12-13).** When a new turn starts in a conversation, or its Copilot session reopens (a resume, also the one an edit does before it rewinds), and every item the checklist shows is done, those items are hidden. Items the agent adds after that show on their own.
 - A checklist with any item pending or in progress keeps showing in full at the next prompt.
 - A finished checklist stays visible, ticked, until that next prompt; nothing changes at turn end.
-- A hidden item the agent takes up again (set back to pending or in progress) shows again (design.md Q3, **Proposed**).
+- A hidden item the agent takes up again (set back to pending or in progress) shows again (design.md Q3, accepted by Christoph on 2026-12-13, gate P).
 - A list that cannot be read is hidden as today.
 - The same for "Chat" and note agents; no setting.
 
@@ -29,7 +29,7 @@ None.
 - A button to hide or show old lists.
 - Showing todo dependencies.
 - The chat-controls gap "after editing a message, the agent's todo list from the removed turns stays", beyond what the rule covers (see Known gaps).
-- Keeping what was hidden across a plugin restart (design.md Q2, **Proposed**).
+- Keeping what was hidden across a plugin restart (design.md Q2, accepted by Christoph on 2026-12-13, gate P).
 
 ## Settings and log output
 
@@ -38,7 +38,7 @@ None.
 
 ## Known gaps
 
-- **Partly fixes** chat-controls "After editing a message, the agent's todo list from the removed turns stays …": the edit's re-sent message starts a new turn, so a finished list from the removed turns is hidden then; a half-done one still shows. New status: partly fixed (todo-list-scope).
+- **Partly fixes** chat-controls "After editing a message, the agent's todo list from the removed turns stays …": the edit's re-sent message starts a new turn, so a finished list from the removed turns is hidden then; a half-done one still shows. The same holds after a Regenerate, which rewinds and sends again the same way. New status: partly fixed (todo-list-scope).
 - chat-session "After a reload, the status line shows no context use and the chat shows no todo list until the next turn …": unchanged by this change (the list still comes back from a resumed session, now without a finished list).
 - **Found by the plan:** after a plugin restart, a conversation whose session holds a finished older list and a half-done newer one shows the older finished rows again at reopen, because what was hidden is kept in memory only (design.md Q2). New row, chat-session, open.
 

@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: The chat shows the agent's todo list
-When the agent keeps a todo list in a conversation, the chat SHALL show it as a checklist above the status line, with each item's title and status (pending, in progress or done), and SHALL update it when the agent changes the list. When a new prompt starts or the conversation's Copilot session reopens, and every item shown is done, the chat SHALL hide those items for the rest of that session. When the list cannot be read, the chat SHALL hide the checklist for that session and go on without it.
+When the agent keeps a todo list in a conversation, the chat SHALL show it as a checklist above the status line, with each item's title and status (pending, in progress or done), and SHALL update it when the agent changes the list. When a new prompt starts or its Copilot session reopens and every item shown is done, the chat SHALL hide them; later items, or a hidden item taken up again, show. When the list cannot be read, the chat SHALL hide the checklist for that session and go on without it.
 
 #### Scenario: A three-step task
 - **WHEN** the agent creates a todo list with three items and later marks them done
