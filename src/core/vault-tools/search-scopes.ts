@@ -1,7 +1,7 @@
 // The rules of an agent's search scopes (agent-search-scopes, design.md D2 and
 // D3; vault-tools): which scope a call runs in and whether Latent can run it.
-// Pure: no Latent call and no log; `search.ts` asks Latent and writes the lines,
-// and a later tool with scopes (vault_related_notes) can use the same rules.
+// Pure: no Latent call and no log; `scope-argument.ts` asks Latent and writes the
+// lines for vault_search_notes and vault_related_notes.
 
 import type { SemanticScope } from '../ports/semantic-index';
 import type { TextReason } from './semantic-search';

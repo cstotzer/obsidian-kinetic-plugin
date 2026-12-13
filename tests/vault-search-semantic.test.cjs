@@ -567,3 +567,11 @@ test('log: a scoped search says how the scope was taken and how many there are, 
   assert.match(lines(tag.entries)[0], /, scope not applied \(no query\) of 1 scopes, 0 ms$/);
   assert.doesNotMatch(tag.logText(), /wiki/i);
 });
+
+// ── semantic-related-tools 1.1: pinned before the shared code moves ──────────
+
+test('pin: a scoped result with a partial, unsettled index is exactly these lines, in this order', async () => {
+  const t = scoped3({ settle: { ok: false, reason: 'failed' }, searches: [answer([hit('Wiki/pages/A.md')], { partial: true })] });
+  t.ctx.recentWrites = () => ['Wiki/pages/A.md'];
+  assert.equal((await t.run()).text, [HEAD('wiki pages'), PARTIAL, UNSETTLED, '[[Wiki/pages/A]] — "a snippet"'].join('\n'));
+});

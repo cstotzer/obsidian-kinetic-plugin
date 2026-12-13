@@ -12,7 +12,7 @@ const map = (...names) => mapAgentTools(names, builtins);
 test('every alias of pick 3 maps to its tools', () => {
   assert.deepEqual(map('read').tools, ['vault_read_note', 'vault_list_folder']);
   assert.deepEqual(map('view').tools, ['vault_read_note', 'vault_list_folder']);
-  assert.deepEqual(map('search').tools, ['vault_search_notes']);
+  assert.deepEqual(map('search').tools, ['vault_search_notes', 'vault_related_notes']);
   assert.deepEqual(map('edit').tools, ['vault_create_note', 'vault_edit_note']);
   assert.deepEqual(map('web').tools, ['web_fetch']);
   assert.deepEqual(map('fetch').tools, ['web_fetch']);
@@ -39,7 +39,7 @@ test('the spec example: read, edit, web_fetch, execute, github/*', () => {
 
 test('duplicates collapse and the order of first appearance is kept', () => {
   const result = map('search', 'read', 'vault_read_note', 'view', 'web', 'fetch', 'execute', 'execute', 'search');
-  assert.deepEqual(result.tools, ['vault_search_notes', 'vault_read_note', 'vault_list_folder', 'web_fetch']);
+  assert.deepEqual(result.tools, ['vault_search_notes', 'vault_related_notes', 'vault_read_note', 'vault_list_folder', 'web_fetch']);
   assert.deepEqual(result.dropped, ['execute']);
 });
 
@@ -72,4 +72,9 @@ test('agent, custom-agent and todo (agent-scopes 4.1): the sub-agent tools and t
 test('todo with a filter that does not offer sql is dropped; MCP names are still dropped', () => {
   assert.deepEqual(mapAgentTools(['todo'], new Set(['web_fetch'])), { tools: [], dropped: ['todo'] });
   assert.deepEqual(map('github/get_issue', 'github/*'), { tools: [], dropped: ['github/get_issue', 'github/*'] });
+});
+
+test('`search` maps to the search and related-notes tools, and the related tool is kept by name (semantic-related-tools 3.2)', () => {
+  assert.deepEqual(map('search'), { tools: ['vault_search_notes', 'vault_related_notes'], dropped: [] });
+  assert.deepEqual(map('vault_related_notes'), { tools: ['vault_related_notes'], dropped: [] });
 });

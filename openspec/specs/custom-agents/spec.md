@@ -84,13 +84,28 @@ An agent note's frontmatter SHALL give `name` (default: its title), `description
 - **THEN** the agent is valid and no warning names its model
 
 ### Requirement: Copilot tool names map to tools the chat can run
-An agent's `tools` SHALL be mapped: `read` and `view` to the vault read and list tools, `search` to the vault search tool, `edit` to the vault create and edit tools, `web` and `fetch` to `web_fetch`, `agent` and `custom-agent` to the sub-agent tools, `todo` to the CLI's todo tool. Vault tool names and names the chat filter offers SHALL be kept; every other name SHALL be dropped with a warning. An agent SHALL never get a tool its session does not offer.
+An agent's `tools` SHALL be mapped by Copilot's aliases: `read` and `view` to the read and list tools, `search` to the search and related-notes tools, `edit` to the create and edit tools, `web` and `fetch` to `web_fetch`, `agent` and `custom-agent` to the sub-agent tools, `todo` to the CLI's todo tool. Vault tool names and names the chat filter offers SHALL be kept, every other name dropped with a warning. An agent SHALL never get a tool its session does not offer.
 
 #### Scenario: Mapped, kept and dropped names
 - **GIVEN** a note with `tools: [read, edit, web_fetch, execute, github/*]`
 - **WHEN** the agents are read
 - **THEN** the agent's tools are `vault_read_note`, `vault_list_folder`, `vault_create_note`, `vault_edit_note` and `web_fetch`
 - **AND** one warning per dropped name names the note and `execute`, then `github/*`
+
+#### Scenario: `search` maps to the search and related-notes tools
+- **GIVEN** a note with `tools: [search]`
+- **WHEN** the agents are read
+- **THEN** the agent's tools are `vault_search_notes` and `vault_related_notes`, and no warning names `search`
+
+#### Scenario: The related-notes tool by name
+- **GIVEN** a note with `tools: [vault_related_notes]`
+- **WHEN** the agents are read
+- **THEN** the agent's tools are `vault_related_notes`, and no warning names it
+
+#### Scenario: `search` in a session without Latent
+- **GIVEN** Latent is not installed and a valid note with `tools: [search]`
+- **WHEN** a chat session is created for that agent
+- **THEN** the agent gets only `vault_search_notes`
 
 #### Scenario: `agent` maps to the sub-agent tools
 - **GIVEN** a note with `tools: [read, agent]`
