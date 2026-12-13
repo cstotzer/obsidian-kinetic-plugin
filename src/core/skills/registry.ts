@@ -50,7 +50,7 @@ const EMPTY: SkillSnapshot = Object.freeze({ all: Object.freeze([]), valid: Obje
 /** What listeners can see of a snapshot: two equal signatures need no notify. */
 function signatureOf(skills: readonly ResolvedSkill[]): string {
   return JSON.stringify(skills.map((skill) => skill.status === 'valid'
-    ? [skill.path, skill.status, skill.name, skill.description, skill.argumentHint ?? null, skill.userInvocable, skill.disableModelInvocation]
+    ? [skill.path, skill.status, skill.name, skill.description, skill.argumentHint ?? null, skill.userInvocable, skill.disableModelInvocation, skill.warnings.map((warning) => warning.field).sort()]
     : [skill.path, skill.status, skill.reason]));
 }
 

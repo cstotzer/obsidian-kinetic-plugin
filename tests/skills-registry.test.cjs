@@ -159,6 +159,20 @@ test('a description, flag or argument hint edit, and a note added, removed or in
   assert.deepEqual(await ctx.pass(), SAME);
 });
 
+test('an ignored field added or removed notifies; its value or the field order alone does not', async () => {
+  const ctx = await watched({ [A]: note(GOOD) });
+  ctx.texts[A] = note(`${GOOD}\nhooks: x`);
+  assert.deepEqual(await ctx.pass(), CHANGED, 'added');
+  ctx.texts[A] = note(`${GOOD}\nhooks: y`);
+  assert.deepEqual(await ctx.pass(), SAME, 'value only');
+  ctx.texts[A] = note(`${GOOD}\nhooks: y\nmodel: m`);
+  assert.deepEqual(await ctx.pass(), CHANGED, 'a second one');
+  ctx.texts[A] = note(`model: m\n${GOOD}\nhooks: y`);
+  assert.deepEqual(await ctx.pass(), SAME, 'order only');
+  ctx.texts[A] = note(GOOD);
+  assert.deepEqual(await ctx.pass(), CHANGED, 'removed');
+});
+
 test('a changed reserved-name list notifies', async () => {
   const reserved = [];
   const ctx = await watched({ [A]: note(GOOD) }, reserved);
