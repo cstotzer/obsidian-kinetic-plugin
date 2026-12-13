@@ -543,7 +543,11 @@ test('(skill g) a /name run raises no skill tool call; an empty catalog', { skip
     // The whole session, so an event raised by commands.invoke itself counts too.
     const evidence = { ...skillEvidence(s, { ...done, events: s.raw }), reads: skills.calls.read };
     record(t, 'skill:g-slash', evidence);
-    assert.deepEqual(evidence.starts, [], 'a /name run raised a skill tool call');
+    // The run itself raises no skill call: its user-invoked load comes first. The model may still load the same
+    // skill again afterwards (seen once on CLI 1.0.124); that is a model load, with its own row (VERIFY-1, 5.4).
+    assert.equal(evidence.order[0], 'skill.invoked', 'a /name run raised a skill tool call before its own load');
+    assert.equal(evidence.invoked[0]?.trigger, 'user-invoked', 'the /name run is not the first skill load');
+    t.diagnostic(`model reloaded the skill after the run: ${evidence.starts.length > 0}`);
   } finally {
     await s.session.disconnect().catch(() => {});
   }
