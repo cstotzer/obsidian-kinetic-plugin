@@ -1,6 +1,6 @@
 # 0021. Tool requests go through a policy in core, a tool filter per session kind and an approval card
 
-- Status: Accepted; superseded in part by [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) and [0041](0041-chat-denies-tools-the-plugin-does-not-know.md) (the hook denies tools the plugin does not know). Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md)
+- Status: Accepted; superseded in part by [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) and [0041](0041-chat-denies-tools-the-plugin-does-not-know.md) (the hook denies tools the plugin does not know). Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md) Amendment by `skill-tool` (**Proposed**, gate P pending): see "Amendment (skill-tool)" below.
 - Date: 2026-12-01
 - Capabilities: tool-permissions, chat-session, editor-actions; later vault-tools, semantic-context, mcp-servers, custom-agents
 - Supersedes: the deny-by-default part of [ADR 0009](0009-deny-tools-and-own-working-directory.md). Its working-directory part stays.
@@ -51,3 +51,7 @@ ADR 0009 denies every permission request from every plugin session until an appr
 - An approval the user saved in the standalone CLI for the plugin's working directory still applies, because the CLI reads it itself. The plugin warns about it in the log; a working directory per session would close it.
 - Every call that a session approval covers costs one round trip to the plugin, and gets its own log line.
 - Editor actions and inline edit can't use tools until a change gives them a policy of their own.
+
+## Amendment (skill-tool, Proposed)
+
+The chat filter also offers the Copilot CLI's `skill` built-in (`builtin:skill`), so the model can load a skill the session lists (ADR 0047). The pre-tool hook allows the call without a card when the session lists that skill for the model, and denies it otherwise, decided in core (`src/core/permissions/skill-calls.ts`). Every tool the skill then uses goes through the policy and the card as before; a skill's `allowed-tools` approves nothing. (APPLY task 5.1 adds what the signed-in probe found: the CLI version, the argument that names the skill, and whether the CLI also raises a permission request, which a `skill-load` rule in core would then approve.)
