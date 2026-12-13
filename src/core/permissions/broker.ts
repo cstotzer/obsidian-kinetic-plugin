@@ -12,7 +12,7 @@ import type { Log } from '../diagnostics/logger';
 import { SUBAGENT_PROMPT_TOOLS, subagentArguments } from '../diagnostics/subagent-log';
 import { Emitter } from '../events/emitter';
 import {
-  endingFromRule, outsideAgentTool, pluginFailure, unknownTool, type EndingInfo, type EndingReasonCode, type ToolEnding,
+  endingFromRule, outsideAgentTool, pluginFailure, skillNotAvailable, unknownTool, type EndingInfo, type EndingReasonCode, type ToolEnding,
 } from '../chat/transcript/ending';
 import { SessionApprovals, scopeLabel } from './approvals';
 import { DENY_OPEN_FEEDBACK, TOOL_NOT_AVAILABLE_FEEDBACK, deniedByUser } from './feedback';
@@ -83,8 +83,11 @@ export interface BrokerEvents {
   ended: PermissionEnded;
 }
 
-/** Why the pre-tool hook denied: it threw, the plugin does not know the tool (ADR 0041), or it is outside the selected agent's list (ADR 0046). */
-export type HookDenyReason = 'error' | 'unknown-tool' | 'outside-agent';
+/**
+ * Why the pre-tool hook denied: it threw, the plugin does not know the tool (ADR 0041), it is outside the selected
+ * agent's list (ADR 0046), or the session does not give the model that skill (ADR 0047).
+ */
+export type HookDenyReason = 'error' | 'unknown-tool' | 'outside-agent' | 'skill-not-available';
 
 /** What the pre-tool hook's denial shows: the plugin failed while deciding. */
 export const HOOK_FAILED_DETAIL = 'The plugin failed while checking this call, so it was denied.';
@@ -221,7 +224,9 @@ export class PermissionBroker {
           ? { ...unknownTool(TOOL_NOT_AVAILABLE_FEEDBACK), reasonCode: 'unknown-tool' as const }
           : reason === 'outside-agent'
             ? { ...outsideAgentTool(detail ?? TOOL_NOT_AVAILABLE_FEEDBACK), reasonCode: 'outside-agent' as const }
-            : { ...pluginFailure(HOOK_FAILED_DETAIL), reasonCode: 'hook-error' as const }),
+            : reason === 'skill-not-available'
+              ? { ...skillNotAvailable(detail ?? TOOL_NOT_AVAILABLE_FEEDBACK), reasonCode: 'skill-not-available' as const }
+              : { ...pluginFailure(HOOK_FAILED_DETAIL), reasonCode: 'hook-error' as const }),
       });
     }
   }

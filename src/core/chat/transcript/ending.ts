@@ -24,7 +24,7 @@ export interface EndingInfo {
 /** A fixed token for the `Tool ending` log line; never display text. */
 export type EndingReasonCode =
   | 'excluded' | 'unknown' | 'action-session' | 'refused'
-  | 'plugin-error' | 'hook-error' | 'unknown-tool' | 'outside-agent' | 'tool-failed'
+  | 'plugin-error' | 'hook-error' | 'unknown-tool' | 'outside-agent' | 'skill-not-available' | 'tool-failed'
   | 'cancelled' | 'turn-ended' | 'closed' | 'left' | 'render-failed';
 
 /** The row's short reason is cut here. */
@@ -61,6 +61,7 @@ export const DETAIL_CARD_NOT_SHOWN = 'The approval request could not be shown, s
 export const REASON_FAILED_INSIDE = 'failed inside the plugin';
 export const REASON_NOT_AVAILABLE = 'not available in this plugin';
 export const REASON_OUTSIDE_AGENT = 'not one of the agent\'s tools';
+export const REASON_SKILL_NOT_AVAILABLE = 'skill not available';
 export const REASON_UNKNOWN_ENDING = 'ended without a known reason';
 export const REASON_FAILED = 'failed';
 
@@ -122,6 +123,11 @@ export function unknownTool(detail: string): EndingInfo {
 /** The pre-tool hook refused a tool outside the selected agent's list (ADR 0046): on purpose, but the call ends as failed. */
 export function outsideAgentTool(detail: string): EndingInfo {
   return { ending: 'failed', reason: REASON_OUTSIDE_AGENT, detail };
+}
+
+/** The pre-tool hook refused a skill the session does not give the model (skill-tool): the call ends as failed. */
+export function skillNotAvailable(detail: string): EndingInfo {
+  return { ending: 'failed', reason: REASON_SKILL_NOT_AVAILABLE, detail };
 }
 
 /** A plugin tool's result: a failure is *refused* when the tool says so, else *failed*; null for a success. */

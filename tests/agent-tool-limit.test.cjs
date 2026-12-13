@@ -42,3 +42,12 @@ test('allows() logs nothing; the feedback names the tool and the agent', () => {
   assert.deepEqual(entries, []);
   assert.equal(agentToolDeniedFeedback('sql', 'wiki-curator'), '`sql` is not one of the selected agent `wiki-curator`\'s tools in this plugin.');
 });
+
+test('skill is allowed outside any list, with no warning (skill-tool: kinetic-skills limits it)', () => {
+  for (const tools of [[], ['vault_read_note']]) {
+    const { limit, entries } = setup(tools);
+    assert.equal(limit.allows('skill'), true);
+    assert.equal(limit.check('skill'), 'allowed');
+    assert.deepEqual(entries, []);
+  }
+});

@@ -37,6 +37,7 @@ import { SdkSession } from './session';
 import { PermissionBroker } from '../../core/permissions/broker';
 import { AgentToolLimit } from '../../core/permissions/agent-tools';
 import { KnownTools } from '../../core/permissions/known-tools';
+import { SkillCalls } from '../../core/permissions/skill-calls';
 import { ToolRuleRegistry, type ToolRuleLookup } from '../../core/permissions/rules';
 import {
   availableToolsFor,
@@ -195,6 +196,8 @@ export interface SdkCopilotRuntimeOptions {
 interface ToolCheck {
   metadata: SessionToolMetadata;
   known: KnownTools;
+  /** Decides `skill` calls from the session's skills (ADR 0047). */
+  skills: SkillCalls;
   limit?: AgentToolLimit;
 }
 
@@ -530,7 +533,8 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
       read: () => metadata.read(),
       log: this.permissionLog,
     });
-    return { metadata, known, ...this.agentLimit(options) };
+    const skills = new SkillCalls({ ...(options.skills ? { source: options.skills } : {}), log: this.permissionLog });
+    return { metadata, known, skills, ...this.agentLimit(options) };
   }
 
   /** The selected note agent's tool list as a limit (agent-scopes, ADR 0046); none for "Chat". */
@@ -572,7 +576,7 @@ export class SdkCopilotRuntime implements CopilotRuntime<CopilotSession> {
         ? {
             hooks: {
               handlers: {
-                onPreToolUse: createPreToolUseHook(broker, this.permissionLog, tools?.known, tools?.limit),
+                onPreToolUse: createPreToolUseHook(broker, this.permissionLog, tools?.known, tools?.limit, tools?.skills),
                 ...(options.linkReminder || options.promptContext ? { onUserPromptSubmitted: createPromptContextHook({ reminder: options.linkReminder, perTurn: options.promptContext }, this.sessionLog) } : {}),
               },
             },

@@ -17,6 +17,7 @@ import type { AgentToolLimit } from '../../core/permissions/agent-tools';
 import type { HookDenyReason } from '../../core/permissions/broker';
 import { TOOL_NOT_AVAILABLE_FEEDBACK, agentToolDeniedFeedback } from '../../core/permissions/feedback';
 import type { KnownTools } from '../../core/permissions/known-tools';
+import { SKILL_TOOL, SkillCalls } from '../../core/permissions/skill-calls';
 import type { BrokerResult, PermissionAsk, PermissionKind, SessionKind } from '../../core/permissions/types';
 
 /**
@@ -31,6 +32,7 @@ export const CHAT_AVAILABLE_TOOLS: readonly string[] = Object.freeze([
   'builtin:list_agents',
   'builtin:write_agent',
   'builtin:sql',
+  'builtin:skill',
   'mcp:*',
   'custom:*',
 ]);
@@ -255,26 +257,41 @@ export type AgentLimitCheck = Pick<AgentToolLimit, 'agent' | 'check' | 'allows'>
 /** What the hook needs of the session's known tools. */
 export type KnownToolCheck = Pick<KnownTools, 'check' | 'isStatic'>;
 
+/** What the hook needs to decide a `skill` call. */
+export type SkillCallCheck = Pick<SkillCalls, 'check'>;
+
 /**
  * The chat sessions' `hooks.onPreToolUse` (Decision 4; ADR 0041, ADR 0046): a
  * tool outside the selected agent's list is denied first, then `task` asks
- * (raising a `hook` request), the todo tool is allowed, a tool the plugin
+ * (raising a `hook` request), `skill` is allowed or denied by the session's
+ * skills (ADR 0047), the todo tool is allowed, a tool the plugin
  * does not know is denied before it runs, and every other tool is left to the
- * permission path. If the hook throws, `task`, any name not known without the
+ * permission path. If the hook throws, `task`, `skill`, any name not known without the
  * tool list and any name the limit does not allow are denied, and the broker
  * reports it with the tool call id so its block ends as failed
  * (tool-block-outcomes, Decision 4).
  */
-export function createPreToolUseHook(broker: HookDecisionNoter, log: Log, known?: KnownToolCheck, limit?: AgentLimitCheck): PreToolUseHandler {
+export function createPreToolUseHook(
+  broker: HookDecisionNoter,
+  log: Log,
+  known?: KnownToolCheck,
+  limit?: AgentLimitCheck,
+  skills: SkillCallCheck = new SkillCalls({ log }),
+): PreToolUseHandler {
   return async (input) => {
     const toolName = str(input?.toolName) ?? '';
     try {
       let output: PreToolUseHookOutput | undefined;
+      let skillDenied: string | undefined;
       const outside = limit && limit.check(toolName) === 'outside-agent' ? agentToolDeniedFeedback(toolName, limit.agent) : undefined;
       if (outside !== undefined) {
         output = { permissionDecision: 'deny', permissionDecisionReason: outside };
       } else if (toolName === 'task') {
         output = { permissionDecision: 'ask', permissionDecisionReason: SUBAGENT_HOOK_REASON };
+      } else if (toolName === SKILL_TOOL) {
+        const decision = skills.check(input?.toolArgs);
+        if (decision.decision === 'deny') skillDenied = decision.feedback;
+        output = decision.decision === 'allow' ? { permissionDecision: 'allow' } : { permissionDecision: 'deny', permissionDecisionReason: decision.feedback };
       } else if (HOOK_ALLOWED.has(toolName)) {
         output = { permissionDecision: 'allow' };
       } else if (known && (await known.check(toolName)) === 'unknown') {
@@ -284,6 +301,7 @@ export function createPreToolUseHook(broker: HookDecisionNoter, log: Log, known?
       if (output?.permissionDecision === 'allow') broker.noteHookDecision(toolName, 'allow');
       if (output?.permissionDecision === 'deny') {
         if (outside !== undefined) broker.noteHookDecision(toolName, 'deny', str(input?.toolCallId), 'outside-agent', outside);
+        else if (skillDenied !== undefined) broker.noteHookDecision(toolName, 'deny', str(input?.toolCallId), 'skill-not-available', skillDenied);
         else broker.noteHookDecision(toolName, 'deny', str(input?.toolCallId), 'unknown-tool');
       }
       return output;
@@ -291,7 +309,7 @@ export function createPreToolUseHook(broker: HookDecisionNoter, log: Log, known?
       log.error(`The pre-tool hook failed for ${toolName}`, error);
       const unknown = known !== undefined && !known.isStatic(toolName);
       const outside = limit && !limit.allows(toolName) ? agentToolDeniedFeedback(toolName, limit.agent) : undefined;
-      if (toolName !== 'task' && !unknown && outside === undefined) return undefined;
+      if (toolName !== 'task' && toolName !== SKILL_TOOL && !unknown && outside === undefined) return undefined;
       try {
         broker.noteHookDecision(toolName, 'deny', str(input?.toolCallId));
       } catch {

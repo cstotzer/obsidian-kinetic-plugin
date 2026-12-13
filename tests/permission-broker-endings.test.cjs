@@ -87,3 +87,9 @@ test('a hook denial outside the selected agent\'s list ends as failed with the f
   broker.noteHookDecision('sql', 'deny', 'call-1', 'outside-agent', 'detail text');
   assert.deepEqual(ended, [{ toolCallId: 'call-1', kind: 'hook', ending: 'failed', reason: 'not one of the agent\'s tools', detail: 'detail text', reasonCode: 'outside-agent' }]);
 });
+
+test('a hook denial of a skill load ends as failed, skill not available, with the reason (skill-tool)', () => {
+  const { broker, ended } = makeBroker();
+  broker.noteHookDecision('skill', 'deny', 'call-1', 'skill-not-available', 'why not');
+  assert.deepEqual(ended, [{ toolCallId: 'call-1', kind: 'hook', ending: 'failed', reason: 'skill not available', detail: 'why not', reasonCode: 'skill-not-available' }]);
+});
