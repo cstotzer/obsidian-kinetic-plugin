@@ -291,3 +291,9 @@ test('placeNewNote: a throwing newNoteFolder is a failure, not a refusal', () =>
   assert.equal(r.kind, 'folder failed');
   assert.equal(r.error.message, 'boom');
 });
+
+// ── Baseline before note-name-check (1.2): what a create keeps ───────────────
+
+test('placeNewNote: display text in a bracketed link creates the note without it', () => {
+  assert.equal(place('[[Plan|v2]]', { notes: {} }).raw, 'Plan.md');
+});
