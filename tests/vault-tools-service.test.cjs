@@ -222,3 +222,71 @@ test('tools(agent): an agent with only search scopes gets an own set; "Chat" and
     service.tools(agent).forEach((tool, i) => assert.equal(tool, shared[i], `${agent?.name}`));
   }
 });
+
+// ── the related-notes tool (semantic-related-tools 3.1, 3.2) ─────────────────
+
+const RELATED = 'vault_related_notes';
+const WITH_RELATED = [...NAMES, RELATED];
+
+/** A service whose semantic index reports `status`; null: no index yet. */
+function latentService(status, { writes = true } = {}) {
+  const { logger } = recordingLogger();
+  const settings = { vaultWriteToolsEnabled: writes, vaultToolsFolders: [] };
+  const state = { status };
+  const service = new VaultTools({
+    port: fakeVault({ notes: { 'Wiki/a.md': 'x' } }),
+    log: logger.forSource('vault-tools'),
+    settings: () => settings,
+    semanticIndex: () => (state.status === null ? null : { status: () => state.status }),
+  });
+  return { service, state };
+}
+const readyStatus = { available: true, apiVersion: '1.0', state: 'ready', semantic: true, partial: false, counts: { notes: 1, sections: 1 } };
+const namesOf = (tools) => tools.map((t) => t.name);
+
+test('tools(): the related-notes tool while Latent is installed: indexing and a failed status included', () => {
+  for (const status of [readyStatus, { ...readyStatus, state: 'indexing' }, { ...readyStatus, state: 'starting' }, { available: false, reason: 'failed' }]) {
+    const { service } = latentService(status);
+    assert.deepEqual(namesOf(service.tools()), [...WITH_RELATED, ...WRITE_NAMES], status.state ?? status.reason);
+    assert.equal(service.tools().find((t) => t.name === RELATED).access, 'read');
+  }
+});
+
+test('tools(): no related-notes tool without Latent; the other tools are unchanged', () => {
+  for (const status of [null, { available: false, reason: 'absent' }, { available: false, reason: 'unloaded' }]) {
+    assert.deepEqual(namesOf(latentService(status).service.tools()), [...NAMES, ...WRITE_NAMES]);
+  }
+});
+
+test('tools(agent): a per-agent set has the tool exactly while Latent is installed; with note changes off too', () => {
+  const agent = { name: 'wiki', read: ['Wiki'], write: null };
+  const { service, state } = latentService(readyStatus, { writes: false });
+  assert.deepEqual(namesOf(service.tools(agent)), WITH_RELATED);
+  assert.deepEqual(namesOf(service.tools()), WITH_RELATED);
+  state.status = { available: false, reason: 'absent' };
+  assert.deepEqual(namesOf(service.tools(agent)), NAMES);
+});
+
+test('agents(): the Notes Explorer with and without Latent', () => {
+  const { service, state } = latentService(readyStatus);
+  const [withRelated] = service.agents();
+  assert.deepEqual([...withRelated.tools], WITH_RELATED);
+  assert.ok(withRelated.prompt.includes(RELATED));
+  state.status = { available: false, reason: 'absent' };
+  const [without] = service.agents();
+  assert.deepEqual([...without.tools], NAMES);
+  assert.ok(!without.prompt.includes(RELATED));
+  assert.equal(without.name, withRelated.name);
+});
+
+test('registerRules: the related-notes tool has one read rule whatever Latent says', () => {
+  const registry = new ToolRuleRegistry();
+  latentService(null).service.registerRules(registry);
+  assert.equal(registry.lookup(RELATED).access, 'read');
+});
+
+test('a session that offers the tool knows it (the pre-tool hook), one without Latent does not', () => {
+  const { chatStaticToolNames } = loadSource('adapters/sdk/permissions.ts');
+  assert.ok(chatStaticToolNames(namesOf(latentService(readyStatus).service.tools())).has(RELATED));
+  assert.ok(!chatStaticToolNames(namesOf(latentService({ available: false, reason: 'absent' }).service.tools())).has(RELATED));
+});

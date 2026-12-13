@@ -41,7 +41,7 @@ test('a valid note gives the definition: kebab name, display name as typed, mapp
   assert.equal(definition.name, 'wiki-keeper');
   assert.equal(definition.displayName, 'Wiki keeper');
   assert.equal(definition.description, 'Finds notes');
-  assert.deepEqual(definition.tools, ['vault_read_note', 'vault_list_folder', 'vault_search_notes']);
+  assert.deepEqual(definition.tools, ['vault_read_note', 'vault_list_folder', 'vault_search_notes', 'vault_related_notes']);
   assert.equal(definition.model, 'gpt-5');
   assert.equal(definition.infer, false);
   assert.ok(definition.prompt.startsWith('Research the topic.'));

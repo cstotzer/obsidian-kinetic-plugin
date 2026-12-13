@@ -2100,6 +2100,25 @@ function folderSetup() {
 }
 const reading = (options, path) => options.tools.find((tool) => tool.name === 'vault_read_note').handler({ path }, { toolCallId: 'c' });
 
+test('related notes: without Latent an agent that lists the tool, or `search`, does not get it (semantic-related-tools 3.2)', async () => {
+  const { mapAgentTools } = loadSource('core/vault-tools/agent-tool-map.ts');
+  for (const [listed, kept] of [['search', ['vault_search_notes']], ['vault_related_notes', []]]) {
+    const notes = [folderNote('finder', mapAgentTools([listed], new Set()).tools, null)];
+    const { logger } = recordingLogger();
+    const vaultTools = new FolderVaultTools({ port: folderVault(), log: logger.forSource('vault-tools'), settings: () => ({ vaultWriteToolsEnabled: false, vaultToolsFolders: [] }) });
+    const { manager, sessions, runtime } = setup({
+      agents: () => notes.map((note) => note.definition),
+      tools: (agent) => vaultTools.tools(agent),
+      agentBuiltinTools: BUILTINS,
+      agentSnapshot: () => ({ all: notes, valid: notes, invalid: [] }),
+    });
+    await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'finder'), 'hi');
+    const [created] = runtime.created;
+    assert.ok(!created.tools.some((tool) => tool.name === 'vault_related_notes'), listed);
+    assert.deepEqual(created.agents[0].tools, kept, listed);
+  }
+});
+
 test('agent folders: create and resume ask for the tools with the selected agent\'s entries, "Chat" with none; the session lines carry counts only', async () => {
   const { manager, sessions, runtime, asked, entries } = folderSetup();
   await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'curator'), 'hi');

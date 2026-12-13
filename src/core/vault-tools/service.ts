@@ -19,8 +19,9 @@ import { RECENT_WRITES_MS, UndoJournal } from './journal';
 import { DeclinedNotes } from './declined-notes';
 import { ReviewSet } from './review';
 import { NoteWriteQueue } from './note-queue';
-import { NOTES_EXPLORER } from './notes-explorer';
+import { NOTES_EXPLORER, NOTES_EXPLORER_WITH_RELATED } from './notes-explorer';
 import { LIST_FOLDER, READ_NOTE, listFolderTool, readNoteTool } from './read-tools';
+import { RELATED_NOTES, relatedNotesTool } from './related';
 import { SEARCH_NOTES, searchNotesTool } from './search';
 import { checkPath, type AgentFolderEntries, type AgentFolders } from './scope';
 import type { VaultToolsSettings } from './settings';
@@ -106,27 +107,39 @@ export class VaultTools {
   }
 
   /**
-   * The tools for a new chat session: the three read tools, and the two write tools while note changes are on.
+   * Whether Latent is installed and turned on now (semantic-related-tools, design.md D1), read when a session is
+   * created or resumed; a Latent that cannot be reached counts, so a passing failure does not hide the tool.
+   */
+  latentInstalled(): boolean {
+    const status = this.ctx.semantic?.()?.status();
+    return status !== undefined && (status.available || status.reason === 'failed');
+  }
+
+  /**
+   * The tools for a new chat session: the three read tools, the related-notes tool while Latent is installed, and
+   * the two write tools while note changes are on.
    * A selected agent with Kinetic folders gets its own set, narrowed to them (agent-scopes, design.md D4), and one
-   * with search scopes gets its own set whose search tool offers them (agent-search-scopes, design.md D2); the
+   * with search scopes gets its own set whose search tools offer them (agent-search-scopes, design.md D2); the
    * write queue and the journal stay shared. "Chat" and agents with neither get the shared set.
    */
   tools(agent?: AgentFolderEntries): readonly PluginTool[] {
     const own = (agent?.read?.length ?? 0) + (agent?.write?.length ?? 0) + (agent?.search?.length ?? 0) > 0;
     const all = own ? this.build({ ...this.ctx, agent }) : this.all;
-    return this.writesEnabled ? all : all.filter((tool) => tool.access === 'read');
+    const installed = this.latentInstalled();
+    const offered = all.filter((tool) => installed || tool.name !== RELATED_NOTES);
+    return this.writesEnabled ? offered : offered.filter((tool) => tool.access === 'read');
   }
 
   private build(ctx: VaultToolContext): readonly PluginTool[] {
     return Object.freeze([
-      readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx),
+      readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx), relatedNotesTool(ctx),
       createNoteTool(ctx, this.queue, this.journal), editNoteTool(ctx, this.queue, this.journal),
     ]);
   }
 
-  /** The sub-agents for a new chat session (ADR 0024): the Notes Explorer, whatever the setting. */
+  /** The sub-agents for a new chat session (ADR 0024): the Notes Explorer, whatever the setting; with the related-notes tool when the session has it. */
   agents(): readonly AgentDefinition[] {
-    return [NOTES_EXPLORER];
+    return [this.latentInstalled() ? NOTES_EXPLORER_WITH_RELATED : NOTES_EXPLORER];
   }
 
   /** Registers one rule per tool (name and access only), whatever the setting; a second call throws (one owner per name). */
@@ -134,6 +147,7 @@ export class VaultTools {
     registry.register({ name: LIST_FOLDER, access: 'read' });
     registry.register({ name: READ_NOTE, access: 'read' });
     registry.register({ name: SEARCH_NOTES, access: 'read' });
+    registry.register({ name: RELATED_NOTES, access: 'read' });
     for (const rule of writeRules()) registry.register(rule);
   }
 }
