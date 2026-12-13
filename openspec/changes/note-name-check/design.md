@@ -13,7 +13,7 @@ The two link-parsing cases the issue found, confirmed against the code:
 | Argument | `parseNoteArg` / `placeNewNote` today | After this change |
 | --- | --- | --- |
 | `Plan\|v2` (bare, no `.md`) | not wrapped, no `.md`, no location rule → `parseLink`: the first `\|` ends the target, `linkpath` `Plan`; creates `Plan.md` silently | taken whole as the note's name `Plan\|v2`; refused for `\|`, suggests `[[Plan v2]]` (Q1) |
-| `[[C#]]` | `parseLink`: `linkpath` `C`, the rest after `#` is empty, so `subpath` is `null`: creates `C.md` silently | refused, reason `invalid name`, names `#`, suggests `[[C]]` |
+| `[[C#]]` | `parseLink`: `linkpath` `C`, the rest after `#` is empty, so `subpath` is `null`: creates `C.md` silently | if `[[C]]` names a note: today's "link names a note" refusal; otherwise refused, reason `invalid name`, names `#`, suggests `[[C]]` (D4) |
 | `[[C# notes]]` | `subpath` heading `notes`: refused "link with heading" ("a new note's link takes no heading or block; give [[C]] and write the heading into the content") | still "link with heading"; the message adds that `#` cannot be part of a note name and offers `[[C notes]]` |
 | bare `C# notes` | `parseLink`: heading `notes`, refused "link with heading" | taken whole: refused `invalid name` for `#`, suggests `[[C notes]]` |
 | `[[Plan\|v2]]` | display text ignored, creates `Plan.md` | unchanged; the result adds "the display text `v2` was dropped" (Q1) |
@@ -29,6 +29,10 @@ The two link-parsing cases the issue found, confirmed against the code:
 > **Also `# ^ [ ]`**, Christoph 2026-12-13 15:59 UTC (card, relayed by the coordinator)
 
 Refused, besides the OS-unsafe set: `#`, `^`, `[`, `]`.
+
+## Christoph's answers at gate P
+
+Q1 (D4), Q2 (D2) and Q3 (D5) were accepted as proposed by Christoph on 2026-12-13 (gate P, 16:13Z).
 
 ## Decided by the BRIEF (no user-visible choice)
 
@@ -56,9 +60,11 @@ Per segment, in this order, the first failing rule wins (so the message stays sh
 
 The note's segment is its name without `.md`; rule 5 counts the file name with `.md` (Q3).
 
-### D2. Which segments, and where the check runs (Q2, Proposed)
+### D2. Which segments, and where the check runs (Q2, accepted by Christoph on 2026-12-13 (gate P))
 
 The check runs on the final, normalized path: the note's name and each folder segment that `createIfAbsent` would make, i.e. each parent that `ctx.port.stat` reports absent and that has no case twin (an existing folder, or one refused as a case twin, is never name-checked: the user made it).
+
+A dot folder (`.hidden/`) is invisible to the vault: Obsidian does not index it, so `ctx.port.stat` (`getAbstractFileByPath`) reports it absent even when it exists on disk. A create under one is therefore name-checked and refused for the leading dot. That is right: the vault tools cannot see it, and `createIfAbsent` would throw creating a folder that exists on disk.
 
 **Pick:** after the read and write scope checks and after the "note exists" / "note exists with other case" checks, in the parent-folder walk: the note name first, then each absent folder from the root down; the first failing segment is refused.
 
@@ -66,7 +72,7 @@ The check runs on the final, normalized path: the note's name and each folder se
 - An existing note wins too: `[[C#]]` can never exist after this change, but a note `C#.md` the user made does; the agent is told to edit it, which is what it can do.
 - Alternative: check the name right after placement, before the scope. Rejected: the agent might fix the name, then hit the scope; and it would refuse names under folders the agent may not even see.
 
-A backslash in a **link** (`[[A\B]]`) is checked on the link text before placement turns it into a separator: `placeNewNote` returns the refusal for `\` (see D4). In a path argument a `\` stays a separator, as today.
+Two name refusals run in placement instead, before the scope, like today's heading refusal (D4): a `\` in a wrapped link (`[[A\B]]`, checked on the link text before placement could turn it into a separator) and the empty heading of `[[C#]]`. The second runs after link resolution, so a `[[C]]` that names a note gets today's "link names a note" refusal, never a suggestion that would only meet it on the retry. Bare link text is not refused in placement: it reaches the name check in the folder walk, in the order above. In a path argument a `\` stays a separator, as today.
 
 ### D3. The refusal
 
@@ -78,17 +84,17 @@ Built with `refuse(ctx, CREATE_NOTE, path, 'invalid name', text)` (one warn line
 
 The suggestion: each refused character becomes a space, runs of spaces collapse to one, then leading dots and trailing dots and spaces are trimmed, then leading and trailing spaces. The suggested link is the whole path from the vault root with the cleaned segment(s), every failing segment cleaned at once (so the retry passes), without `.md` (ADR 0034, `noteLink`). No suggestion when a cleaned segment is empty, reserved or still too long: only the rule is given. The segment is shown in backticks as written (it is a name, not a note link).
 
-### D4. Parsing a create argument (Q1, Proposed)
+### D4. Parsing a create argument (Q1, accepted by Christoph on 2026-12-13 (gate P))
 
 `placeNewNote` gets its own parse instead of the shared `parseNoteArg` split for bare text:
 
-- **Bare text** (not wrapped, no `.md`, no location rule): the whole trimmed text is the link path; `|` and `#` are not split. So `Plan|v2` and `C# notes` reach the name check and are refused for `|` / `#`.
-- **Wrapped `[[…]]`**: parsed as today (`parseLink`), with two additions: a `#` with an empty rest (`[[C#]]`) is a name refusal for `#` (suggest `[[C]]`), not a silent drop; a heading refusal's text gains `` `#` cannot be part of a note name; if it was meant as part of the name, give [[C notes]] `` (the cleaned link path plus the heading). A `\` in the wrapped link's target (other than the table escape before `|`, already dropped) is refused for `\`.
+- **Bare text** (not wrapped, no `.md`, no location rule): the whole trimmed text is the link path; `|` and `#` are not split. It goes to `resolveLink` whole (`Plan|v2`, `C# notes`), and, if nothing resolves, is placed and reaches the name check (D2), refused for `|` / `#`. Task 1.1 records whether Obsidian's `getFirstLinkpathDest` strips `#` or `|` from such text.
+- **Wrapped `[[…]]`**: parsed as today (`parseLink`), in this order: a heading or block (today's refusal; its text gains `` `#` cannot be part of a note name; if it was meant as part of the name, give [[C notes]] ``, the cleaned link path plus the heading); a `\` in the target (other than the table escape before `|`, already dropped) is refused for `\`; the link is resolved and a link that names a note gets today's refusal; then a `#` with an empty rest (`[[C#]]`) is a name refusal for `#` (suggest `[[C]]`), not a silent drop. All of these run before the scope checks (D2).
 - Display text in a wrapped link stays ignored (spec "Note tools take a vault path or a note link"); the result says it was dropped: `Created [[Plan]] (12 characters). The display text \`v2\` was dropped.` `NewNoteArg` carries the dropped text to `createNote`.
 
-**Pick:** refuse the bare form, keep the bracketed form and add the success note (the BRIEF's pick). Alternative: refuse display text in both forms. Rejected for now: a bracketed link with display text is a valid Obsidian link and the read tools accept it; refusing it only for create would be a second rule for the same syntax. **Christoph is asked this one pick in the thread; gate P records his answer.**
+**Pick (accepted by Christoph on 2026-12-13 (gate P)):** refuse the bare form, keep the bracketed form and add the success note. Alternative: refuse display text in both forms. Rejected: a bracketed link with display text is a valid Obsidian link and the read tools accept it; refusing it only for create would be a second rule for the same syntax. The spec's "A create link places the note as Obsidian does" is modified to match.
 
-### D5. Q3: the byte limit (Proposed)
+### D5. Q3: the byte limit (accepted by Christoph on 2026-12-13 (gate P))
 
 **Pick:** 255 bytes per segment in UTF-8 (ext4, APFS, NTFS all limit a name to 255 bytes or UTF-16 units; UTF-8 bytes is the stricter of the two for most text), and the note's file name counts with its `.md` (so the name itself may have at most 252 bytes): the file system sees `Name.md`. Folder segments count as written. Alternative: count characters. Rejected: an emoji-heavy or CJK name passes a character count and still fails the file system.
 
@@ -134,7 +140,7 @@ The rules are local to the create tool; they constrain no other capability. If a
 ## Risks / Trade-offs
 
 - [The rules refuse a name the user's OS would accept, e.g. `Plan?` on macOS] → by decision (same rules everywhere, a vault syncs); the suggestion makes the retry cheap.
-- [A model loops on a name it keeps getting wrong] → the suggested link always passes the check (the suggestion is checked before it is offered; no suggestion when it would not).
+- [A model loops on a name it keeps getting wrong] → the suggested link always passes the name check (the suggestion is checked before it is offered; no suggestion when it would not). The retry can still meet a scope refusal or an existing note for a placement refusal (`[[A\B]]`), as for any create; `[[C#]]` is resolved first, so its suggestion never names an existing note.
 - [Bare text with `#` meant as a heading (`Ideas#Goals`) now gets "invalid name" instead of "link with heading"] → the message names `#` and gives a valid link; the wrapped form keeps the heading wording.
 - [Obsidian rejects something the rules miss] → still a real failure at error, as today; APPLY's live check (task 1.1) lists what Obsidian rejects so the gap is known.
 

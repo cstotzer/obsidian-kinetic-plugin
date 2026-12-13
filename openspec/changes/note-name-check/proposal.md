@@ -13,9 +13,9 @@ In daily use (Christoph, 2026-12-13) the agent asked `vault_create_note` for a n
   - a name longer than 255 bytes.
   An existing folder on the path is left alone.
 - The refusal is the plugin's ("Not a user decision: …"), its row reads "refused: invalid name", and it names the character(s) or the rule, says whether the note name or a folder holds it, and suggests a valid link (each refused character becomes a space, spaces collapse, the ends are trimmed). Nothing is written. A real write failure keeps today's message.
-- Bare link text in a create argument (no brackets, no `.md`) is taken whole as the note's name: `Plan|v2` is refused for its `|` instead of quietly creating `Plan` (Proposed Q1, design.md).
-- A `#` in a bracketed create link: `[[C#]]` (empty heading) is refused for the `#` instead of quietly creating `C`; the refusal of a link with a heading (`[[C# notes]]`) also says that `#` cannot be part of a note name and suggests a link without it.
-- A bracketed link with display text (`[[Plan|v2]]`) keeps creating `Plan`; the result now says the display text was dropped (Proposed Q1).
+- Bare link text in a create argument (no brackets, no `.md`) is taken whole as the note's name: `Plan|v2` is refused for its `|` instead of quietly creating `Plan` (Q1, accepted by Christoph at gate P, design.md D4).
+- A `#` in a bracketed create link: `[[C#]]` (empty heading) is refused for the `#` instead of quietly creating `C`, unless `[[C]]` already names a note, which gets today's "names a note" refusal; the refusal of a link with a heading (`[[C# notes]]`) also says that `#` cannot be part of a note name and suggests a link without it.
+- A bracketed link with display text (`[[Plan|v2]]`) keeps creating `Plan`; the result now says the display text was dropped (Q1).
 
 ## Capabilities
 
@@ -25,7 +25,7 @@ None.
 
 ### Modified Capabilities
 
-- `vault-tools`: two new requirements, the create tool's name check and its refusal, and the create result's note that a link's display text was dropped; "A create link that names a note or a heading is refused" adds the `#` sentence and a scenario.
+- `vault-tools`: one new requirement, the create tool's name check and its refusal. "A create link places the note as Obsidian does" now ignores display text only in a bracketed link, says in the result that it was dropped, and takes bare link text whole as the note's name. "A create link that names a note or a heading is refused" adds the `#` sentence and two scenarios (`[[C#]]` when `[[C]]` names a note, a `#` meant as part of the name).
 
 ## Out of scope
 
