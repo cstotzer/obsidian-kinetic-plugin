@@ -2685,3 +2685,130 @@ test('reload: after dispose nothing reloads', async () => {
   await flush();
   assert.equal(sessions[0].reloads, 0);
 });
+
+// ── A finished todo list is hidden at the next prompt (todo-list-scope 2.1) ──
+
+const hiddenLines = (entries) => entries.filter((e) => e.text.startsWith('Finished todo list hidden'));
+
+/** A manager whose fake sessions read `state.rows`; `lists` are the lists onTodos got. */
+function todoSetup(rows = [], options = {}) {
+  const state = { rows };
+  const lists = [];
+  const parts = setup({ ...options, session: { todos: () => state.rows }, onTodos: (id, list) => lists.push(list) });
+  return { ...parts, state, lists };
+}
+
+/** Sends `text`, has the agent write `rows` during the turn, and ends it. */
+async function todoTurn({ manager, sessions, state }, t, text, rows) {
+  const before = sessions.length;
+  const turn = manager.sendMessage(t, text, () => {});
+  await flush();
+  const session = sessions.length > before ? sessions.at(-1) : sessions.find((s) => s.sent.includes(text));
+  if (rows) {
+    state.rows = rows;
+    session.emit('session.todos_changed');
+    await manager.todosSettled(t.id);
+  }
+  session.emitEvent({ type: 'idle', at: 0 });
+  await turn;
+  await manager.todosSettled(t.id);
+}
+
+const finished = [todo('a'), todo('b'), todo('c')];
+
+test('todo list: a finished list stays until the next prompt', async () => {
+  const world = todoSetup();
+  await todoTurn(world, thread('t1'), 'one', finished);
+  assert.deepEqual(world.manager.todos('t1'), finished);
+  assert.deepEqual(world.lists.at(-1), finished);
+  assert.equal(hiddenLines(world.entries).length, 0, 'no sweep at turn end');
+});
+
+for (const [name, make] of [
+  ['"Chat"', () => ({ world: todoSetup(), t: thread('t1') })],
+  ['a note agent', () => {
+    const notes = [validNote(noteDef('researcher'))];
+    return { world: todoSetup([], { agentSnapshot: () => ({ all: notes, valid: notes, invalid: [] }) }), t: withAgent(thread('t1'), 'researcher') };
+  }],
+]) {
+  test(`todo list: a finished list is hidden at the next prompt and the new list shows alone, with ${name}`, async () => {
+    const { world, t } = make();
+    await todoTurn(world, t, 'one', finished);
+    const turn = world.manager.sendMessage(t, 'two', () => {});
+    await flush();
+    assert.deepEqual(world.manager.todos('t1'), []);
+    assert.deepEqual(world.lists.at(-1), []);
+    assert.deepEqual(hiddenLines(world.entries).map((e) => e.text), ['Finished todo list hidden {"rows":3,"reason":"turn-start"}']);
+    const added = [todo('d', 'pending'), todo('e', 'pending')];
+    world.state.rows = [...finished, ...added];
+    world.sessions[0].emit('session.todos_changed');
+    await world.manager.todosSettled('t1');
+    assert.deepEqual(world.manager.todos('t1'), added);
+    assert.deepEqual(world.lists.at(-1), added);
+    world.sessions[0].emitEvent({ type: 'idle', at: 0 });
+    await turn;
+  });
+}
+
+test('todo list: a half-done list keeps showing at the next prompt', async () => {
+  const world = todoSetup();
+  const rows = [todo('a'), todo('b'), todo('c', 'pending')];
+  await todoTurn(world, thread('t1'), 'one', rows);
+  await todoTurn(world, thread('t1'), 'two');
+  assert.deepEqual(world.manager.todos('t1'), rows);
+  assert.equal(hiddenLines(world.entries).length, 0);
+});
+
+test('todo list: a reopened conversation whose list is finished shows only what the turn adds', async () => {
+  const world = todoSetup(finished);
+  const turn = world.manager.sendMessage(recorded(), 'hello', () => {});
+  await flush();
+  await world.manager.todosSettled('a');
+  assert.deepEqual(world.manager.todos('a'), []);
+  assert.ok(world.lists.every((list) => list.length === 0), 'the old list never shows');
+  assert.deepEqual(hiddenLines(world.entries).map((e) => e.text), ['Finished todo list hidden {"rows":3,"reason":"reopen"}']);
+  world.state.rows = [...finished, todo('d', 'pending')];
+  world.sessions[0].emit('session.todos_changed');
+  await world.manager.todosSettled('a');
+  assert.deepEqual(world.manager.todos('a'), [todo('d', 'pending')]);
+  world.sessions[0].emitEvent({ type: 'idle', at: 0 });
+  await turn;
+});
+
+test('todo list: the rewind resume hides a finished list too, and the send that follows adds no second line', async () => {
+  const world = todoSetup(finished);
+  const t = recorded();
+  await world.manager.rewind(t, 'evt-1');
+  await world.manager.todosSettled('a');
+  assert.deepEqual(world.manager.todos('a'), []);
+  await todoTurn(world, t, 'edited');
+  assert.deepEqual(hiddenLines(world.entries).map((e) => e.text), ['Finished todo list hidden {"rows":3,"reason":"reopen"}']);
+});
+
+test('todo list: a closed or forgotten session keeps what was hidden when it is resumed', async () => {
+  for (const close of [(m) => m.closeSession('a'), (m) => m.forgetAllSessions()]) {
+    const world = todoSetup();
+    const t = recorded();
+    await todoTurn(world, t, 'one', finished);
+    const pending = [...finished, todo('d', 'pending')];
+    await todoTurn(world, t, 'two', pending);
+    await close(world.manager);
+    await todoTurn(world, t, 'three');
+    assert.equal(world.runtime.resumed.length, 2);
+    // The list as a whole is not finished, so only the kept ids hide the old rows.
+    assert.deepEqual(world.manager.todos('a'), [todo('d', 'pending')]);
+  }
+});
+
+test('todo list: a new session after an edit\'s reset starts with nothing hidden', async () => {
+  const world = todoSetup();
+  const t = recorded();
+  await todoTurn(world, t, 'one', finished);
+  await todoTurn(world, t, 'two');
+  assert.deepEqual(world.manager.todos('a'), []);
+  world.manager.resetSession('a');
+  // The new session has its own table: its ids may repeat the old ones.
+  await todoTurn(world, { ...t, newSessionNext: true }, 'three', [todo('a'), todo('z', 'pending')]);
+  assert.equal(world.runtime.created.length, 1);
+  assert.deepEqual(world.manager.todos('a'), [todo('a'), todo('z', 'pending')]);
+});
