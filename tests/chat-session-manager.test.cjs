@@ -245,10 +245,10 @@ test('todos: a turn without changes reads nothing', async () => {
 
 // ── TodoTracker ──────────────────────────────────────────────────────────────
 
-function tracker(readTodos) {
+function tracker(readTodos, hidden) {
   const { logger, entries } = recordingLogger();
   const changes = [];
-  const t = new TodoTracker({ readTodos }, logger.forSource('chat-session'), (items) => changes.push(items), () => 0);
+  const t = new TodoTracker({ readTodos }, logger.forSource('chat-session'), (items) => changes.push(items), () => 0, hidden);
   return { t, entries, changes };
 }
 
@@ -283,13 +283,156 @@ test('TodoTracker: a failure hides the list for the session with one warn line; 
   assert.match(warns[0].text, /keys: items/);
 });
 
-test('TodoTracker: each read is logged at debug with the number of rows, not their titles', async () => {
-  const { t, entries } = tracker(async () => [{ id: 'a', title: 'Private title', status: 'done' }]);
+test('TodoTracker: each read is logged at debug with the number of rows, shown and hidden, not their titles or ids', async () => {
+  const { t, entries } = tracker(async () => [todo('secret-id', 'done', 'Private title')]);
   await t.changed();
   const line = entries.find((e) => e.text.startsWith('Todos read'));
   assert.equal(line.level, 'debug');
-  assert.match(line.text, /"rows":1/);
-  assert.ok(!line.text.includes('Private title'));
+  assert.equal(line.source, 'chat-session');
+  assert.equal(line.text, 'Todos read {"rows":1,"shown":1,"hidden":0,"ms":0}');
+  t.sweep('turn-start');
+  await t.changed();
+  assert.equal(entries.filter((e) => e.text.startsWith('Todos read')).at(-1).text, 'Todos read {"rows":1,"shown":0,"hidden":1,"ms":0}');
+});
+
+// ── The sweep of a finished list (todo-list-scope 1.2, 1.3) ──────────────────
+
+function todo(id, status = 'done', title = `Step ${id}`) {
+  return { id, title, status };
+}
+
+const hideLines = (entries) => entries.filter((e) => e.text.startsWith('Finished todo list hidden'));
+
+/** A tracker whose reads wait until the test answers them, in order. */
+function heldTracker() {
+  const waiting = [];
+  const parts = tracker(() => new Promise((resolve, reject) => waiting.push({ resolve, reject })));
+  const answer = async (rows) => {
+    waiting.shift().resolve(rows);
+    await flush();
+  };
+  return { ...parts, waiting, answer };
+}
+
+test('sweep: a list whose items are all done is hidden, and onChange gets []', async () => {
+  const rows = [todo('a'), todo('b')];
+  const { t, entries, changes } = tracker(async () => rows);
+  await t.changed();
+  t.sweep('turn-start');
+  assert.deepEqual(changes, [rows, []]);
+  assert.deepEqual(t.current, []);
+  const [line, ...more] = hideLines(entries);
+  assert.equal(more.length, 0);
+  assert.equal(line.level, 'debug');
+  assert.equal(line.source, 'chat-session');
+  assert.equal(line.text, 'Finished todo list hidden {"rows":2,"reason":"turn-start"}');
+});
+
+test('sweep: a half-done list is kept in full and logs nothing', async () => {
+  const rows = [todo('a'), todo('b', 'in_progress'), todo('c', 'pending')];
+  const { t, entries, changes } = tracker(async () => rows);
+  await t.changed();
+  t.sweep('turn-start');
+  assert.deepEqual(changes, [rows]);
+  assert.deepEqual(t.current, rows);
+  assert.equal(hideLines(entries).length, 0);
+});
+
+test('sweep: an empty list is not swept and logs nothing', async () => {
+  const { t, entries, changes } = tracker(async () => []);
+  await t.changed();
+  t.sweep('turn-start');
+  t.sweep('reopen');
+  assert.deepEqual(changes, [[]]);
+  assert.equal(hideLines(entries).length, 0);
+});
+
+test('sweep: at turn start with nothing read yet the next read is not swept (the turn\'s own list)', async () => {
+  const rows = [todo('a')];
+  const { t, entries } = tracker(async () => rows);
+  t.sweep('turn-start');
+  await t.changed();
+  assert.deepEqual(t.current, rows);
+  assert.equal(hideLines(entries).length, 0);
+});
+
+test('sweep: at reopen with nothing read yet the next read is swept, once, also when the turn start follows at once', async () => {
+  for (const readFirst of [false, true]) {
+    const { t, entries, changes, answer } = heldTracker();
+    t.sweep('reopen');
+    if (readFirst) void t.changed();
+    t.sweep('turn-start');
+    if (!readFirst) void t.changed();
+    await answer([todo('a'), todo('b')]);
+    assert.deepEqual(changes, [[]], `the old list never shows (${readFirst})`);
+    assert.deepEqual(hideLines(entries).map((e) => e.text), ['Finished todo list hidden {"rows":2,"reason":"reopen"}']);
+  }
+});
+
+test('sweep: during a read in flight it runs on that read; a read queued after it is filtered, not swept', async () => {
+  const { t, entries, changes, answer } = heldTracker();
+  void t.changed();
+  t.sweep('turn-start');
+  void t.changed();
+  await answer([todo('a')]);
+  await answer([todo('a'), todo('b')]);
+  await t.settled();
+  assert.deepEqual(changes, [[], [todo('b')]]);
+  assert.equal(hideLines(entries).length, 1);
+});
+
+test('sweep: a read queued before it is filtered, not swept', async () => {
+  const { t, entries, changes, answer } = heldTracker();
+  void t.changed();
+  void t.changed(); // queued before the sweep
+  t.sweep('turn-start');
+  await answer([todo('a'), todo('b', 'pending')]);
+  await answer([todo('a'), todo('b')]);
+  await t.settled();
+  assert.deepEqual(changes.at(-1), [todo('a'), todo('b')]);
+  assert.deepEqual(t.current, [todo('a'), todo('b')]);
+  assert.equal(hideLines(entries).length, 0);
+});
+
+test('sweep: a new row after a sweep shows alone, and a shared hidden set carries to another tracker', async () => {
+  let rows = [todo('a'), todo('b')];
+  const hidden = new Set();
+  const first = tracker(async () => rows, hidden);
+  await first.t.changed();
+  first.t.sweep('turn-start');
+  rows = [...rows, todo('c', 'pending')];
+  await first.t.changed();
+  assert.deepEqual(first.t.current, [todo('c', 'pending')]);
+  const second = tracker(async () => rows, hidden);
+  await second.t.changed();
+  assert.deepEqual(second.t.current, [todo('c', 'pending')]);
+});
+
+test('sweep: a hidden item taken up again shows, alone of the hidden ones, and leaves the hidden set', async () => {
+  let rows = [todo('a'), todo('b'), todo('c')];
+  const hidden = new Set();
+  const { t, changes } = tracker(async () => rows, hidden);
+  await t.changed();
+  t.sweep('turn-start');
+  rows = [todo('a'), todo('b', 'in_progress'), todo('c')];
+  await t.changed();
+  assert.deepEqual(changes.at(-1), [todo('b', 'in_progress')]);
+  assert.deepEqual([...hidden].sort(), ['a', 'c']);
+  rows = [todo('a'), todo('b'), todo('c')];
+  await t.changed();
+  assert.deepEqual(t.current, [todo('b')], 'done again, it shows until the next sweep');
+});
+
+test('sweep: a failed read drops a pending sweep and warns once as before', async () => {
+  const { t, entries, changes, waiting } = heldTracker();
+  void t.changed();
+  t.sweep('turn-start');
+  waiting.shift().reject(new TodosUnavailable('x'));
+  await t.settled();
+  t.sweep('turn-start');
+  assert.deepEqual(changes, [null]);
+  assert.equal(entries.filter((e) => e.level === 'warn').length, 1);
+  assert.equal(hideLines(entries).length, 0);
 });
 
 test('a new session gets a new tracker: after a failure the next session reads again', async () => {
@@ -977,6 +1120,19 @@ test('resume: the todo list is read once right after a resume', async () => {
   await manager.todosSettled('a');
   assert.equal(sessions[0].todoReads, 1);
   assert.equal(lists.length, 1);
+});
+
+test('resume: the list read after a resume reaches onTodos, also after the rewind resume (todo-list-scope 1.1)', async () => {
+  const items = [{ id: '1', title: 'Step', status: 'pending' }];
+  for (const open of [(m) => m.getOrCreateSession(recorded()), (m) => m.rewind(recorded(), 'evt-1')]) {
+    const lists = [];
+    const { manager, sessions } = setup({ session: { todos: items }, onTodos: (threadId, list) => lists.push([threadId, list]) });
+    await open(manager);
+    await manager.todosSettled('a');
+    assert.equal(sessions[0].todoReads, 1);
+    assert.deepEqual(lists, [['a', items]]);
+    assert.deepEqual(manager.todos('a'), items);
+  }
 });
 
 test('resume: a conversation without recorded sessions creates one; a follow-up reuses the open session', async () => {
