@@ -323,3 +323,9 @@ test('placeNewNote: a bracketed link carries the dropped display text', () => {
 test('resolve: reading `Plan|v2` still reads Plan', () => {
   assert.equal(setup().resolve('Plan|v2').path, 'Projects/Plan.md');
 });
+
+test('placeNewNote: a backslash in a link folder is refused even when a folder has that name', () => {
+  const r = place('[[A\\B/Note]]', { notes: {}, folders: ['A\\B'] });
+  assert.equal(r.kind, 'name');
+  assert.match(r.message, /^the folder `A\\B` holds `\\`, which a folder name cannot contain\. Use \[\[A B\/Note\]\] instead$/);
+});
