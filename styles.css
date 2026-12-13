@@ -1069,6 +1069,11 @@
   min-width: 0;
 }
 
+/* A skill the model loaded (skill-tool): the tool row, its skill name in the normal text colour. */
+.kinetic-skill-row .kinetic-skill-row-name {
+  color: var(--text-normal);
+}
+
 .kinetic-transcript-arg {
   font-family: var(--font-monospace);
   font-size: var(--font-ui-smaller);

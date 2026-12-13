@@ -339,6 +339,7 @@ export class CopilotChatView extends ItemView {
           log: this.host.log('tool-permissions'),
         },
         notes: this.notes.resolver(),
+        skillNotePath: (name) => this.host.skills()?.snapshot().valid.find((skill) => skill.name === name)?.path ?? null,
       };
     }
     return this.renderCtx;
