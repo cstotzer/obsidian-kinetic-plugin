@@ -775,7 +775,7 @@ test('turn notes: a sub-agent\'s append joins the conversation\'s review (vault-
   const { written, reviews, vault } = await subAgentWrite('vault_append_note', { path: '[[Wiki/test/log]]', content: 'B' });
   assert.equal(written.ok, true);
   assert.deepEqual(reviews.map((r) => r.path), ['Wiki/test/log.md']);
-  assert.equal(vault.textOf('Wiki/test/log.md'), 'A\nB');
+  assert.equal(vault.textOf('Wiki/test/log.md'), 'A\nB\n');
 });
 
 test('turn notes: a sub-agent\'s edit joins the conversation\'s review (vault-append-note 1.1)', async () => {

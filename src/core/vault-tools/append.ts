@@ -186,11 +186,13 @@ export type Appended =
 
 /**
  * `text` with `content` added at the end of the note, or, for a link's heading `subpath`, after the last line of
- * that section that is not blank. The content starts on its own line, and ends one when more of the note follows.
- * In a note with Windows line endings every `\n` is written `\r\n`.
+ * that section that is not blank. The content starts on its own line, and ends one when more of the note follows or
+ * the note ended with a line break. Right before an underlined heading one blank line follows it, or the heading's
+ * text would join the content's last line. In a note with Windows line endings every `\n` is written `\r\n`.
  */
 export function appendAt(text: string, subpath: string | null, content: string): Appended {
   let offset = text.length;
+  let beforeSetext = false;
   if (subpath !== null) {
     const lines = linesOf(text);
     const headings = headingsOfLines(lines);
@@ -201,6 +203,8 @@ export function appendAt(text: string, subpath: string | null, content: string):
     let last = (limit < headings.length ? headings[limit].line : lines.length) - 1;
     while (last > headings[at].lastLine && BLANK.test(lines[last].text)) last--;
     offset = lines[last].next;
+    // A setext heading is the only one that ends below the line it starts on.
+    beforeSetext = headings.some((heading) => heading.line === last + 1 && heading.lastLine > heading.line);
   }
 
   const crlf = text.includes('\r\n');
@@ -211,7 +215,8 @@ export function appendAt(text: string, subpath: string | null, content: string):
   const after = head
     + (head === '' || head.endsWith('\n') ? '' : eol)
     + added
-    + (tail === '' || added.endsWith('\n') ? '' : eol)
+    + (added.endsWith('\n') || (tail === '' && !head.endsWith('\n')) ? '' : eol)
+    + (beforeSetext ? eol : '')
     + tail;
   if (after.length > NOTE_MAX_CHARS) return { type: 'too-large' };
   const lineCount = content.replace(/\r?\n$/, '').split('\n').length;

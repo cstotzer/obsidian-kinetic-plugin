@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
 const { headingsIn, appendAt } = loadSource('core/vault-tools/append.ts');
+const { revertWrite } = loadSource('core/vault-tools/three-way.ts');
 
 const found = (text) => headingsIn(text).map((h) => [h.level, h.text, h.line]);
 const names = (text) => headingsIn(text).map((h) => h.text);
@@ -120,9 +121,9 @@ test('the end of a section: after its subsections, before the blank line and the
 test('an empty section, and a section at the note\'s end', () => {
   assert.equal(after('## A\n\n## B\n', 'A', 'new'), '## A\nnew\n\n## B\n');
   assert.equal(after('## A\n## B\n', 'A', 'new'), '## A\nnew\n## B\n');
-  assert.equal(after('A\n===\nB\n', 'A', 'new'), 'A\n===\nB\nnew');
+  assert.equal(after('A\n===\nB\n', 'A', 'new'), 'A\n===\nB\nnew\n');
   assert.equal(after('A\n===\n\n# C\n', 'A', 'new'), 'A\n===\nnew\n\n# C\n');
-  assert.equal(after('## A\nx\n', 'A', 'new'), '## A\nx\nnew');
+  assert.equal(after('## A\nx\n', 'A', 'new'), '## A\nx\nnew\n');
   assert.equal(after('## A\nx\n\n\n', 'A', 'new\n'), '## A\nx\nnew\n\n\n');
   assert.equal(after('## A', 'A', 'new'), '## A\nnew');
 });
@@ -132,10 +133,12 @@ test('a text without a final line break followed by a heading gets one; one with
   assert.equal(after('## Goals\n- old\n## Next\n', 'Goals', '- new\n'), '## Goals\n- old\n- new\n## Next\n');
 });
 
-test('the end of the note: after any trailing blank lines; a line break only when the note has none', () => {
+test('the end of the note: after any trailing blank lines; the note keeps or stays without its final line break', () => {
   assert.deepEqual(appendAt('- A', null, '- B'), { type: 'appended', after: '- A\n- B', lines: 1, where: 'end of note' });
-  assert.equal(after('- A\n', null, '- B'), '- A\n- B');
-  assert.equal(after('- A\n\n\n', null, '- B'), '- A\n\n\n- B');
+  assert.equal(after('- A\n', null, '- B'), '- A\n- B\n');
+  assert.equal(after('- A\n', null, '- B\n'), '- A\n- B\n');
+  assert.equal(after('- A', null, '- B\n'), '- A\n- B\n');
+  assert.equal(after('- A\n\n\n', null, '- B'), '- A\n\n\n- B\n');
   assert.equal(after('- A\n', null, '\n- B\n'), '- A\n\n- B\n');
   assert.equal(after('', null, 'x'), 'x');
 });
@@ -148,6 +151,39 @@ test('the lines counted are the appended text\'s', () => {
 test('Windows line endings are kept, for the added breaks and the text\'s own', () => {
   assert.equal(after('## A\r\nx\r\n## B\r\n', 'A', 'one\ntwo'), '## A\r\nx\r\none\r\ntwo\r\n## B\r\n');
   assert.equal(after('a\r\nb', null, 'one\r\ntwo\n'), 'a\r\nb\r\none\r\ntwo\r\n');
+});
+
+test('before an underlined heading: one blank line after the text, so the heading stays one', () => {
+  assert.equal(after('## Goals\nNext\n----\n', 'Goals', '- new'), '## Goals\n- new\n\nNext\n----\n');
+  assert.equal(after('## Goals\nNext\n===\n', 'Goals', '- new\n'), '## Goals\n- new\n\nNext\n===\n');
+  const fenced = after('## A\n```\nx\n```\nNext\n----\n', 'A', '- new');
+  assert.equal(fenced, '## A\n```\nx\n```\n- new\n\nNext\n----\n');
+  assert.deepEqual(names(fenced), ['A', 'Next']);
+  assert.deepEqual(names(after('## Goals\nNext\n----\n', 'Goals', 'text')), ['Goals', 'Next']);
+  // A text that ends with a blank line of its own keeps it, and gets the one more the rule adds.
+  assert.equal(after('## A\nNext\n----\n', 'A', 'new\n\n'), '## A\nnew\n\n\nNext\n----\n');
+  assert.equal(after('## A\r\nNext\r\n----\r\n', 'A', 'new'), '## A\r\nnew\r\n\r\nNext\r\n----\r\n');
+});
+
+test('no blank line before an ATX heading, or before an underlined one that already has one', () => {
+  assert.equal(after('## A\n## B\n', 'A', 'new'), '## A\nnew\n## B\n');
+  assert.equal(after('## A\n\nNext\n----\n', 'A', 'new'), '## A\nnew\n\nNext\n----\n');
+});
+
+test('Windows line endings: the note keeps its final line break, or stays without one', () => {
+  assert.equal(after('a\r\n', null, 'b'), 'a\r\nb\r\n');
+  assert.equal(after('a\r\nb', null, 'c'), 'a\r\nb\r\nc');
+});
+
+test('declining the first of two appends leaves the second and no blank line, also below a line the user added', () => {
+  const before = '# Log\n\n- A\n';
+  const first = after(before, null, '- B');
+  const second = after(first, null, '- C');
+  assert.equal(second, '# Log\n\n- A\n- B\n- C\n');
+  const write = { before, after: first };
+  assert.equal(revertWrite(second, write, { agentText: second }).text, '# Log\n\n- A\n- C\n');
+  const edited = '# Log\n\nmine\n- A\n- B\n- C\n';
+  assert.equal(revertWrite(edited, write, { agentText: second }).text, '# Log\n\nmine\n- A\n- C\n');
 });
 
 test('a note that would grow past 1,000,000 characters is too-large', () => {

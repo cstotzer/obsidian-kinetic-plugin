@@ -859,17 +859,17 @@ const logSetup = (opts = {}) => setup({ notes: { 'VT/Log.md': LOG }, ...opts });
 test('append: to the end of the note, with the result, the info line, the journal entry and applied', async () => {
   const t = setup({ notes: { 'VT/Log.md': '- 2026-12-13 ingest A\n' } });
   const result = await append(t, { path: '[[VT/Log]]', content: '- 2026-12-14 ingest B' });
-  const after = '- 2026-12-13 ingest A\n- 2026-12-14 ingest B';
+  const after = '- 2026-12-13 ingest A\n- 2026-12-14 ingest B\n';
   assert.deepEqual(result, {
     ok: true,
-    text: 'Appended 1 line to the end of [[VT/Log]] (22 → 43 characters).',
+    text: 'Appended 1 line to the end of [[VT/Log]] (22 → 44 characters).',
     applied: { path: 'VT/Log.md', before: '- 2026-12-13 ingest A\n', after },
   });
   assert.equal(t.vault.textOf('VT/Log.md'), after);
   const entry = t.tools.journal.entryFor('a1');
   assert.deepEqual([entry.tool, entry.path, entry.before, entry.after], ['vault_append_note', 'VT/Log.md', '- 2026-12-13 ingest A\n', after]);
   assert.deepEqual(t.entries.filter((e) => e.level === 'info').map((e) => [e.source, e.text]),
-    [['vault-tools', 'Write applied: vault_append_note VT/Log.md (end of note, 1 line, 22 → 43 characters)']]);
+    [['vault-tools', 'Write applied: vault_append_note VT/Log.md (end of note, 1 line, 22 → 44 characters)']]);
 });
 
 test('append: to a section; the result names it, the log says "section" and never the heading or the text', async () => {
@@ -907,7 +907,7 @@ test('append: two appends started without awaiting both apply in order', async (
   };
   const results = await Promise.all([append(t, { path: 'VT/Log.md', content: '- B' }, 'a1'), append(t, { path: 'VT/Log.md', content: '- C' }, 'a2')]);
   assert.deepEqual(results.map((r) => r.ok), [true, true]);
-  assert.equal(t.vault.textOf('VT/Log.md'), '- A\n- B\n- C');
+  assert.equal(t.vault.textOf('VT/Log.md'), '- A\n- B\n- C\n');
   assert.equal(t.tools.journal.entryFor('a2').before, t.tools.journal.entryFor('a1').after);
 });
 
@@ -916,7 +916,7 @@ test('append: a heading the append before wrote is found, although the metadata 
   await append(t, { path: 'VT/Log.md', content: '## Today' }, 'a1');
   const result = await append(t, { path: '[[VT/Log#Today]]', content: '- B' }, 'a2');
   assert.equal(result.ok, true);
-  assert.equal(t.vault.textOf('VT/Log.md'), '- A\n## Today\n- B');
+  assert.equal(t.vault.textOf('VT/Log.md'), '- A\n## Today\n- B\n');
 });
 
 test('append: a missing section writes nothing and lists the note\'s headings', async () => {
@@ -959,7 +959,7 @@ test('append: transform running fn twice: the record of the second run is the on
     return real(path, fn);
   };
   const result = await append(t, { path: 'VT/Log.md', content: '- B' });
-  assert.deepEqual(result.applied, { path: 'VT/Log.md', before: '- A\n', after: '- A\n- B' });
+  assert.deepEqual(result.applied, { path: 'VT/Log.md', before: '- A\n', after: '- A\n- B\n' });
 });
 
 test('append: off, then the read scope, then the write scope; nothing is written by any of them', async () => {
