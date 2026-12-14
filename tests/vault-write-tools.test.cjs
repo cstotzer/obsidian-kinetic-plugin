@@ -981,3 +981,20 @@ test('append: offered only while note changes are on; its parameters', () => {
   assert.equal(parameters.additionalProperties, false);
   assert.deepEqual([parameters.properties.content.minLength, parameters.properties.content.maxLength], [1, 200_000]);
 });
+
+// ── Descriptions (vault-append-note 3.2) ──
+
+test('append: its description and content say Obsidian Flavored Markdown, not in a code fence, and when to use it', () => {
+  const t = setup();
+  const { description, parameters } = t.tool('vault_append_note');
+  assert.match(description, /Obsidian Flavored Markdown/);
+  assert.match(parameters.properties.content.description, /Obsidian Flavored Markdown, not wrapped in a code fence/);
+  assert.match(description, /logs and lists/);
+  assert.match(description, /\[\[Wiki\/index#Concepts\]\]/);
+  assert.match(description, /end of that section/);
+  assert.match(description, /\[\[Wiki\/log\]\]` to add at the end of the note/);
+  assert.match(description, /never creates a note or a section/);
+  assert.doesNotMatch(description, /\.md\b/);
+  assert.doesNotMatch(description, /approv/i);
+  assert.match(t.tool('vault_edit_note').description, /To add text at the end of a note or a section, use vault_append_note\./);
+});

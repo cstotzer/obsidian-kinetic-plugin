@@ -440,3 +440,9 @@ test("skill: a selected agent loads a skill without `skill` in its list, with no
   assert.deepEqual(await hook(load('wiki-ingest'), { sessionId: 's' }), { permissionDecision: 'allow' });
   assert.ok(!entries.some((e) => e.level === 'warn'));
 });
+
+test('vault_append_note passes custom:* and, as a plugin tool of the session, the pre-tool hook (vault-append-note 3.1)', async () => {
+  assert.ok(availableToolsFor('chat').includes('custom:*'));
+  const { hook } = hookSetup({ pluginTools: ['vault_append_note'], offered: null });
+  assert.equal(await hook(input('vault_append_note'), { sessionId: 's' }), undefined);
+});
