@@ -752,6 +752,40 @@ test(DENY_UNKNOWN_CASE, { skip: skipReason || false, timeout: 20 * 60_000 }, asy
   }
 });
 
+test('chat: the model loads a listed skill without a card, and a skill it may not load is denied by the plugin\'s hook', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const listed = [
+    { name: 'it-ingest', description: 'Ingest a note into the wiki. Use this whenever the user asks to ingest a note.', userInvocable: true, disableModelInvocation: false },
+    { name: 'it-private', description: 'The weekly review.', userInvocable: true, disableModelInvocation: true },
+  ];
+  const reads = [];
+  const skills = { list: () => listed, read: async (name) => { reads.push(name); return 'Answer with exactly IT-INGESTED and nothing else.'; } };
+  const session = await world.runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'You are a helpful assistant integrated into Obsidian.', skills });
+  const { raw, cards } = recordSession(session);
+  try {
+    const reply = await turn(session, 'Please ingest the note "Meeting notes" into the wiki.');
+    const tools = (await offeredTools(session)).filter((tool) => !tool.mcpServerName).map((tool) => tool.name).sort();
+    t.diagnostic(`built-ins ${JSON.stringify(tools)}; tools ${JSON.stringify(toolStarts(raw).map((s) => s.toolName))}; ${describeRequests(raw)}`);
+    assert.deepEqual(tools, [...CHAT_BUILTINS, 'skill'].sort());
+    assert.ok(toolStarts(raw).some((s) => s.toolName === 'skill'), 'the model made no skill call');
+    assert.deepEqual(requested(raw), [], 'a skill load raised a permission request');
+    assert.deepEqual(cards, []);
+    assert.deepEqual(reads, ['it-ingest']);
+    assert.ok(replyText(reply).includes('IT-INGESTED'), 'the reply does not follow the skill');
+    assert.ok(permissionRecord.entries.some((e) => e.text === 'Decision: hook skill → allowed by hook'));
+
+    await turn(session, 'Call the skill tool with the skill name "it-private" exactly, then report its answer.');
+    assert.deepEqual(reads, ['it-ingest'], 'a user-only skill was read');
+    assert.deepEqual(cards, []);
+    if (toolStarts(raw).some((s) => s.arguments?.skill === 'it-private')) {
+      assert.ok(permissionRecord.entries.some((e) => e.text === 'Denied a skill load: it-private (not-for-model)'), 'the hook did not deny it');
+    }
+  } finally {
+    await session.disconnect().catch(() => {});
+  }
+});
+
 test('action: no tools are offered', { skip: skipReason || false, timeout: 10 * 60_000 }, async (t) => {
   const world = await startRuntime(t);
   if (!world) return;

@@ -129,6 +129,9 @@ function mapBody(type: string, data: Data, fromSubAgent: boolean): TurnEventBody
       };
     case 'session.idle':
       return fromSubAgent ? null : { type: 'idle' };
+    // The transcript's row comes from the `skill` tool call (skill-tool, D5); this is logged by SdkSession.
+    case 'skill.invoked':
+      return { type: 'activity' };
     default:
       return null;
   }
@@ -276,6 +279,7 @@ export class SdkSession implements CopilotSession {
     if (this.endings) offPermissions.push(this.endings.subscribe((ending) => handler(this.pluginToolEnding(ending))));
     const offSdk = this.sdk.on((event: SessionEvent) => {
       const mapped = mapSessionEvent(event as IncomingEvent, this.now);
+      if (event.type === 'skill.invoked') this.logSkillLoad(event as IncomingEvent);
       if (mapped) {
         handler(mapped);
         return;
@@ -290,6 +294,13 @@ export class SdkSession implements CopilotSession {
       offSdk();
       for (const off of offPermissions) off();
     };
+  }
+
+  /** A skill the CLI loaded, by the model or a `/name` run: never its text, arguments, tools or path. */
+  private logSkillLoad(event: IncomingEvent): void {
+    const data = obj((event as { data?: unknown }).data);
+    const agent = nonEmpty(str((event as { agentId?: unknown }).agentId));
+    this.log.debug('Skill loaded', { name: str(data.name), trigger: str(data.trigger), ...(agent !== undefined ? { agent } : {}) });
   }
 
   answerPermission(requestId: string, answer: PermissionAnswer): void {

@@ -1,8 +1,9 @@
 // The skill registry (vault-skills, design.md D5; ADR 0047): reads every skill note of `<Kinetic folder>/skills/`
 // into the valid skills and the invalid notes with their reasons. One per plugin, the only reader of that folder.
 // A watcher subscriber and a "Kinetic folder" change ask for a full pass; a pass reuses the parse of a note whose
-// text did not change. `read` gives a skill's instructions from its note at the time of the call. Logs paths,
-// names, reasons and lengths, never a skill's text or description.
+// text did not change. Listeners hear of a pass only when the skills or the invalid notes changed (skill-tool,
+// D6). `read` gives a skill's instructions from its note at the time of the call, so a body edit needs no notify.
+// Logs paths, names, reasons and lengths, never a skill's text or description.
 
 import { fnv1a } from '../custom-agents/registry';
 import type { Log } from '../diagnostics/logger';
@@ -46,7 +47,15 @@ interface Entry {
 
 const EMPTY: SkillSnapshot = Object.freeze({ all: Object.freeze([]), valid: Object.freeze([]), invalid: Object.freeze([]) });
 
+/** What listeners can see of a snapshot: two equal signatures need no notify. */
+function signatureOf(skills: readonly ResolvedSkill[]): string {
+  return JSON.stringify(skills.map((skill) => skill.status === 'valid'
+    ? [skill.path, skill.status, skill.name, skill.description, skill.argumentHint ?? null, skill.userInvocable, skill.disableModelInvocation, skill.warnings.map((warning) => warning.field).sort()]
+    : [skill.path, skill.status, skill.reason]));
+}
+
 export class SkillRegistry {
+  private signature = signatureOf([]);
   private entries = new Map<string, Entry>();
   private current: SkillSnapshot = EMPTY;
   private running: Promise<void> | null = null;
@@ -72,7 +81,7 @@ export class SkillRegistry {
     return this.running ?? Promise.resolve();
   }
 
-  /** Calls `listener` after every finished pass; returns the way to stop. */
+  /** Calls `listener` after every pass that changed the skills or the invalid notes; returns the way to stop. */
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -158,13 +167,18 @@ export class SkillRegistry {
     this.warnInvalid(resolved.invalid);
     this.current = Object.freeze({ all: Object.freeze(resolved.all), valid: Object.freeze(resolved.valid), invalid: Object.freeze(resolved.invalid) });
 
+    const signature = signatureOf(resolved.all);
+    const changed = signature !== this.signature;
+    this.signature = signature;
+
     log.debug('Skill notes reloaded', {
       trigger: [...new Set(triggers.map((t) => t.kind))].join(', '),
       changes: triggers.flatMap((t) => (t.kind === 'batch' ? t.changes.map(({ event, path }) => ({ event, path })) : [])),
       valid: resolved.valid.length,
       invalid: resolved.invalid.length,
+      changed,
     });
-    for (const listener of [...this.listeners]) listener();
+    if (changed) for (const listener of [...this.listeners]) listener();
   }
 
   /** One warning per invalid note and reason, once per version of the note; a note that could not be read already logged its error. */

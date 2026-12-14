@@ -1,6 +1,6 @@
 # 0041. Chat denies tools the plugin does not know
 
-- Status: Accepted. Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md)
+- Status: Accepted. Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md). Amendment by `skill-tool`: Accepted by Christoph on 2026-12-13, gate P of `skill-tool`: "Accept all, incl. amendments" (19:19:22Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5CQaUkDunyFG5JLPaX8MxjL`); see "Amendment (skill-tool)" below.
 - Date: 2026-12-08
 - Capabilities: tool-permissions; later mcp-servers, custom-agents, vault-tools
 - Supersedes: in part [ADR 0021](0021-tool-permission-policy-filter-and-approval-card.md), the pre-tool hook's "no opinion for the rest". The filter, the policy, the card and session approvals stay as 0021 decided.
@@ -33,3 +33,7 @@ The pre-tool hook (`hooks.handlers.onPreToolUse`) is called for every tool call 
 - Every CLI or SDK update re-runs the probe and the integration cases (AGENTS.md): a renamed metadata field or a hook the CLI stops calling for some tools changes what chat can run.
 - The model may still try a blocked tool once and be refused.
 - A new plugin tool or MCP route needs no change here: plugin tools come from the session's definitions, MCP tools from the tool list.
+
+## Amendment (skill-tool, Accepted by Christoph on 2026-12-13, gate P of `skill-tool`: "Accept all, incl. amendments" (19:19:22Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5CQaUkDunyFG5JLPaX8MxjL`))
+
+`skill` is known as a built-in the chat filter offers by name (`CHAT_BUILTIN_TOOL_NAMES`), so this ADR's hook never denies it as unknown. Whether a load runs is decided by the session's skills (ADR 0047 amendment), not by this check.

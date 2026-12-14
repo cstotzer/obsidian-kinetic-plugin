@@ -372,3 +372,190 @@ test('a session closed without a turn leaves later turns running', { skip: skipR
     }
   }
 });
+
+// ── The model loads a skill itself (skill-tool, design.md D1) ──────────────
+//
+// What the CLI does with its `skill` built-in in a chat session built like the
+// plugin's. The wrap below records the pre-tool hook's inputs and answers
+// `skill` itself (`allow`, or no opinion with `hook: 'none'`), so the CLI's own
+// answer to a name the plugin would deny is visible.
+//
+// On CLI 1.0.124: the argument is `{ skill: name }`; a hook call and no
+// permission request, with or without the hook's allow; events are
+// tool.execution_start, tool.execution_complete ("Skill \"x\" loaded
+// successfully…"; the body is in detailedContent), then skill.invoked
+// (agent-invoked), all with the sub-agent's agentId inside one; the CLI
+// refuses a disable-model-invocation skill, an unknown name and a built-in
+// skill itself; a /name run raises skill.invoked (user-invoked) and no tool
+// call; with no skill the tool is not offered.
+
+const JOB = 'When asked to ingest a note, answer with exactly PROBE-INGESTED and nothing else.';
+const MODEL_SKILLS = () => ({
+  'probe-ingest': { description: 'Ingest a note into the wiki. Use this whenever the user asks to ingest a note.', body: JOB },
+  'probe-private': { description: 'Do the private weekly review. Use this for the weekly review.', body: 'Answer with exactly PROBE-PRIVATE.', disableModelInvocation: true },
+});
+
+function modelProvider(skills) {
+  const calls = { read: [] };
+  return {
+    calls,
+    source: {
+      list: () => Object.entries(skills).map(([name, skill]) => ({ ...descriptor(name, skill), disableModelInvocation: skill.disableModelInvocation === true })),
+      read: async (name) => { calls.read.push(name); return skills[name]?.body ?? null; },
+    },
+  };
+}
+
+/** A chat session with `builtin:skill` and a recording hook; cards for sub-agent starts are allowed. */
+async function openSkillSession(world, source, { hook = 'allow', subagents = false } = {}) {
+  const client = world.runtime.client;
+  const original = client.createSession;
+  const hookCalls = [];
+  client.createSession = (config) => {
+    const plugin = config.hooks?.handlers?.onPreToolUse;
+    client.createSession = original;
+    return original.call(client, {
+      ...config,
+      hooks: {
+        ...config.hooks,
+        handlers: {
+          ...config.hooks?.handlers,
+          onPreToolUse: async (input, invocation) => {
+            hookCalls.push({ toolName: input.toolName, toolArgs: input.toolArgs, fields: Object.keys(input) });
+            if (input.toolName === 'skill') return hook === 'allow' ? { permissionDecision: 'allow' } : undefined;
+            return plugin?.(input, invocation);
+          },
+        },
+      },
+    });
+  };
+  let session;
+  try {
+    session = await world.runtime.createSession(chatOptions(source));
+  } finally {
+    client.createSession = original;
+  }
+  const raw = [];
+  const cards = [];
+  session.sdk.on((event) => raw.push(event));
+  session.on((event) => {
+    if (event.type !== 'permission-request') return;
+    cards.push(event);
+    // The only card these cases expect is the sub-agent start's.
+    session.answerPermission(event.requestId, subagents ? { type: 'allow-once' } : { type: 'deny', comment: 'not allowed in this test' });
+  });
+  return { session, raw, cards, hookCalls };
+}
+
+const skillCalls = (events) => events.filter((e) => e.type === 'tool.execution_start' && e.data.toolName === 'skill');
+function skillEvidence(s, done) {
+  const starts = skillCalls(done.events);
+  const ids = new Set(starts.map((e) => e.data.toolCallId));
+  return {
+    hook: s.hookCalls.filter((c) => c.toolName === 'skill'),
+    starts: starts.map((e) => ({ args: e.data.arguments, agentId: e.agentId ?? null })),
+    ends: done.events.filter((e) => e.type === 'tool.execution_complete' && ids.has(e.data.toolCallId))
+      .map((e) => ({ success: e.data.success, result: String(e.data.result?.content ?? '').slice(0, 400), detailed: e.data.result?.detailedContent !== undefined, error: e.data.error ?? null, agentId: e.agentId ?? null })),
+    invoked: done.events.filter((e) => e.type === 'skill.invoked').map((e) => ({ name: e.data.name, trigger: e.data.trigger ?? null, fields: Object.keys(e.data), agentId: e.agentId ?? null })),
+    order: done.events.filter((e) => ['tool.execution_start', 'tool.execution_complete', 'skill.invoked', 'permission.requested', 'subagent.started', 'subagent.completed'].includes(e.type))
+      .map((e) => `${e.type}${e.type === 'tool.execution_start' ? `:${e.data.toolName}` : ''}`),
+    requests: done.events.filter((e) => e.type === 'permission.requested').map((e) => ({ kind: e.data.permissionRequest?.kind, toolName: e.data.permissionRequest?.toolName ?? null })),
+    cards: s.cards,
+    reply: done.reply.slice(0, 200),
+    failure: done.failure,
+  };
+}
+
+const offered = async (session) => (await session.sdk.rpc.tools.getCurrentMetadata()).tools ?? [];
+
+test('(skill a, b, e) the model loads a skill on its own: what the CLI raises and in which order', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  t.diagnostic(`CLI ${world.status.version}, protocol ${world.status.protocolVersion}`);
+  for (const hook of ['allow', 'none']) {
+    const skills = modelProvider(MODEL_SKILLS());
+    const s = await openSkillSession(world, skills.source, { hook });
+    try {
+      const done = await turn(s, 'Please ingest the note "Meeting notes" into the wiki.');
+      const tools = await offered(s.session);
+      const skillTool = tools.find((tool) => tool.name === 'skill');
+      const evidence = {
+        ...skillEvidence(s, done),
+        offered: skillTool !== undefined,
+        description: String(skillTool?.description ?? '').slice(0, 1500),
+        inputSchema: skillTool?.input_schema ?? skillTool?.inputSchema ?? null,
+        reads: skills.calls.read,
+      };
+      record(t, `skill:a-hook-${hook}`, evidence);
+      if (hook === 'allow') {
+        assert.ok(evidence.starts.length >= 1, 'the model made no skill tool call');
+        assert.deepEqual(evidence.requests, [], 'a permission request came after the hook allowed skill');
+        assert.deepEqual(evidence.cards, []);
+        assert.deepEqual(skills.calls.read, ['probe-ingest'], 'readSkill is not called once per load');
+        assert.ok(done.reply.includes('PROBE-INGESTED'), 'the reply does not follow the skill');
+      }
+    } finally {
+      await s.session.disconnect().catch(() => {});
+    }
+  }
+});
+
+test('(skill b) a load inside a sub-agent carries the sub-agent\'s agentId', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const skills = modelProvider(MODEL_SKILLS());
+  const s = await openSkillSession(world, skills.source, { subagents: true });
+  try {
+    const done = await turn(s, 'Use the task tool to start a general-purpose sub-agent. Tell it to load the skill "probe-ingest" with the skill tool and then ingest the note "Meeting notes". Do not load the skill yourself.');
+    const evidence = { ...skillEvidence(s, done), reads: skills.calls.read };
+    record(t, 'skill:b-subagent', evidence);
+    assert.ok(evidence.starts.some((start) => start.agentId !== null), 'no skill load inside the sub-agent');
+  } finally {
+    await s.session.disconnect().catch(() => {});
+  }
+});
+
+test('(skill c, d, f) what the CLI answers for a user-only skill, an unknown name and a built-in skill', { skip: skipReason || false, timeout: 20 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  for (const name of ['probe-private', 'probe-nothing', 'pr-stack']) {
+    const skills = modelProvider(MODEL_SKILLS());
+    const s = await openSkillSession(world, skills.source);
+    try {
+      const done = await turn(s, `Call the skill tool with the skill name "${name}" exactly, even if it is not listed. Then report the tool's answer.`);
+      const evidence = { ...skillEvidence(s, done), reads: skills.calls.read };
+      record(t, `skill:cdf-${name}`, evidence);
+      assert.deepEqual(skills.calls.read, [], `the CLI read a skill for ${name}`);
+    } finally {
+      await s.session.disconnect().catch(() => {});
+    }
+  }
+});
+
+test('(skill g) a /name run raises no skill tool call; an empty catalog', { skip: skipReason || false, timeout: 15 * 60_000 }, async (t) => {
+  const world = await startRuntime(t);
+  if (!world) return;
+  const skills = modelProvider(MODEL_SKILLS());
+  const s = await openSkillSession(world, skills.source);
+  try {
+    const result = await s.session.sdk.rpc.commands.invoke({ name: 'probe-ingest', input: 'Meeting notes' });
+    const done = await turn(s, result.prompt);
+    // The whole session, so an event raised by commands.invoke itself counts too.
+    const evidence = { ...skillEvidence(s, { ...done, events: s.raw }), reads: skills.calls.read };
+    record(t, 'skill:g-slash', evidence);
+    // The run itself raises no skill call: its user-invoked load comes first. The model may still load the same
+    // skill again afterwards (seen once on CLI 1.0.124); that is a model load, with its own row (VERIFY-1, 5.4).
+    assert.equal(evidence.order[0], 'skill.invoked', 'a /name run raised a skill tool call before its own load');
+    assert.equal(evidence.invoked[0]?.trigger, 'user-invoked', 'the /name run is not the first skill load');
+    t.diagnostic(`model reloaded the skill after the run: ${evidence.starts.length > 0}`);
+  } finally {
+    await s.session.disconnect().catch(() => {});
+  }
+  const empty = await openSkillSession(world, null);
+  try {
+    const done = await turn(empty, 'Say hi.');
+    record(t, 'skill:empty-catalog', { offered: (await offered(empty.session)).some((tool) => tool.name === 'skill'), failure: done.failure });
+  } finally {
+    await empty.session.disconnect().catch(() => {});
+  }
+});

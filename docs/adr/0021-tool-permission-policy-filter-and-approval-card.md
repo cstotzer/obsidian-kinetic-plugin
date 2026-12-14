@@ -1,6 +1,6 @@
 # 0021. Tool requests go through a policy in core, a tool filter per session kind and an approval card
 
-- Status: Accepted; superseded in part by [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) and [0041](0041-chat-denies-tools-the-plugin-does-not-know.md) (the hook denies tools the plugin does not know). Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md)
+- Status: Accepted; superseded in part by [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md) and [0041](0041-chat-denies-tools-the-plugin-does-not-know.md) (the hook denies tools the plugin does not know). Amended by [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md). Amendment by `skill-tool`: Accepted by Christoph on 2026-12-13, gate P of `skill-tool`: "Accept all, incl. amendments" (19:19:22Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5CQaUkDunyFG5JLPaX8MxjL`); see "Amendment (skill-tool)" below.
 - Date: 2026-12-01
 - Capabilities: tool-permissions, chat-session, editor-actions; later vault-tools, semantic-context, mcp-servers, custom-agents
 - Supersedes: the deny-by-default part of [ADR 0009](0009-deny-tools-and-own-working-directory.md). Its working-directory part stays.
@@ -51,3 +51,7 @@ ADR 0009 denies every permission request from every plugin session until an appr
 - An approval the user saved in the standalone CLI for the plugin's working directory still applies, because the CLI reads it itself. The plugin warns about it in the log; a working directory per session would close it.
 - Every call that a session approval covers costs one round trip to the plugin, and gets its own log line.
 - Editor actions and inline edit can't use tools until a change gives them a policy of their own.
+
+## Amendment (skill-tool, Accepted by Christoph on 2026-12-13, gate P of `skill-tool`: "Accept all, incl. amendments" (19:19:22Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5CQaUkDunyFG5JLPaX8MxjL`))
+
+The chat filter also offers the Copilot CLI's `skill` built-in (`builtin:skill`), so the model can load a skill the session lists (ADR 0047). The pre-tool hook allows the call without a card when the session lists that skill for the model, and denies it otherwise, decided in core (`src/core/permissions/skill-calls.ts`). Every tool the skill then uses goes through the policy and the card as before; a skill's `allowed-tools` approves nothing. The signed-in probe (CLI 1.0.124, 2026-12-13): the argument that names the skill is `skill`; the CLI calls the pre-tool hook and raises **no permission request**, so there is no `skill-load` rule and the hook's allow is the whole decision. The CLI itself also refuses a `disable-model-invocation` skill, an unknown name and a built-in skill, and offers no `skill` tool to a session without a skill; the plugin does not rely on any of that to keep a skill from the model.

@@ -189,7 +189,7 @@ test('instructions: a chat session carries the text on create and resume, and no
 
 // ── Tool permissions (tool-permissions, task 3.2; design.md Decisions 2–6) ──
 
-const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*'];
+const CHAT_TOOLS = ['builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'builtin:skill', 'mcp:*', 'custom:*'];
 const CHAT_EXCLUDED = ['builtin:lexical_code_search'];
 const permFixture = (name) => require(`./fixtures/permission-requests/${name}.json`);
 const HUMAN = { source: 'human_response', responseCapability: 'interactive', surface: 'sdk', outcome: 'prompted_user' };
@@ -1334,4 +1334,22 @@ test('skills: a callback that throws gives no skill and one error line; nothing 
   assert.deepEqual(session.sdk.config.skills.provider.listSkills(), []);
   assert.equal(await session.sdk.config.skills.provider.readSkill('x'), null);
   if (entries) assert.equal(entries.filter((e) => e.text.startsWith('Skill provider callback threw')).length, 2);
+});
+
+// ── the `skill` built-in (skill-tool 2.2) ──
+test("the hook decides `skill` from the session's skills, on create and resume; an action session has no hook", async () => {
+  clients.length = 0;
+  const { runtime } = runtimeOn('darwin');
+  await runtime.start(launch);
+  const skills = { list: () => [sessionSkill('wiki')], read: async () => 'body' };
+  const chat = { kind: 'chat', model: 'auto', systemMessage: 'sys', skills };
+  const load = (session, name) => session.sdk.config.hooks.handlers.onPreToolUse({ toolName: 'skill', toolArgs: { skill: name } }, { sessionId: 's' });
+  for (const session of [await runtime.createSession(chat), await runtime.resumeSession('s-1', chat)]) {
+    assert.equal((await load(session, 'wiki')).permissionDecision, 'allow');
+    assert.equal((await load(session, 'other')).permissionDecision, 'deny');
+  }
+  const none = await runtime.createSession({ kind: 'chat', model: 'auto', systemMessage: 'sys' });
+  assert.match((await load(none, 'wiki')).permissionDecisionReason, /^No skill is available/);
+  const action = await runtime.createSession({ ...chat, kind: 'action' });
+  assert.equal('hooks' in action.sdk.config, false);
 });

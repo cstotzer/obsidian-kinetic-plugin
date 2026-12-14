@@ -7,11 +7,14 @@
 // did not succeed shows its short reason on the row in its ending's colour, and
 // the full text under ERROR, REFUSED, DENIED or CANCELLED when expanded
 // (tool-block-outcomes, Decisions 3 and 5). A block without an ending (saved
-// by an earlier version) keeps the look its status gives.
+// by an earlier version) keeps the look its status gives. A skill the model
+// loads is one compact row, "Loaded skill <name>", the name linking to the
+// skill note; it expands to the reason only (skill-tool).
 
 import type { ItemStatus, SubagentItem, ToolItem, TranscriptItem } from '../../../core/chat/transcript/items';
 import { detailLabel, endingClass, shortReason } from '../../../core/chat/transcript/ending';
 import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold';
+import { isSkillLoad } from '../../../core/chat/transcript/skill-row';
 import { isWrappedLink } from '../../../core/chat/transcript/summary';
 import { CREATE_NOTE } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
@@ -107,6 +110,11 @@ class Row {
     });
   }
 
+  /** An extra class on the summary, for a row that styles its own. */
+  classifySummary(cls: string): void {
+    this.summary.addClass(cls);
+  }
+
   /**
    * `link`: the vault path the shown path links to (note-links, design.md
    * Decision 6), in the summary, or in the extra span when there is a title.
@@ -188,6 +196,10 @@ export class ToolView implements EntryView<ToolItem> {
 
   update(item: ToolItem): void {
     this.item = item;
+    if (isSkillLoad(item)) {
+      this.updateSkill(item);
+      return;
+    }
     // With a title, the shortened main argument goes next to it.
     const extra = item.title && item.mainArg && item.mainArg !== item.summary ? shortArg(item.mainArg) : undefined;
     // Resolved on each update, so a file the tool itself creates links once the call ends.
@@ -208,6 +220,20 @@ export class ToolView implements EntryView<ToolItem> {
     this.row.set(item.status, item.name, item.summary, { extra, reason: rowReason(item), tag: item.mcpServer, startedAt: item.startedAt, endedAt: item.endedAt, link });
     this.el.toggleClass('is-denied', item.status === 'denied');
     this.progress.setText(item.status === 'running' && item.progress ? item.progress : '');
+    if (this.expanded) this.renderBody();
+  }
+
+  private updateSkill(item: ToolItem): void {
+    const name = item.mainArg ?? '';
+    const label = item.status === 'running' ? 'Loading skill' : item.status === 'succeeded' ? 'Loaded skill' : 'Could not load skill';
+    // Looked up on each update: a skill note gone since shows the bare name.
+    const path = name ? this.ctx.skillNotePath?.(name) ?? null : null;
+    const link: RowLink | undefined = path ? { kind: 'found', target: path, in: 'summary', note: false } : undefined;
+    this.el.addClass('kinetic-skill-row');
+    this.row.classifySummary('kinetic-skill-row-name');
+    this.row.set(item.status, label, name, { reason: rowReason(item), startedAt: item.startedAt, endedAt: item.endedAt, link });
+    this.el.toggleClass('is-denied', item.status === 'denied');
+    this.progress.setText('');
     if (this.expanded) this.renderBody();
   }
 
@@ -245,7 +271,8 @@ export class ToolView implements EntryView<ToolItem> {
     this.body = body;
     const item = this.item;
 
-    const input = item.mainArg ?? (this.ctx.verbose ? undefined : item.argsText);
+    // A skill load shows no input: only why it failed.
+    const input = isSkillLoad(item) ? undefined : item.mainArg ?? (this.ctx.verbose ? undefined : item.argsText);
     if (input || (this.ctx.verbose && item.argsText)) {
       const inEl = section(body, 'IN');
       if (input) {

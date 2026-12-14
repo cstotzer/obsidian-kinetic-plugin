@@ -2812,3 +2812,33 @@ test('todo list: a new session after an edit\'s reset starts with nothing hidden
   assert.equal(world.runtime.created.length, 1);
   assert.deepEqual(world.manager.todos('a'), [todo('a'), todo('z', 'pending')]);
 });
+
+test('reload: opening the Skills settings section, with no skill note changed, reloads no session (skill-tool 4.1)', async () => {
+  const { SkillRegistry } = loadSource('core/skills/registry.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const base = fakeVault();
+  const texts = { 'Kinetic/skills/wiki-ingest.md': '---\ndescription: d\n---\nbody' };
+  const registry = new SkillRegistry({
+    vault: { notes: () => Object.keys(texts), readNote: async (path) => texts[path], frontmatter: (text) => base.frontmatter(text), withoutFrontmatter: (text) => base.withoutFrontmatter(text) },
+    watch: { watch: () => () => {} },
+    kineticFolder: () => 'Kinetic',
+    reservedNames: () => [],
+    log: { error() {}, warn() {}, info() {}, debug() {} },
+  });
+  registry.reload({ kind: 'load' });
+  await registry.settled();
+  const timers = fakeTimers();
+  const { manager, sessions } = setup({ timers, skills: registry, skillsChanged: (listener) => registry.onChange(listener) });
+  await manager.getOrCreateSession(thread('r9'));
+  registry.reload({ kind: 'section' });
+  await registry.settled();
+  timers.advance(1000);
+  await flush();
+  assert.equal(sessions[0].reloads, 0);
+  texts['Kinetic/skills/wiki-ingest.md'] = '---\ndescription: new\n---\nbody';
+  registry.reload({ kind: 'section' });
+  await registry.settled();
+  timers.advance(1000);
+  await flush();
+  assert.equal(sessions[0].reloads, 1);
+});

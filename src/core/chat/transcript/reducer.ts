@@ -8,6 +8,8 @@ import type { TurnEvent } from '../../turn/events';
 import type {
   NoticeItem, PermissionItem, ReasoningItem, ReplyStatus, SubagentItem, TextItem, ToolItem, TranscriptItem,
 } from './items';
+import { skillNameOf } from '../../permissions/skill-calls';
+import { isSkillLoad } from './skill-row';
 import { toolSummary } from './summary';
 import {
   CHAT_CLOSED_WHILE_RUNNING, TURN_ENDED_WHILE_RUNNING, endingFields, endingFromCard, endingFromComplete, endingFromSubagentEnd, type EndingInfo,
@@ -265,6 +267,11 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
     case 'tool-start': {
       const item = toolItem(draft, event, event.toolCallId);
       if (item.kind !== 'tool') break;
+      if (isSkillLoad({ ...item, name: event.toolName, ...(event.mcpServer ? { mcpServer: event.mcpServer } : {}) })) {
+        const skill = skillNameOf(event.arguments);
+        draft.put({ ...item, name: event.toolName, summary: skill ?? event.toolName, ...(skill !== null ? { mainArg: skill } : {}), startedAt: event.at });
+        break;
+      }
       const { summary, mainArg, mainArgIsPath, argsText } = toolSummary(event);
       draft.put({
         ...item,
@@ -286,7 +293,7 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
     }
     case 'tool-output': {
       const item = toolItem(draft, event, event.toolCallId);
-      if (item.kind === 'tool') draft.put({ ...item, output: appendCapped(item.output, stripAnsi(event.text)) });
+      if (item.kind === 'tool' && !isSkillLoad(item)) draft.put({ ...item, output: appendCapped(item.output, stripAnsi(event.text)) });
       break;
     }
     case 'tool-complete': {
@@ -300,11 +307,13 @@ export function reduce(state: TranscriptState, event: TurnEvent): ReduceResult {
         break;
       }
       if (fallback?.unknown) draft.anomalies.push({ kind: 'unknown-ending', toolCallId: item.id, code: event.errorCode ?? '' });
-      const output = event.output !== undefined ? capped(stripAnsi(event.output)) : item.output;
+      // A skill load's result holds the skill's text: none of it is kept (skill-tool).
+      const skill = isSkillLoad(item);
+      const output = skill ? undefined : event.output !== undefined ? capped(stripAnsi(event.output)) : item.output;
       draft.put({
         ...(fallback ? withEnding(item, fallback.info) : item),
         ...(output !== undefined ? { output } : {}),
-        ...(event.detail !== undefined ? { detail: capped(stripAnsi(event.detail)) } : {}),
+        ...(!skill && event.detail !== undefined ? { detail: capped(stripAnsi(event.detail)) } : {}),
         ...(event.errorMessage !== undefined ? { error: event.errorMessage } : {}),
         endedAt: event.at,
       });

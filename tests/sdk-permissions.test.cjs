@@ -169,7 +169,7 @@ test('no result is ever approve-for-session, approve-for-location or approve-per
 
 test('chat sessions get the allowlist (without update_todo); action sessions get none', () => {
   assert.deepEqual([...availableToolsFor('chat')], [
-    'builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'mcp:*', 'custom:*',
+    'builtin:web_fetch', 'builtin:task', 'builtin:read_agent', 'builtin:list_agents', 'builtin:write_agent', 'builtin:sql', 'builtin:skill', 'mcp:*', 'custom:*',
   ]);
   assert.equal(availableToolsFor('chat'), CHAT_AVAILABLE_TOOLS);
   assert.ok(!CHAT_AVAILABLE_TOOLS.some((t) => t.includes('update_todo')));
@@ -259,14 +259,14 @@ test('a hook whose note throws still answers', async () => {
 
 test('the static names: the filter\'s built-ins, the todo tool and the plugin tools', () => {
   assert.deepEqual([...chatStaticToolNames(['vault_read_note'])].sort(), [
-    'list_agents', 'read_agent', 'sql', 'task', 'vault_read_note', 'web_fetch', 'write_agent',
+    'list_agents', 'read_agent', 'skill', 'sql', 'task', 'vault_read_note', 'web_fetch', 'write_agent',
   ]);
 });
 
 test('CHAT_BUILTIN_TOOL_NAMES is the filter\'s builtin: names without the prefix, and chatStaticToolNames is built on it', () => {
-  assert.deepEqual([...permissions.CHAT_BUILTIN_TOOL_NAMES], ['web_fetch', 'task', 'read_agent', 'list_agents', 'write_agent', 'sql']);
+  assert.deepEqual([...permissions.CHAT_BUILTIN_TOOL_NAMES], ['web_fetch', 'task', 'read_agent', 'list_agents', 'write_agent', 'sql', 'skill']);
   for (const name of permissions.CHAT_BUILTIN_TOOL_NAMES) assert.ok(chatStaticToolNames([]).has(name));
-  assert.deepEqual([...chatStaticToolNames([])].sort(), ['list_agents', 'read_agent', 'sql', 'task', 'web_fetch', 'write_agent']);
+  assert.deepEqual([...chatStaticToolNames([])].sort(), ['list_agents', 'read_agent', 'skill', 'sql', 'task', 'web_fetch', 'write_agent']);
 });
 
 test('a tool the plugin does not know is denied, told to the agent and noted with its call id', async () => {
@@ -380,4 +380,63 @@ test('"Chat" has no limit: sql is allowed as before; update_todo is denied as un
   const { hook } = hookSetup();
   assert.deepEqual(await hook(input('sql'), { sessionId: 's' }), { permissionDecision: 'allow' });
   assert.equal((await hook(input('update_todo'), { sessionId: 's' })).permissionDecision, 'deny');
+});
+
+// ── The `skill` built-in (skill-tool 2.2; ADR 0047) ──
+
+const { SkillCalls } = loadSource('core/permissions/skill-calls.ts');
+
+const listedSkill = (name, extra = {}) => ({ name, description: 'd', userInvocable: true, disableModelInvocation: false, ...extra });
+
+function skillHook(skills, { limit: tools, debugThrows = false, listThrows = false } = {}) {
+  const { logger, entries } = recordingLogger('debug');
+  const log = logger.forSource('tool-permissions');
+  if (debugThrows) log.debug = () => { throw new Error('log broken'); };
+  const notes = [];
+  const broker = { noteHookDecision: (...args) => { while (args[args.length - 1] === undefined) args.pop(); notes.push(args); } };
+  const known = new KnownTools({ statics: chatStaticToolNames([]), read: async () => [], log });
+  const calls = new SkillCalls({ source: { list: () => { if (listThrows) throw new Error('list broken'); return skills; } }, log });
+  const limit = tools ? new AgentToolLimit({ agent: 'wiki-curator', tools, log }) : undefined;
+  return { hook: createPreToolUseHook(broker, log, known, limit, calls), notes, entries };
+}
+const load = (name, extra = {}) => input('skill', { toolArgs: { skill: name }, toolCallId: 'call-1', ...extra });
+
+test('skill: a listed skill is allowed without a card and noted', async () => {
+  const { hook, notes, entries } = skillHook([listedSkill('wiki-ingest')]);
+  assert.deepEqual(await hook(load('wiki-ingest'), { sessionId: 's' }), { permissionDecision: 'allow' });
+  assert.deepEqual(notes, [['skill', 'allow']]);
+  assert.ok(entries.some((e) => e.text === 'Hook: skill → allow'));
+});
+
+test('skill: each denial gives the agent its reason and ends the call as skill-not-available', async () => {
+  const skills = [listedSkill('wiki-ingest'), listedSkill('weekly-review', { disableModelInvocation: true })];
+  for (const [listed, name, feedback] of [
+    [[], 'wiki-ingest', 'No skill is available in this conversation. Continue without one.'],
+    [skills, 'nope', "`nope` is not one of this conversation's skills. Use one of the skills you were given, or continue without one."],
+    [skills, 'weekly-review', 'The skill `weekly-review` runs only when the user types `/weekly-review`. Continue without it, and tell the user they can run it.'],
+  ]) {
+    const { hook, notes } = skillHook(listed);
+    assert.deepEqual(await hook(load(name), { sessionId: 's' }), { permissionDecision: 'deny', permissionDecisionReason: feedback }, name);
+    assert.deepEqual(notes, [['skill', 'deny', 'call-1', 'skill-not-available', feedback]]);
+  }
+});
+
+test('skill: a hook without a skill source denies no-skills', async () => {
+  const { hook } = hookSetup();
+  assert.match((await hook(load('wiki-ingest'), { sessionId: 's' })).permissionDecisionReason, /^No skill is available/);
+});
+
+test('skill: a decision that throws denies the load and logs an error', async () => {
+  for (const options of [{ listThrows: true }, { debugThrows: true }]) {
+    const { hook, notes, entries } = skillHook([listedSkill('wiki-ingest')], options);
+    assert.deepEqual(await hook(load('wiki-ingest'), { sessionId: 's' }), { permissionDecision: 'deny' });
+    assert.deepEqual(notes, [['skill', 'deny', 'call-1']]);
+    assert.ok(entries.some((e) => e.level === 'error' && e.text.includes('The pre-tool hook failed for skill')));
+  }
+});
+
+test("skill: a selected agent loads a skill without `skill` in its list, with no outside-agent warning", async () => {
+  const { hook, entries } = skillHook([listedSkill('wiki-ingest')], { limit: ['vault_read_note'] });
+  assert.deepEqual(await hook(load('wiki-ingest'), { sessionId: 's' }), { permissionDecision: 'allow' });
+  assert.ok(!entries.some((e) => e.level === 'warn'));
 });

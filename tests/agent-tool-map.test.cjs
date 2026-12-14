@@ -78,3 +78,9 @@ test('`search` maps to the search and related-notes tools, and the related tool 
   assert.deepEqual(map('search'), { tools: ['vault_search_notes', 'vault_related_notes'], dropped: [] });
   assert.deepEqual(map('vault_related_notes'), { tools: ['vault_related_notes'], dropped: [] });
 });
+
+test('`skill` in an agent\'s tools is kept, nothing dropped (skill-tool)', () => {
+  const result = map('read', 'skill');
+  assert.deepEqual(result.tools, ['vault_read_note', 'vault_list_folder', 'skill']);
+  assert.deepEqual(result.dropped, []);
+});

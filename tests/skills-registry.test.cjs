@@ -103,7 +103,7 @@ test('log lines: warnings once per version, the error of a failed pass read, and
   ]);
   assert.equal(ctx.lines('error').length, 1);
   assert.match(ctx.lines('error')[0], /^Skill note could not be read \{"path":"Kinetic\/skills\/C\.md"\}/);
-  assert.ok(ctx.lines('debug').includes('Skill notes reloaded {"trigger":"load","changes":[],"valid":1,"invalid":2}'));
+  assert.ok(ctx.lines('debug').includes('Skill notes reloaded {"trigger":"load","changes":[],"valid":1,"invalid":2,"changed":true}'));
   assert.equal(ctx.entries.some((e) => e.text.includes('SECRET')), false);
 });
 
@@ -113,4 +113,78 @@ test('dispose stops passes', async () => {
   ctx.registry.reload({ kind: 'load' });
   await ctx.registry.settled();
   assert.equal(ctx.reads.length, 0);
+});
+
+// ── notify only on a real change (skill-tool 4.1) ──
+async function watched(notes, reserved = ['help']) {
+  const ctx = setup({ notes, reserved });
+  await load(ctx);
+  ctx.notified = 0;
+  ctx.registry.onChange(() => { ctx.notified++; });
+  ctx.pass = async () => {
+    const before = ctx.notified;
+    ctx.registry.reload({ kind: 'section' });
+    await ctx.registry.settled();
+    const line = ctx.lines('debug').filter((text) => text.startsWith('Skill notes reloaded')).pop();
+    return { notified: ctx.notified - before, changed: /"changed":true/.test(line) };
+  };
+  return ctx;
+}
+const SAME = { notified: 0, changed: false };
+const CHANGED = { notified: 1, changed: true };
+const A = 'Kinetic/skills/A.md';
+
+test('a pass with nothing changed, or a body edit only, notifies nobody; read() gives the new body', async () => {
+  const ctx = await watched({ [A]: note(GOOD, 'one') });
+  assert.deepEqual(await ctx.pass(), SAME);
+  ctx.texts[A] = note(GOOD, 'two');
+  assert.deepEqual(await ctx.pass(), SAME);
+  assert.equal(await ctx.registry.read('a'), 'two');
+});
+
+test('a description, flag or argument hint edit, and a note added, removed or invalid, each notify', async () => {
+  const ctx = await watched({ [A]: note(GOOD) });
+  for (const front of ['description: other', 'description: other\ndisable-model-invocation: true', 'description: other\nuser-invocable: false', 'description: other\nargument-hint: "[note]"']) {
+    ctx.texts[A] = note(front);
+    assert.deepEqual(await ctx.pass(), CHANGED, front);
+  }
+  ctx.texts['Kinetic/skills/B.md'] = note(GOOD);
+  assert.deepEqual(await ctx.pass(), CHANGED, 'added');
+  delete ctx.texts['Kinetic/skills/B.md'];
+  assert.deepEqual(await ctx.pass(), CHANGED, 'removed');
+  ctx.texts[A] = note('name: a');
+  assert.deepEqual(await ctx.pass(), CHANGED, 'invalid');
+  ctx.texts[A] = note('name: a\ndescription: "' + 'x'.repeat(1100) + '"');
+  assert.deepEqual(await ctx.pass(), CHANGED, 'another reason');
+  assert.deepEqual(await ctx.pass(), SAME);
+});
+
+test('an ignored field added or removed notifies; its value or the field order alone does not', async () => {
+  const ctx = await watched({ [A]: note(GOOD) });
+  ctx.texts[A] = note(`${GOOD}\nhooks: x`);
+  assert.deepEqual(await ctx.pass(), CHANGED, 'added');
+  ctx.texts[A] = note(`${GOOD}\nhooks: y`);
+  assert.deepEqual(await ctx.pass(), SAME, 'value only');
+  ctx.texts[A] = note(`${GOOD}\nhooks: y\nmodel: m`);
+  assert.deepEqual(await ctx.pass(), CHANGED, 'a second one');
+  ctx.texts[A] = note(`model: m\n${GOOD}\nhooks: y`);
+  assert.deepEqual(await ctx.pass(), SAME, 'order only');
+  ctx.texts[A] = note(GOOD);
+  assert.deepEqual(await ctx.pass(), CHANGED, 'removed');
+});
+
+test('a changed reserved-name list notifies', async () => {
+  const reserved = [];
+  const ctx = await watched({ [A]: note(GOOD) }, reserved);
+  reserved.push('a');
+  assert.deepEqual(await ctx.pass(), CHANGED);
+});
+
+test('the first pass of a vault without skill notes notifies nobody', async () => {
+  const ctx = setup({ notes: {} });
+  let notified = 0;
+  ctx.registry.onChange(() => { notified++; });
+  await load(ctx);
+  assert.equal(notified, 0);
+  assert.ok(ctx.lines('debug').some((text) => text.startsWith('Skill notes reloaded') && text.includes('"changed":false')));
 });

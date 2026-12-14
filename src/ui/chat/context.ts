@@ -63,6 +63,8 @@ export interface RenderContext {
   permissions?: PermissionHost;
   /** Resolves note links and tool paths; absent where messages render as before (e.g. previews): no unresolved look. */
   notes?: NoteResolver;
+  /** The note of the valid skill `name` as the registry has it now, else null; absent where there are no skills. */
+  skillNotePath?(name: string): string | null;
 }
 
 export const browserTimers: UiTimers = {

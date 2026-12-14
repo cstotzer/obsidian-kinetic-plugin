@@ -948,3 +948,46 @@ test('todo list: a title with a path of a note shows the link, the rest plain; a
   new TodoList(plain, context().ctx).render([{ id: 'a', title: 'Update `Projects/Plan.md`', status: 'pending' }]);
   assert.equal(plain.find('kinetic-todo-title').textContent, 'Update `Projects/Plan.md`');
 });
+
+// ── skill loads (skill-tool 3.2) ──
+const skillRow = (extra = {}) => tool('s', { name: 'skill', summary: 'wiki-ingest', mainArg: 'wiki-ingest', ending: 'succeeded', endingReason: '', ...extra });
+const skillNote = (name) => (name === 'wiki-ingest' ? 'Kinetic/skills/wiki-ingest.md' : null);
+const skillShown = (item, overrides = { skillNotePath: skillNote }) => {
+  const { ctx } = context(overrides);
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([item]);
+  return container;
+};
+
+test('skill row: running, loaded and failed texts; the name links to the skill note', () => {
+  for (const [extra, label] of [
+    [{ status: 'running', ending: undefined, endingReason: undefined, endedAt: undefined }, 'Loading skill'],
+    [{}, 'Loaded skill'],
+    [{ status: 'failed', ending: 'failed', endingReason: 'skill not available', endingDetail: 'why not' }, 'Could not load skill'],
+  ]) {
+    const container = skillShown(skillRow(extra));
+    assert.equal(container.find('kinetic-transcript-name').textContent, label);
+    assert.equal(container.find('kinetic-skill-row-name').textContent, 'wiki-ingest', label);
+    assert.ok(container.find('kinetic-skill-row'));
+    const [link] = container.querySelectorAll('a.internal-link[data-tool-path]');
+    assert.equal(link.getAttribute('data-href'), 'Kinetic/skills/wiki-ingest.md', label);
+  }
+  assert.equal(skillShown(skillRow({ status: 'failed', ending: 'failed', endingReason: 'skill not available' })).find('kinetic-transcript-error').textContent, 'skill not available');
+});
+
+test('skill row: a skill gone since shows the bare name, without a link', () => {
+  for (const overrides of [{ skillNotePath: () => null }, {}]) {
+    const container = skillShown(skillRow(), overrides);
+    assert.equal(container.find('kinetic-skill-row-name').textContent, 'wiki-ingest');
+    assert.equal(container.querySelectorAll('a.internal-link').length, 0);
+  }
+});
+
+test('skill row: expanding shows no arguments or output, only why it failed; verbose too', () => {
+  const loaded = skillShown(skillRow(), { verbose: true });
+  rows(loaded)[0].click();
+  assert.equal(loaded.find('kinetic-transcript-body').textContent, '');
+  const failed = skillShown(skillRow({ status: 'failed', ending: 'failed', endingReason: 'skill not available', endingDetail: 'why not' }), { verbose: true });
+  rows(failed)[0].click();
+  assert.equal(failed.find('kinetic-transcript-body').textContent, 'ERRORwhy not');
+});

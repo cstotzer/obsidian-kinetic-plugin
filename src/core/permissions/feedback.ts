@@ -19,6 +19,21 @@ export function agentToolDeniedFeedback(tool: string, agent: string): string {
   return `\`${tool}\` is not one of the selected agent \`${agent}\`'s tools in this plugin.`;
 }
 
+/** A `skill` call in a session with no skill the model may load (skill-tool, design.md Q4). */
+export function noSkillsFeedback(): string {
+  return 'No skill is available in this conversation. Continue without one.';
+}
+
+/** A `skill` call naming a skill the session does not list (ADR 0047). */
+export function skillNotListedFeedback(name: string): string {
+  return `\`${name}\` is not one of this conversation's skills. Use one of the skills you were given, or continue without one.`;
+}
+
+/** A `skill` call for a skill with `disable-model-invocation: true`: the user runs it. */
+export function skillNotForModelFeedback(name: string): string {
+  return `The skill \`${name}\` runs only when the user types \`/${name}\`. Continue without it, and tell the user they can run it.`;
+}
+
 const DENIED_BY_USER = 'The user denied this tool call. Continue without it.';
 
 /** The user's denial: their comment when they wrote one. */

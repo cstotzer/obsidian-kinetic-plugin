@@ -217,3 +217,10 @@ test('saved: readSavedItems keeps a well-formed command block and drops one whos
   const items = S.readSavedItems([commandItem(), commandItem({ id: 'c2', markdown: 7 })]);
   assert.deepEqual(items.map((i) => i.id), ['c1']);
 });
+
+test('a skill load is saved as its name, status, ending and times, and read back (skill-tool)', () => {
+  const item = { kind: 'tool', id: 'c1', name: 'skill', status: 'succeeded', summary: 'wiki-ingest', mainArg: 'wiki-ingest', startedAt: 1, endedAt: 3, ending: 'succeeded', endingReason: '' };
+  const saved = S.toSavedItems([item]);
+  assert.deepEqual(saved, [item]);
+  assert.deepEqual(S.readSavedItems(JSON.parse(JSON.stringify(saved))), [item]);
+});
