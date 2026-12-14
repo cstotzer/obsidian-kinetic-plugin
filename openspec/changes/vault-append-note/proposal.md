@@ -24,7 +24,7 @@ None.
 
 ### Modified Capabilities
 
-- `vault-tools`: ADDED the append tool, where it appends, its line breaks, its refusals, that it is reviewed and scoped like an edit, and its description; MODIFIED the requirements that list the write tools (the note-changes setting, sub-agents, write logging, the Obsidian Flavored Markdown descriptions, the "changes apply at once" texts, writable folders).
+- `vault-tools`: ADDED the append tool, where it appends, its line breaks, its refusals, that it is reviewed and scoped like an edit, and its description; MODIFIED the requirements that list the write tools: the note-changes setting, the Obsidian Flavored Markdown descriptions, the "changes apply at once" texts, writable folders, the refusal of a write outside the writable folders, and the folder refusal's ask to the user.
 - `custom-agents`: MODIFIED "Copilot tool names map to tools the chat can run": `edit` maps to the create, edit and append tools.
 - `chat-session`: MODIFIED "A new chat session's system message is logged by its kind, not its text": the tool count with note changes on and the tools removed from an agent with `edit` include the append tool.
 

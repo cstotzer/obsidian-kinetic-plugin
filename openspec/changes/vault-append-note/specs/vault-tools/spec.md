@@ -56,7 +56,7 @@ The appended text SHALL start on its own line: one line break SHALL be added bef
 - **THEN** the note keeps carriage return and line feed on every line
 
 ### Requirement: An append that cannot be done is refused and writes nothing
-An append SHALL be refused as a plugin refusal, writing nothing, when the section is not in the note's current text (listing the note's headings, at most 50), the note does not exist (pointing to the create tool; an append never creates a note or a section), the link names a block (`#^id`), the text is empty, or the note would grow past the size the edit tool allows.
+An append SHALL be refused as a plugin refusal, writing nothing, when the section is not in the note's current text (listing the note's headings), the note does not exist (pointing to the create tool; an append never creates a note or a section), the link names a block (`#^id`), the text is empty, or the note would grow past the size the edit tool allows.
 
 #### Scenario: A missing section
 - **GIVEN** `Projects/Plan.md` has the headings "## Goals" and "## Risks"

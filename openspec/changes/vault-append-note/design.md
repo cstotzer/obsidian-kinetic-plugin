@@ -31,9 +31,11 @@ Christoph answered "Picks ok?" (`cmsg_01JFeYtwwdns7gBVg3jASaW55sJkAdsKfgTxtbKJd1
 | 7 | Offered wherever `vault_edit_note` is: chat sessions, sub-agents, known tools, the agent tool map's `edit` | Accepted |
 | 8 | `vault_append_note`'s description: logs and lists that grow at the end; `vault_edit_note`'s description points to it | Accepted |
 | 9 | No ADR: the tool follows ADR 0036 (review) and ADR 0045 (write scope) | Accepted; none drafted (nothing here constrains later write tools beyond those ADRs) |
-| 10 | About 10 tasks, no split | Accepted: 11 tasks |
+| 10 | About 10 tasks, no split | Accepted: 10 tasks |
 
-### Q1. Arguments (Proposed)
+### Q1. Arguments (Accepted)
+
+Accepted (Christoph, 2026-12-14: "yes" at 20:13:53Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5RmKuAxUg6RLH86KCVYKCcj`, to "Accept Q1 to Q4 and go to UPDATE-1?", `cmsg_01JFeYtwwdns7gBVg3jASaW59uA7VZfTpFaMyM6E85tt9j`).
 
 `path` and `content`, both required, like `vault_create_note`:
 
@@ -42,7 +44,9 @@ Christoph answered "Picks ok?" (`cmsg_01JFeYtwwdns7gBVg3jASaW55sJkAdsKfgTxtbKJd1
 
 No `heading` argument (pick 1). Why `content` and not `new_text`: the text is a whole entry, not a replacement, and the create tool's parameter for a whole text is `content`. Alternative: `text` — rejected, a third name for the same kind of argument.
 
-### Q2. Heading parser rules (Proposed)
+### Q2. Heading parser rules (Accepted)
+
+Accepted with Q1 (Christoph, 2026-12-14, same answer).
 
 A pure function in `src/core/vault-tools/append.ts`, `headingsIn(text)`, returns each heading with its level, its text and its line; `sectionEnd(text, subpath)` finds where an append goes.
 
@@ -52,11 +56,13 @@ A pure function in `src/core/vault-tools/append.ts`, `headingsIn(text)`, returns
 - **A section at the end of the note** ends at the note's end.
 - **The insert point:** after the last line of the section that is not blank (only spaces or tabs); for a heading with an empty section, right after the heading line. The whole note's end for a link without a heading, after any trailing blank lines (pick 2 speaks of a section's blank lines only; at the note's end the agent controls blank lines).
 
-**Checked against Obsidian:** the first task records, with `obsidian eval` in the dev vault, what `resolveSubpath` and the metadata cache do for one probe note (case, punctuation, a duplicate heading, a heading in a code fence, in the frontmatter, in a callout, a setext heading, `#A#B`). The parser's tests encode what it records. Where Obsidian differs from the rules above, the parser follows Obsidian, and the task records the difference in `tasks.md`; a difference that changes a spec scenario stops APPLY for an UPDATE.
+**Checked against Obsidian:** the first task records, with read-only `obsidian eval` (or `browser_evaluate` in the dev instance) in the dev vault, what `resolveSubpath` and the metadata cache do for one probe note (case, punctuation, a duplicate heading, a heading in a code fence, in the frontmatter, in a callout, a setext heading, `#A#B`). The parser's tests encode what it records. Where Obsidian differs from the rules above, the parser follows Obsidian, and the task records the difference in `tasks.md`; a difference that changes a spec scenario stops APPLY for an UPDATE.
 
 Why not the metadata cache (pick 3): it lags behind the plugin's own write of a moment ago, so a second append in the same step could land in a stale place. Why not a port method that calls Obsidian's `stripHeading`: core stays testable without Obsidian, and the rule is short and documented; the probe guards the difference.
 
-### Q3. Names and messages (Proposed)
+### Q3. Names and messages (Accepted)
+
+Accepted with Q1 (Christoph, 2026-12-14, same answer).
 
 The tool `vault_append_note` (constant `APPEND_NOTE` in `plan.ts`; `WriteToolName` gains it, so the journal and the review accept it).
 
@@ -83,7 +89,9 @@ Refusals (reason in the row as "refused: <reason>"; message after "Not a user de
 
 The scope refusals (`note changes off`, `allowed`, `kinetic folder`, `agent read`, `writable`, `agent write`) are the shared ones, with the "ask the user" ending for a folder refusal (`askBeforeElsewhere`).
 
-### Q4. Line breaks pick 5 leaves open (Proposed, new)
+### Q4. Line breaks pick 5 leaves open (Accepted)
+
+Accepted with Q1 (Christoph, 2026-12-14, same answer).
 
 - **Text followed by more of the note:** when the insert point is not the note's end (a section followed by blank lines or the next heading) and the text does not end with a line break, one is added after it, else the next line would join the text's last line. At the note's end nothing is added after it.
 - **Windows line endings:** in a note that holds `\r\n`, every `\n` the plugin adds is `\r\n`, and the text's own `\n` become `\r\n`, as `replaceOnce` does for an edit's new text. The text is otherwise written as given.
