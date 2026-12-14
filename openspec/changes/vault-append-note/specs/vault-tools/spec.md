@@ -34,12 +34,17 @@ While "Agents can change notes" is on, a chat agent SHALL be able to add text at
 - **THEN** the line is written under "## Today", although Obsidian has not yet re-read the note
 
 ### Requirement: Appended text starts and ends its own line
-The appended text SHALL start on its own line: one line break SHALL be added before it when the note or the section does not end with one. When more of the note follows it, one line break SHALL be added after it if it does not end with one. Nothing else SHALL be added: the agent's text, its blank lines included, SHALL be written as given, in the note's own line endings.
+The appended text SHALL start on its own line: one line break SHALL be added before it when the note or section does not end with one. It SHALL end its own line when more of the note follows it or the note ended with a line break; a note without one SHALL stay without one. Before an underlined (setext) heading, one blank line SHALL follow it, so the heading stays a heading. Nothing else SHALL be added: the text, its blank lines included, SHALL be written as given, in the note's line endings.
 
 #### Scenario: A note without a final line break
 - **GIVEN** `Wiki/test/log.md` ends with "- A" and no line break
 - **WHEN** the agent appends "- B"
-- **THEN** the note ends with "- A", a line break and "- B"
+- **THEN** the note ends with "- A", a line break and "- B", and no line break after "- B"
+
+#### Scenario: A note that ends with a line break keeps it
+- **GIVEN** `Wiki/test/log.md` ends with "- A" and a line break
+- **WHEN** the agent appends "- B", without a final line break
+- **THEN** the note ends with "- A", a line break, "- B" and a line break
 
 #### Scenario: Blank lines the agent asks for
 - **WHEN** the agent appends a text that starts with a blank line to the end of a note that ends with a line break
@@ -49,6 +54,11 @@ The appended text SHALL start on its own line: one line break SHALL be added bef
 - **GIVEN** in `Projects/Plan.md` the line "- old" is directly followed by "## Next"
 - **WHEN** the agent appends "- new", without a final line break, to `[[Projects/Plan#Goals]]`, the section that ends with "- old"
 - **THEN** "- new" is on its own line between "- old" and "## Next"
+
+#### Scenario: A section followed by an underlined heading
+- **GIVEN** in `Projects/Plan.md` the heading "## Goals" has an empty section and is directly followed by the line "Next" and the line "----"
+- **WHEN** the agent appends "- new" to `[[Projects/Plan#Goals]]`
+- **THEN** "- new" is on its own line after "## Goals", one blank line separates it from "Next", and "Next" is still a heading of the note
 
 #### Scenario: Windows line endings
 - **GIVEN** a note whose lines end in carriage return and line feed
@@ -87,9 +97,9 @@ When the agent sends several appends to the same note in one step, each SHALL ap
 An append SHALL be refused while "Agents can change notes" is off, then checked against the read scope, then the write scope and the selected agent's folders, as an edit is, before the note is read. An applied append SHALL join the conversation's review of the note: its added lines are marked in the editor, and Decline takes it back while keeping the user's own edits. A sub-agent's append SHALL do the same.
 
 #### Scenario: Decline one of two appends
-- **GIVEN** the agent appended an entry to `[[Wiki/test/log]]` in one reply and another in the next reply
+- **GIVEN** `Wiki/test/log.md` ends with a line break, and the agent appended an entry to `[[Wiki/test/log]]` in one reply and another in the next reply
 - **WHEN** the user declines the first reply's changes in the note
-- **THEN** the first entry is gone and the second stays
+- **THEN** the first entry is gone, the second stays, and no blank line is left where the first entry was
 
 #### Scenario: The added lines are marked
 - **GIVEN** `Wiki/test/log.md` is open in Live Preview

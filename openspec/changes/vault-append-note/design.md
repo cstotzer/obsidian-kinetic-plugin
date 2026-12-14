@@ -31,7 +31,7 @@ Christoph answered "Picks ok?" (`cmsg_01JFeYtwwdns7gBVg3jASaW55sJkAdsKfgTxtbKJd1
 | 7 | Offered wherever `vault_edit_note` is: chat sessions, sub-agents, known tools, the agent tool map's `edit` | Accepted |
 | 8 | `vault_append_note`'s description: logs and lists that grow at the end; `vault_edit_note`'s description points to it | Accepted |
 | 9 | No ADR: the tool follows ADR 0036 (review) and ADR 0045 (write scope) | Accepted; none drafted (nothing here constrains later write tools beyond those ADRs) |
-| 10 | About 10 tasks, no split | Accepted: 10 tasks |
+| 10 | About 10 tasks, no split | Accepted: 10 tasks; 13 after UPDATE-2 (5.1, 5.2, and 5.3 Proposed), no split |
 
 ### Q1. Arguments (Accepted)
 
@@ -50,7 +50,7 @@ Accepted with Q1 (Christoph, 2026-12-14, same answer).
 
 A pure function in `src/core/vault-tools/append.ts`, `headingsIn(text)`, returns each heading with its level, its text and its line; `sectionEnd(text, subpath)` finds where an append goes.
 
-- **Which headings count:** ATX headings only, `#` to `######` after at most three spaces, followed by a space, a tab or the line end; a closing run of `#` is dropped, the text trimmed. Not counted: lines inside the frontmatter (a `---` block that starts on line 1 and ends with `---` or `...`), inside fenced code (a run of three or more `` ` `` or `~`, closed by a run of the same character at least as long), inside a `%%` comment block, and inside blockquotes and callouts (`> ## X`). Setext headings (`===`/`---` under a line) are not counted. Obsidian's own cache is the reference for each of these; see "Checked against Obsidian" below.
+- **Which headings count:** ATX headings, `#` to `######` after at most three spaces, followed by a space, a tab or the line end; a closing run of `#` (with a space before it) is dropped, the text trimmed. Setext headings: a one-line paragraph followed by a line of only `=` (level 1) or `-` (level 2) with no space or tab before or after it; not after a paragraph of two or more lines, a list item or its lazy line; counted after a lazy quote line. Not counted: lines inside the frontmatter (a `---` block that starts on line 1 and ends with `---` or `...`), inside fenced code (a run of three or more `` ` `` or `~`, closed by a run of the same character at least as long; unclosed to the note's end), in indented code, inside a `%%` comment block, a `<!-- -->` block, an HTML block (`<div>` … to the next blank line) or a `$$` math block, and inside blockquotes and callouts (`> ## X`). Obsidian's own cache is the reference for each of these; see "Checked against Obsidian" below. (UPDATE-2, W1: brought in line with the probe, tasks.md "1.2 record", which found setext headings counted and comment, HTML and math blocks skipped.)
 - **Matching a link's heading:** both sides are normalised as Obsidian's documented `stripHeading` does (every character of ``!"#$%&()*+,.:;<=>?@^`{|}~/[]\`` and every line break become a space, runs of spaces collapse, trimmed), then compared ignoring case. The first heading that matches wins (pick 4).
 - **Nested link headings:** `[[Note#A#B]]` names the first heading `B` that follows a heading `A` and lies inside `A`'s section, as Obsidian resolves such links; each further `#` narrows once more.
 - **A section at the end of the note** ends at the note's end.
@@ -93,7 +93,11 @@ The scope refusals (`note changes off`, `allowed`, `kinetic folder`, `agent read
 
 Accepted with Q1 (Christoph, 2026-12-14, same answer).
 
-- **Text followed by more of the note:** when the insert point is not the note's end (a section followed by blank lines or the next heading) and the text does not end with a line break, one is added after it, else the next line would join the text's last line. At the note's end nothing is added after it.
+- **Text followed by more of the note:** when the insert point is not the note's end (a section followed by blank lines or the next heading) and the text does not end with a line break, one is added after it, else the next line would join the text's last line.
+- **The note's end** (amended in UPDATE-2, P2): when the note ended with a line break and the text does not, one is added after the text, so the note keeps its final line break; a note without a final line break stays without one. Why: an append that drops the note's final line break leaves a stray blank line when the user declines the earlier of two appends (the three-way revert restores that line break as a line of its own; VERIFY-1, tasks.md "4.2 record" (d)).
+- **An underlined heading next** (added in UPDATE-2, P1): when the line right after the insert point is the text line of a setext heading (an empty section, or one ending with a fence, table, HTML or math block, followed directly by `Next` and `----`), one blank line is added after the text, after its own final line break. Why: without it the heading's text line would join the text's paragraph or list item, and the heading would turn into plain text. Nothing is added before an ATX heading, which no preceding line can absorb.
+
+Christoph answered the VERIFY-1 report (`cmsg_01JFeYtwwdns7gBVg3jASaW5YaMadCUGmdHigqYooX5Kki`), which proposed both amendments, with "fix P1 and P2" (2026-12-14 20:39:40Z, `cmsg_01JFeYtwwdns7gBVg3jASaW5KqYSR6RsVzPXfLzqxGKLS1`): both are Accepted.
 - **Windows line endings:** in a note that holds `\r\n`, every `\n` the plugin adds is `\r\n`, and the text's own `\n` become `\r\n`, as `replaceOnce` does for an edit's new text. The text is otherwise written as given.
 
 ### Order of checks and the write step
@@ -115,7 +119,7 @@ All in `src/core/vault-tools/` and `src/core/chat-session/session-manager.ts`. N
 
 | Option | Verdict |
 | --- | --- |
-| None: a heading parser of a few dozen lines in core | **Chosen**: only ATX headings, frontmatter, fences, comments and blockquotes matter here |
+| None: a heading parser of a few dozen lines in core | **Chosen**: only ATX and setext headings, frontmatter, fences, indented code, comment, HTML and math blocks and blockquotes matter here |
 | A Markdown parser (`markdown-it`, `micromark`, `mdast-util-from-markdown`) | Rejected: a production dependency of tens of kilobytes for one heading scan, and it still would not match Obsidian's own rules (callouts, `%%`) |
 | Obsidian's metadata cache / `stripHeading` through a port | Rejected for finding the section (pick 3: stale right after a write); `stripHeading`'s documented rule is reproduced instead (Q2) |
 
@@ -138,11 +142,11 @@ A link's heading never reaches a log line: the warn line names the resolved path
 | Requirement (spec) | Today | Planned | Test |
 | --- | --- | --- | --- |
 | Appends at the end of a note or section | — | `append.ts` (`headingsIn`, `appendAt`), `write-tools.ts` append handler | new `tests/vault-append.test.cjs` (parser, insert point), `tests/vault-write-tools.test.cjs` |
-| Line breaks | `plan.ts` `replaceOnce` (CRLF fallback) | `append.ts` `appendAt` | `tests/vault-append.test.cjs` |
+| Line breaks (incl. the note's final line break and a setext heading next, UPDATE-2) | `plan.ts` `replaceOnce` (CRLF fallback) | `append.ts` `appendAt` | `tests/vault-append.test.cjs` (task 5.1) |
 | Refusals | `plan.ts` `editRefusal`, `noteMissing`; `results.ts` `headingNotFound` | `plan.ts` `checkAppend`, `appendRefusal` | `tests/vault-write-plan.test.cjs`, `tests/vault-write-tools.test.cjs` |
 | Several appends in one step | `write-tools.ts:90` `editNote` in `queue.run` | append handler in `queue.run` | `tests/vault-write-tools.test.cjs` (started without awaiting, as the edit test at line 127) |
 | Checked and reviewed like an edit (setting, scopes) | `context.ts:100` `refuseWriteWhenOff`, `context.ts:74` `checkWritableScoped`, `plan.ts:149` `checkEdit` | `checkAppend` | baseline: `tests/vault-write-tools.test.cjs` lines 84, 72, 558, 525, 480; new append cases |
-| Review, Decline, marks | `write-tools.ts:122` `journal.record`, `journal.ts:21`, `review.ts:32` (`WriteToolName`) | `WriteToolName` gains `vault_append_note` | baseline: `tests/vault-journal.test.cjs`, `tests/vault-write-tools.test.cjs:62`, `:370`; new: an append's Decline in `tests/vault-journal.test.cjs` or the review tests |
+| Review, Decline, marks | `write-tools.ts:122` `journal.record`, `journal.ts:21`, `review.ts:32` (`WriteToolName`) | `WriteToolName` gains `vault_append_note` | baseline: `tests/vault-journal.test.cjs`, `tests/vault-write-tools.test.cjs:62`, `:370`; new: an append's Decline in `tests/vault-journal.test.cjs` or the review tests; Decline of the first of two appends, exact text, also with a user edit above (task 5.1, W2) |
 | Sub-agents | `service.ts:136` (one tool set per session; sub-agents share it) | append tool built there | baseline: the sub-agent write test (confirmed or added in task 1.1); new append case |
 | Logging | `write-tools.ts` info line, `plan.ts` `refuseWrite` | append info and refusal lines | `tests/vault-write-tools.test.cjs:271`, `:679` and new append cases |
 | Descriptions (OFM, apply at once, when to use) | `write-tools.ts` `EDIT_DESCRIPTION`, `session-manager.ts:67` | `APPEND_DESCRIPTION`, edit's pointer line, system message | `tests/vault-write-tools.test.cjs:357`, `:455`; `tests/chat-session-manager.test.cjs` |
