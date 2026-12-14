@@ -15,14 +15,14 @@ import { appendInlineCode } from './inline-code';
 
 export const VAULT_WRITE_TOGGLE_DESCRIPTION =
   'Agents in the chat always read, list and search your notes, only within "Allowed folders". '
-  + 'Turn this on to let them also create and edit notes: changes apply at once, without asking. '
+  + 'Turn this on to let them also create, edit and append to notes: changes apply at once, without asking. '
   + 'Review them under "Changed notes" above the chat input, where you can decline them. '
   + 'New conversations get the write tools; in open conversations, changes are refused while this is off.';
 export const ALLOWED_FOLDERS_DESCRIPTION =
   'One folder per line. Empty: the whole vault apart from the Kinetic folder. The config folder and .trash are never available. '
   + 'A folder inside the Kinetic folder opens that part, in addition to the rest.';
 export const WRITABLE_FOLDERS_DESCRIPTION =
-  'One folder per line, inside "Allowed folders". Agents create and edit notes only there; they still read every allowed folder. '
+  'One folder per line, inside "Allowed folders". Agents create, edit and append to notes only there; they still read every allowed folder. '
   + 'Empty: the same as "Allowed folders". Applies only while "Agents can change notes" is on.';
 export const NO_WRITABLE_WARNING =
   'No folder is writable: every entry is ignored. Agents can\'t create or change any note until you fix or clear this list.';
