@@ -998,3 +998,23 @@ test('append: its description and content say Obsidian Flavored Markdown, not in
   assert.doesNotMatch(description, /approv/i);
   assert.match(t.tool('vault_edit_note').description, /To add text at the end of a note or a section, use vault_append_note\./);
 });
+
+test('append: every refusal has one warn line with the tool, path and reason, and no text of the note or the call', async () => {
+  const t = setup({ notes: { 'VT/Log.md': '## Secret heading\n', 'VT/Big.md': 'x'.repeat(999_999) } });
+  const calls = [
+    { path: 'VT/Log.md', content: 7 },
+    { path: 'VT/Gone.md', content: 'hidden words' },
+    { path: 'VT/Big.md', content: 'hidden words' },
+  ];
+  for (const [i, args] of calls.entries()) await append(t, args, `w${i}`);
+  const handler = t.tool('vault_append_note');
+  t.settings.vaultWriteToolsEnabled = false;
+  await handler.handler({ path: 'VT/Log.md', content: 'hidden words' }, { toolCallId: 'off' });
+  assert.deepEqual(t.entries.filter((e) => e.level === 'warn').map((e) => [e.source, e.text]), [
+    ['vault-tools', 'Write refused (invalid arguments): vault_append_note VT/Log.md'],
+    ['vault-tools', 'Write refused (note missing): vault_append_note VT/Gone.md'],
+    ['vault-tools', 'Write refused (too large): vault_append_note VT/Big.md'],
+    ['vault-tools', 'Write called while note changes are off: vault_append_note'],
+  ]);
+  assert.doesNotMatch(t.logText(), /hidden words|Secret heading/);
+});
