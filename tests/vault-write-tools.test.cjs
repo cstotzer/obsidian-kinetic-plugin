@@ -34,8 +34,8 @@ const create = (t, args, id = 'c1') => t.tool('vault_create_note').handler(args,
 test('the write tools are offered with the read tools; their rules are write rules that carry no card details', () => {
   const { tools, rules } = setup();
   const names = tools.tools().map((t) => t.name);
-  assert.deepEqual(names.slice(-2), ['vault_create_note', 'vault_edit_note']);
-  for (const name of ['vault_create_note', 'vault_edit_note']) {
+  assert.deepEqual(names.slice(-3), ['vault_create_note', 'vault_edit_note', 'vault_append_note']);
+  for (const name of ['vault_create_note', 'vault_edit_note', 'vault_append_note']) {
     const rule = rules.lookup(name);
     assert.equal(rule.access, 'write');
     assert.equal('prepare' in rule, false);
@@ -848,4 +848,136 @@ test('agent write: Decline still reverts an applied write after the agent\'s fol
   agent.write.push('Wiki/test/raw');
   await t.tools.reviews.decline('conv', 'Wiki/test/pages/Topic.md', 'button');
   assert.equal(t.vault.textOf('Wiki/test/pages/Topic.md'), PLAN);
+});
+
+// ── Append (vault-append-note 2.4) ──
+
+const LOG = '# Log\n\n## Concepts\n- a\n\n### Older\n- b\n\n## Sources\n- s\n';
+const append = (t, args, id = 'a1') => t.tool('vault_append_note').handler(args, { toolCallId: id });
+const logSetup = (opts = {}) => setup({ notes: { 'VT/Log.md': LOG }, ...opts });
+
+test('append: to the end of the note, with the result, the info line, the journal entry and applied', async () => {
+  const t = setup({ notes: { 'VT/Log.md': '- 2026-12-13 ingest A\n' } });
+  const result = await append(t, { path: '[[VT/Log]]', content: '- 2026-12-14 ingest B' });
+  const after = '- 2026-12-13 ingest A\n- 2026-12-14 ingest B';
+  assert.deepEqual(result, {
+    ok: true,
+    text: 'Appended 1 line to the end of [[VT/Log]] (22 → 43 characters).',
+    applied: { path: 'VT/Log.md', before: '- 2026-12-13 ingest A\n', after },
+  });
+  assert.equal(t.vault.textOf('VT/Log.md'), after);
+  const entry = t.tools.journal.entryFor('a1');
+  assert.deepEqual([entry.tool, entry.path, entry.before, entry.after], ['vault_append_note', 'VT/Log.md', '- 2026-12-13 ingest A\n', after]);
+  assert.deepEqual(t.entries.filter((e) => e.level === 'info').map((e) => [e.source, e.text]),
+    [['vault-tools', 'Write applied: vault_append_note VT/Log.md (end of note, 1 line, 22 → 43 characters)']]);
+});
+
+test('append: to a section; the result names it, the log says "section" and never the heading or the text', async () => {
+  const t = logSetup();
+  const result = await append(t, { path: '[[VT/Log#Concepts]]', content: '- [[VT/New]]\n- second' });
+  assert.equal(result.ok, true);
+  assert.match(result.text, /^Appended 2 lines to \[\[VT\/Log#Concepts\]\] \(/);
+  assert.equal(t.vault.textOf('VT/Log.md'), LOG.replace('- b\n', '- b\n- [[VT/New]]\n- second\n'));
+  assert.match(t.logText(), /info Write applied: vault_append_note VT\/Log\.md \(section, 2 lines, /);
+  assert.doesNotMatch(t.logText(), /Concepts|second|VT\/New/);
+});
+
+test('append: a nested heading link is named as written', async () => {
+  const t = logSetup();
+  const result = await append(t, { path: '[[VT/Log#Concepts#Older]]', content: '- c' });
+  assert.match(result.text, /to \[\[VT\/Log#Concepts#Older\]\] /);
+  assert.equal(t.vault.textOf('VT/Log.md'), LOG.replace('- b\n', '- b\n- c\n'));
+});
+
+test('append: a link that fits two notes adds the ambiguity clause', async () => {
+  const t = setup({ notes: { 'A/Log.md': 'x', 'B/Log.md': 'y' } });
+  const result = await append(t, { path: '[[Log]]', content: 'z' });
+  assert.match(result.text, /\[\[Log\]\] fits 2 notes/);
+});
+
+test('append: two appends started without awaiting both apply in order', async () => {
+  const t = setup({ notes: { 'VT/Log.md': '- A\n' } });
+  t.vault.transform = async (path, fn) => {
+    const text = t.vault.textOf(path);
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = fn(text);
+    if (next === null || next === text) return 'unchanged';
+    t.vault.setText(path, next);
+    return 'written';
+  };
+  const results = await Promise.all([append(t, { path: 'VT/Log.md', content: '- B' }, 'a1'), append(t, { path: 'VT/Log.md', content: '- C' }, 'a2')]);
+  assert.deepEqual(results.map((r) => r.ok), [true, true]);
+  assert.equal(t.vault.textOf('VT/Log.md'), '- A\n- B\n- C');
+  assert.equal(t.tools.journal.entryFor('a2').before, t.tools.journal.entryFor('a1').after);
+});
+
+test('append: a heading the append before wrote is found, although the metadata cache has not caught up', async () => {
+  const t = setup({ notes: { 'VT/Log.md': '- A\n' } });
+  await append(t, { path: 'VT/Log.md', content: '## Today' }, 'a1');
+  const result = await append(t, { path: '[[VT/Log#Today]]', content: '- B' }, 'a2');
+  assert.equal(result.ok, true);
+  assert.equal(t.vault.textOf('VT/Log.md'), '- A\n## Today\n- B');
+});
+
+test('append: a missing section writes nothing and lists the note\'s headings', async () => {
+  const t = logSetup();
+  const result = await append(t, { path: '[[VT/Log#Budget]]', content: 'x' });
+  assert.equal(result.reason, 'refused: heading not found');
+  assert.equal(result.refused, true);
+  assert.equal(result.forModel, `${PREFIX}\`[[VT/Log#Budget]]\` is not a heading in [[VT/Log]] as it is now, so nothing was written. Its headings: # Log, ## Concepts, ### Older, ## Sources.`);
+  assert.deepEqual(t.vault.writes, []);
+  assert.equal(t.tools.journal.size, 0);
+  assert.doesNotMatch(t.logText(), /Budget|Concepts/);
+});
+
+test('append: too large is refused; the note is unchanged', async () => {
+  const t = setup({ notes: { 'VT/Big.md': 'x'.repeat(999_999) } });
+  const result = await append(t, { path: 'VT/Big.md', content: 'yy' });
+  assert.equal(result.reason, 'refused: too large');
+  assert.equal(t.vault.textOf('VT/Big.md').length, 999_999);
+});
+
+test('append: a note that vanished is "note missing"; a throwing write is a failure with the error line, nothing journaled', async () => {
+  const gone = logSetup();
+  gone.vault.transform = async () => 'missing';
+  const missing = await append(gone, { path: 'VT/Log.md', content: 'x' });
+  assert.equal(missing.reason, 'refused: note missing');
+  assert.match(missing.forModel, /no note found for \[\[VT\/Log\]\]\. An append never creates/);
+  const broken = logSetup();
+  broken.vault.transform = async () => { throw new Error('disk full'); };
+  const failed = await append(broken, { path: 'VT/Log.md', content: 'x' });
+  assert.equal(failed.reason, 'write failed');
+  assert.match(broken.logText(), /error Writing VT\/Log\.md failed/);
+  assert.equal(gone.tools.journal.size + broken.tools.journal.size, 0);
+});
+
+test('append: transform running fn twice: the record of the second run is the one that wrote', async () => {
+  const t = setup({ notes: { 'VT/Log.md': '- A\n' } });
+  const real = t.vault.transform;
+  t.vault.transform = (path, fn) => {
+    fn('- an older text\n');
+    return real(path, fn);
+  };
+  const result = await append(t, { path: 'VT/Log.md', content: '- B' });
+  assert.deepEqual(result.applied, { path: 'VT/Log.md', before: '- A\n', after: '- A\n- B' });
+});
+
+test('append: off, then the read scope, then the write scope; nothing is written by any of them', async () => {
+  const off = logSetup({ enabled: true });
+  const handler = off.tool('vault_append_note');
+  off.settings.vaultWriteToolsEnabled = false;
+  assert.equal((await handler.handler({ path: '[[VT/Log]]', content: 'x' }, { toolCallId: 'o' })).reason, 'refused: note changes off');
+  const read = logSetup({ folders: ['Projects'], writable: ['Projects/x'] });
+  assert.equal((await append(read, { path: '[[VT/Log]]', content: 'x' })).reason, 'refused: allowed');
+  const write = logSetup({ writable: ['Other'] });
+  assert.equal((await append(write, { path: '[[VT/Log]]', content: 'x' })).reason, 'refused: writable');
+  for (const t of [off, read, write]) assert.deepEqual(t.vault.writes, []);
+});
+
+test('append: offered only while note changes are on; its parameters', () => {
+  assert.equal(setup({ enabled: false }).tool('vault_append_note'), undefined);
+  const { parameters } = setup().tool('vault_append_note');
+  assert.deepEqual(parameters.required, ['path', 'content']);
+  assert.equal(parameters.additionalProperties, false);
+  assert.deepEqual([parameters.properties.content.minLength, parameters.properties.content.maxLength], [1, 200_000]);
 });

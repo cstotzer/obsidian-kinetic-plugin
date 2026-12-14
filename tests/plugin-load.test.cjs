@@ -410,9 +410,9 @@ test('onload creates the vault tools on the settings store, registers their read
   const reads = ['vault_read_note', 'vault_list_folder', 'vault_search_notes'];
   assert.deepEqual(plugin.vaultTools.tools().map((t) => t.name), reads, 'note changes are off by default');
   for (const name of reads) assert.equal(plugin.toolRules.lookup(name).access, 'read');
-  for (const name of ['vault_create_note', 'vault_edit_note']) assert.equal(plugin.toolRules.lookup(name).access, 'write');
+  for (const name of ['vault_create_note', 'vault_edit_note', 'vault_append_note']) assert.equal(plugin.toolRules.lookup(name).access, 'write');
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultWriteToolsEnabled = true; });
-  assert.deepEqual(plugin.vaultTools.tools().map((t) => t.name), [...reads, 'vault_create_note', 'vault_edit_note'], 'the setting is read live');
+  assert.deepEqual(plugin.vaultTools.tools().map((t) => t.name), [...reads, 'vault_create_note', 'vault_edit_note', 'vault_append_note'], 'the setting is read live');
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultWriteToolsEnabled = false; });
   assert.deepEqual(plugin.vaultTools.tools().map((t) => t.name), reads);
   gate.resolve();

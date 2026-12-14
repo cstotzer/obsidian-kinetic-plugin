@@ -26,7 +26,7 @@ import { SEARCH_NOTES, searchNotesTool } from './search';
 import { checkPath, type AgentFolderEntries, type AgentFolders } from './scope';
 import type { VaultToolsSettings } from './settings';
 import { KINETIC_FOLDER_DEFAULT } from '../kinetic-folder/settings';
-import { createNoteTool, editNoteTool, writeRules } from './write-tools';
+import { appendNoteTool, createNoteTool, editNoteTool, writeRules } from './write-tools';
 
 export interface VaultToolsOptions {
   port: VaultPort;
@@ -117,7 +117,7 @@ export class VaultTools {
 
   /**
    * The tools for a new chat session: the three read tools, the related-notes tool while Latent is installed, and
-   * the two write tools while note changes are on.
+   * the three write tools while note changes are on.
    * A selected agent with Kinetic folders gets its own set, narrowed to them (agent-scopes, design.md D4), and one
    * with search scopes gets its own set whose search tools offer them (agent-search-scopes, design.md D2); the
    * write queue and the journal stay shared. "Chat" and agents with neither get the shared set.
@@ -134,6 +134,7 @@ export class VaultTools {
     return Object.freeze([
       readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx), relatedNotesTool(ctx),
       createNoteTool(ctx, this.queue, this.journal), editNoteTool(ctx, this.queue, this.journal),
+      appendNoteTool(ctx, this.queue, this.journal),
     ]);
   }
 
