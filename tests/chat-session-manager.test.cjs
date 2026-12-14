@@ -750,6 +750,33 @@ function notesSetup() {
   };
   return { declined, bound, ...setup({ turnNotes }) };
 }
+/** The real write tools, bound to a conversation through the manager's events as `main.ts` wires them. */
+async function subAgentWrite(tool, args) {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const vault = fakeVault({ notes: { 'Wiki/test/log.md': 'A\n' } });
+  const { logger } = recordingLogger();
+  const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [], vaultWritableFolders: [] };
+  const vaultTools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
+  const { manager, sessions, runtime } = setup({ turnNotes: { bind: (...a) => vaultTools.reviews.bind(...a), take: () => null, putBack: () => {} } });
+  let written;
+  const t = thread('t1');
+  const turn = manager.sendMessage(t, 'go', () => {});
+  await flush();
+  const session = sessions[sessions.length - 1];
+  session.emitEvent({ type: 'tool-start', toolCallId: 'sub1', toolName: tool, arguments: args, agentId: 'child', at: 0 });
+  written = await vaultTools.tools().find((x) => x.name === tool).handler(args, { toolCallId: 'sub1' });
+  session.emit('session.idle');
+  await turn;
+  return { written, reviews: vaultTools.reviews.list('t1'), vault, runtime };
+}
+
+test('turn notes: a sub-agent\'s edit joins the conversation\'s review (vault-append-note 1.1)', async () => {
+  const { written, reviews } = await subAgentWrite('vault_edit_note', { path: 'Wiki/test/log.md', old_text: 'A', new_text: 'B' });
+  assert.equal(written.ok, true);
+  assert.deepEqual(reviews.map((r) => r.path), ['Wiki/test/log.md']);
+});
+
 const reverted = (path) => ({ path, how: 'reverted', kept: 0 });
 async function turnWith(manager, sessions, runtime, t, prompt, during = () => {}) {
   const turn = manager.sendMessage(t, prompt, () => {});
