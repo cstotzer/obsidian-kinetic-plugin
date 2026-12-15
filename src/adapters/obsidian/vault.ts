@@ -7,15 +7,43 @@
 // (vault-undo design.md, Decision 3) through fileManager.trashFile.
 
 import { TFile, TFolder, getAllTags, getFrontMatterInfo, normalizePath, parseYaml, prepareFuzzySearch, prepareSimpleSearch, resolveSubpath, type App } from 'obsidian';
-import type { PreparedSearch, VaultEntryType, VaultFrontmatter, VaultPort } from '../../core/ports/vault';
+import type { MoveOutcome, MovedLinks, PreparedSearch, RewrittenNote, VaultEntryType, VaultFrontmatter, VaultPort } from '../../core/ports/vault';
+import { linkChanges, linkPathOf, linksOf } from '../../core/vault-tools/link-rewrites';
 
 const isNote = (file: TFile) => file.extension.toLowerCase() === 'md';
 
 /** Obsidian's error for a path that exists (create, createFolder). */
 const isAlreadyExists = (error: unknown) => error instanceof Error && /already exists/i.test(error.message);
 
+/** How many notes with broken links are read to tell updated links from kept ones (design.md D6). */
+const BROKEN_READ_MAX = 20;
+
+/** A note's links as they opened files, read before the rename (design.md D4). */
+interface LinkSnapshot {
+  file: TFile;
+  /** False when the note could not be read before the rename. */
+  readable: boolean;
+  text: string;
+  /** The file each link opened, in the order of the text; null for a link that opens nothing here. */
+  targets: (TFile | null)[];
+}
+
+/** One reference to the moved note in another note, from Obsidian's cache. */
+interface Reference {
+  source: TFile;
+  linkpath: string;
+  original: string;
+}
+
 export class ObsidianVault implements VaultPort {
-  constructor(private readonly app: Pick<App, 'vault' | 'metadataCache' | 'fileManager'>) {}
+  /** The end of the last move this port started: its moves run one after another. */
+  private moveTail: Promise<unknown> = Promise.resolve();
+
+  constructor(
+    private readonly app: Pick<App, 'vault' | 'metadataCache' | 'fileManager'>,
+    /** How long a rename that resolved before the note moved waits for the vault's event. */
+    private readonly earlyReturnWaitMs = 10_000,
+  ) {}
 
   /** Read when used, so the port can exist before the vault is ready. */
   get configDir(): string {
@@ -192,5 +220,200 @@ export class ObsidianVault implements VaultPort {
       if (entry.path.toLowerCase() === lower) return entry.path;
     }
     return null;
+  }
+
+  moveNote(from: string, to: string, options: { onMoved: () => void; reviewed: () => readonly string[] }): Promise<MoveOutcome> {
+    const run = this.moveTail.then(() => this.moveOne(from, to, options));
+    this.moveTail = run.then(() => undefined, () => undefined);
+    return run;
+  }
+
+  private async moveOne(from: string, to: string, options: { onMoved: () => void; reviewed: () => readonly string[] }): Promise<MoveOutcome> {
+    const { vault, fileManager } = this.app;
+    const file = vault.getAbstractFileByPath(from);
+    if (!(file instanceof TFile) || !isNote(file)) return { type: 'missing' };
+    const other = this.findIgnoringCase(to);
+    // A case-only rename finds the note itself; anything else at the new place is a conflict.
+    if (vault.getAbstractFileByPath(to) || (other !== null && other !== from)) return { type: 'exists' };
+    if (to === from) return { type: 'exists' };
+    const parts = to.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const folder = parts.slice(0, i).join('/');
+      if (vault.getAbstractFileByPath(folder)) continue;
+      try {
+        await vault.createFolder(folder);
+      } catch (error) {
+        if (!isAlreadyExists(error)) throw error;
+      }
+    }
+    const references = this.referencesTo(file);
+    const snapshots = await this.snapshot(file, options.reviewed());
+    let moved = false;
+    let notify!: () => void;
+    const arrived = new Promise<void>((resolve) => { notify = resolve; });
+    const ref = vault.on('rename', (renamed) => {
+      if (renamed !== file || moved) return;
+      moved = true;
+      try {
+        options.onMoved();
+      } finally {
+        notify();
+      }
+    });
+    let error: unknown;
+    let failed = false;
+    try {
+      try {
+        await fileManager.renameFile(file, to);
+      } catch (caught) {
+        failed = true;
+        error = caught;
+      }
+      if (file.path !== to) {
+        if (failed) throw error;
+        // renameFile resolved before the note moved (design.md D5): wait for the event, then give up.
+        await Promise.race([arrived, new Promise<void>((resolve) => setTimeout(resolve, this.earlyReturnWaitMs))]);
+        if (file.path !== to) throw new Error(`Obsidian did not move the note to ${to}`);
+        failed = true;
+        error = new Error('renameFile resolved before the note moved');
+      }
+    } finally {
+      vault.offref(ref);
+    }
+    if (!moved) {
+      // The event did not arrive but the note is there: the move still counts, once.
+      moved = true;
+      options.onMoved();
+    }
+    const { rewritten, unclear } = await this.compare(snapshots);
+    let links: MovedLinks;
+    try {
+      links = failed ? { state: 'unknown' } : await this.linkState(file, references);
+    } catch {
+      links = { state: 'unknown' };
+    }
+    return failed ? { type: 'moved', links: { state: 'unknown' }, rewritten, unclear, error } : { type: 'moved', links, rewritten, unclear };
+  }
+
+  /** The references to `file` in other notes, from the metadata cache (the links, embeds and frontmatter links that resolve to it). */
+  private referencesTo(file: TFile): Reference[] {
+    const { vault, metadataCache } = this.app;
+    const references: Reference[] = [];
+    const resolved = metadataCache.resolvedLinks ?? {};
+    for (const source of Object.keys(resolved)) {
+      if (source === file.path || !resolved[source]?.[file.path]) continue;
+      const sourceFile = vault.getAbstractFileByPath(source);
+      if (!(sourceFile instanceof TFile)) continue;
+      const cache = metadataCache.getFileCache(sourceFile);
+      const cached = [...(cache?.links ?? []), ...(cache?.embeds ?? []), ...(cache?.frontmatterLinks ?? [])];
+      let any = false;
+      for (const link of cached) {
+        const linkpath = link.link.split('#')[0];
+        if (metadataCache.getFirstLinkpathDest(linkpath, source) === file) {
+          references.push({ source: sourceFile, linkpath, original: link.original });
+          any = true;
+        }
+      }
+      // A note the cache lists but whose references it cannot name still counts as linking.
+      if (!any) references.push({ source: sourceFile, linkpath: '', original: '' });
+    }
+    return references;
+  }
+
+  /** The links of the moved note and the reviewed notes, and what each opens, read from disk (design.md D4). */
+  private async snapshot(moved: TFile, reviewed: readonly string[]): Promise<LinkSnapshot[]> {
+    const { vault, metadataCache } = this.app;
+    const files = new Set<TFile>([moved]);
+    for (const path of reviewed) {
+      const file = vault.getAbstractFileByPath(path);
+      if (file instanceof TFile && isNote(file)) files.add(file);
+    }
+    const snapshots: LinkSnapshot[] = [];
+    for (const file of files) {
+      try {
+        const text = await vault.read(file);
+        const targets = linksOf(text).map((link) => {
+          const linkpath = linkPathOf(link);
+          return linkpath === null || linkpath === '' ? null : metadataCache.getFirstLinkpathDest(linkpath, file.path);
+        });
+        snapshots.push({ file, readable: true, text, targets });
+      } catch {
+        // Not readable now: it is counted as unclear after the rename.
+        snapshots.push({ file, readable: false, text: '', targets: [] });
+      }
+    }
+    return snapshots;
+  }
+
+  /** The notes of `snapshots` in which Obsidian changed only links, and how many it could not tell (design.md D4). */
+  private async compare(snapshots: readonly LinkSnapshot[]): Promise<{ rewritten: RewrittenNote[]; unclear: number }> {
+    const { vault, metadataCache } = this.app;
+    const rewritten: RewrittenNote[] = [];
+    let unclear = 0;
+    for (const snap of snapshots) {
+      let text: string;
+      try {
+        text = await vault.read(snap.file);
+      } catch {
+        unclear++;
+        continue;
+      }
+      if (!snap.readable) {
+        unclear++;
+        continue;
+      }
+      if (text === snap.text) continue;
+      const changes = linkChanges(snap.text, text);
+      if (changes === null) {
+        unclear++;
+        continue;
+      }
+      // Each new link must open what the old one opened.
+      const before = linksOf(snap.text);
+      const after = linksOf(text);
+      const sound = after.every((link, i) => {
+        if (link === before[i]) return true;
+        const linkpath = linkPathOf(link);
+        const opened = linkpath === null || linkpath === '' ? null : metadataCache.getFirstLinkpathDest(linkpath, snap.file.path);
+        return opened === snap.targets[i];
+      });
+      if (!sound) {
+        unclear++;
+        continue;
+      }
+      if (changes.length > 0) rewritten.push({ path: snap.file.path, changes });
+    }
+    return { rewritten, unclear };
+  }
+
+  /** What became of the links to the moved note (design.md D6). */
+  private async linkState(file: TFile, references: readonly Reference[]): Promise<MovedLinks> {
+    const { vault, metadataCache } = this.app;
+    const sources = [...new Set(references.map((r) => r.source))];
+    if (sources.length === 0) return { state: 'none' };
+    const broken = new Map<TFile, Reference[]>();
+    for (const reference of references) {
+      const dest = reference.linkpath === '' ? null : metadataCache.getFirstLinkpathDest(reference.linkpath, reference.source.path);
+      if (reference.linkpath !== '' && dest === file) continue;
+      broken.set(reference.source, [...(broken.get(reference.source) ?? []), reference]);
+    }
+    if (broken.size === 0) return { state: 'intact', notes: sources.length };
+    const notes = broken.size;
+    const read = [...broken].slice(0, BROKEN_READ_MAX);
+    let updated = 0;
+    let kept = 0;
+    for (const [source, refs] of read) {
+      let text: string;
+      try {
+        text = await vault.read(source);
+      } catch {
+        return { state: 'unknown' };
+      }
+      const still = refs.filter((r) => r.original !== '').some((r) => text.includes(r.original));
+      if (still) kept++;
+      else updated++;
+    }
+    if (updated > 0 && kept > 0) return { state: 'unknown' };
+    return { state: kept > 0 ? 'kept' : 'updated', notes };
   }
 }
