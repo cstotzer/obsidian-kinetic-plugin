@@ -134,7 +134,7 @@ test('each allowed form stays as written', () => {
 });
 
 test('a tag with an attribute, an unknown tag and a lone closing tag do not stay', () => {
-  for (const text of ['<b onclick="x()">', '<b class=x>', '<img src=x>', '<iframe>', '<div>', '<a href=x>', '<script>', '</b>', '</b></b>', '</br>', '<br></br>', '<b/>', '< b>', '<b\n>']) {
+  for (const text of ['<b onclick="x()">', '<b class=x>', '<img src=x>', '<iframe>', '<div>', '<a href=x>', '<script>', '</b>', '</b></b>', '</br>', '<br></br>', '<b/>', '<b\n>']) {
     const masked = maskMarkdown(text);
     assert.ok(masked.html > 0, text);
     assert.ok(!masked.text.includes('<') || masked.text !== text, text);
@@ -217,6 +217,12 @@ test('too many private-use characters in the text makes masking throw, so the gu
   let all = '';
   for (let code = 0xe000; code <= 0xf8ff; code++) all += String.fromCharCode(code);
   assert.throws(() => maskMarkdown(all));
+});
+
+test('only HTML-like `<` is counted: a comparison is masked but is not HTML', () => {
+  const masked = maskMarkdown('a < b, c<d and <img src=x>');
+  assert.equal(masked.html, 2);
+  assert.ok(!masked.text.includes('<'));
 });
 
 test('findUnmasked sees what the masking missed', () => {

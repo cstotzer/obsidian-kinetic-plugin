@@ -801,6 +801,35 @@ test('baseline (note-link-replies): without a resolver a reply\'s text item reac
   assert.deepEqual(renders, [md]);
 });
 
+test('baseline (safe-reply-rendering): a reply with an image link, HTML and code reaches renderMarkdown as written, streaming and final', async () => {
+  const { ctx, renders, timers } = context();
+  const md = '![chart](https://example.com/c.png)\n\n<b onclick="x()">bold</b> and `<img src=x>`\n\n```js\nlet a = 1;\n```';
+  const container = new FakeElement();
+  const view = new TranscriptView(container, ctx);
+  view.render([text('a', md, true)]);
+  timers.advance(OPEN_BLOCK_MS);
+  await flush();
+  assert.ok(renders.length > 0 && renders.every((piece) => md.includes(piece.trimEnd().replace(/\n```$/, ''))), 'every streamed piece is a piece of the text');
+  renders.length = 0;
+  view.render([text('a', md, false)]);
+  await flush();
+  assert.deepEqual(renders, [md]);
+});
+
+test('baseline (safe-reply-rendering): a diff in tool output reaches renderMarkdown as a diff fence, and shows as plain text when the renderer rejects', async () => {
+  const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new <img src=x>';
+  const { ctx, entries } = context({ renderMarkdown: async () => { throw new Error('renderer gone'); } });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([tool('d', { output: diff })]);
+  rows(container)[0].click();
+  await flush();
+  const pre = container.find('kinetic-transcript-code');
+  assert.ok(pre, 'the plain-text fallback');
+  assert.equal(pre.textContent, diff);
+  assert.equal(container.find('kinetic-transcript-diff').find('kinetic-transcript-code'), pre);
+  assert.equal(entries.filter((e) => e.level === 'warn' && /diff/i.test(e.text)).length, 0, 'baseline: the diff fallback logs nothing today');
+});
+
 test('baseline (note-link-replies): without a resolver expanded reasoning and a todo title show a path as plain text', () => {
   const { ctx } = context({ verbose: true });
   const container = new FakeElement();

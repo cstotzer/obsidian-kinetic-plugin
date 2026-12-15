@@ -384,6 +384,16 @@ test('baseline (note-link-replies): without a resolver Copy and Insert pass a re
   assert.deepEqual(calls.insert, ['see Projects/Plan.md and `Projects/Plan.md`']);
 });
 
+test('baseline (safe-reply-rendering): Copy and Insert pass a reply with an image link, HTML and a code block as written', () => {
+  const content = '![chart](https://example.com/c.png)\n\n<b onclick="x()">bold</b>\n\n```html\n<img src="x">\n```';
+  const { el, calls } = view(reply({ content }));
+  const [copy, insert] = el.findAll('kinetic-message-action-btn');
+  copy.click();
+  insert.click();
+  assert.deepEqual(calls.copy, [content]);
+  assert.deepEqual(calls.insert, [content]);
+});
+
 // ── Copy and Insert give the reply's paths as links (note-link-replies 3.3) ───
 
 function withNotes(message, notes = fakeNotes(['Tools/File Formats/Pipapo.md', 'Projects/Plan.md'])) {

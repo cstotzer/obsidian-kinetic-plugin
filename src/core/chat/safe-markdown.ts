@@ -39,7 +39,7 @@ export interface MaskResult {
   /** How many `![` were masked, and how many of them were `![[` (embeds). */
   images: number;
   embeds: number;
-  /** How many `<` were masked (HTML that shows as text). */
+  /** How many `<` that looked like HTML were masked (HTML that shows as text); `a < b` is not counted. */
   html: number;
 }
 
@@ -76,6 +76,9 @@ function matchAt(re: RegExp, text: string, index: number): RegExpExecArray | nul
   return re.exec(text);
 }
 
+/** Whether a `<` followed by `next` looks like HTML (a tag, a closing tag, a comment), not a comparison; only these are counted. */
+const startsTag = (next: string | undefined): boolean => next !== undefined && /[a-z/!?]/i.test(next);
+
 /**
  * Masks `text` (D2). Throws only when no free marks exist; the guard then shows plain text.
  */
@@ -96,7 +99,7 @@ export function maskMarkdown(text: string): MaskResult {
         if (body[k + 2] === '[') embeds++;
       } else if (body[k] === '<') {
         inside += marks.lt;
-        html++;
+        if (startsTag(body[k + 1])) html++;
       } else if (spaces && body[k] === ' ') inside += marks.space;
       else if ((body[k] === 'd' || body[k] === 'D') && body.slice(k, k + 11).toLowerCase() === 'data:image/') {
         inside += `${body.slice(k, k + 4)}${marks.colon}${body.slice(k + 5, k + 11)}`;
@@ -139,7 +142,7 @@ export function maskMarkdown(text: string): MaskResult {
         continue;
       }
       out += marks.lt;
-      html++;
+      if (startsTag(text[i + 1])) html++;
       i++;
       continue;
     }
