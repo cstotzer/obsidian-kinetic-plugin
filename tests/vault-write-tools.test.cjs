@@ -1046,3 +1046,37 @@ test('create: a write that throws is still a failure, logged at error', async ()
   assert.equal(result.reason, 'write failed');
   assert.match(t.logText(), /error Writing VT\/Fine\.md failed/);
 });
+
+// ── vault-move-note 2.2: the queue for two places (design.md D7) ──
+
+test('NoteWriteQueue with several keys: waits on all of them, order kept on both, other notes do not wait', async () => {
+  const queue = new NoteWriteQueue();
+  const order = [];
+  const step = (name, ms) => () => new Promise((resolve) => setTimeout(() => { order.push(name); resolve(name); }, ms));
+  const results = await Promise.all([
+    queue.run('A.md', step('a', 20)),
+    queue.run('B.md', step('b', 5)),
+    queue.run(['A.md', 'C.md'], step('move AC', 1)),
+    queue.run('C.md', step('c after move', 1)),
+    queue.run('D.md', step('d', 1)),
+  ]);
+  assert.deepEqual(results, ['a', 'b', 'move AC', 'c after move', 'd']);
+  assert.deepEqual(order, ['d', 'b', 'a', 'move AC', 'c after move']);
+});
+
+test('NoteWriteQueue: opposite moves started together both end, in the order they started', async () => {
+  const queue = new NoteWriteQueue();
+  const order = [];
+  const run = (keys, name) => queue.run(keys, async () => { order.push(name); });
+  await Promise.all([run(['A/Plan.md', 'B/Plan.md'], 'first'), run(['B/Plan.md', 'A/Plan.md'], 'second')]);
+  assert.deepEqual(order, ['first', 'second']);
+});
+
+test('NoteWriteQueue: two spellings of one key count once (a case-only rename), a failing step does not stop the chain, no key is left behind', async () => {
+  const queue = new NoteWriteQueue();
+  await assert.rejects(queue.run(['VT/Plan.md', 'vt/plan.md'], async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(await queue.run(['VT/Plan.md', 'vt/plan.md'], async () => 'next'), 'next');
+  assert.equal(await queue.run(['X.md', 'Y.md'], async () => 'xy'), 'xy');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(queue.size, 0);
+});

@@ -13,16 +13,22 @@ export class NoteWriteQueue {
    * the vault-relative path, lowercased, so two spellings of one note on a
    * case-insensitive file system share a chain. A step that fails rejects only
    * its own call; the chain goes on. Writes to different notes do not wait.
+   * Given several paths (a move: the note and its new place), the step waits for
+   * the chains of all of them and joins all of them in the same synchronous
+   * step, so any two calls are in the same order on every key they share and a
+   * circle of waiting calls cannot form (vault-move-note, design.md D7).
    */
-  run<T>(path: string, step: () => Promise<T>): Promise<T> {
-    const key = path.toLowerCase();
-    const before = this.tails.get(key) ?? Promise.resolve();
+  run<T>(path: string | readonly string[], step: () => Promise<T>): Promise<T> {
+    const keys = [...new Set((typeof path === 'string' ? [path] : path).map((p) => p.toLowerCase()))];
+    const before = Promise.all(keys.map((key) => this.tails.get(key) ?? Promise.resolve()));
     const result = before.then(step);
     const tail = result.then(() => undefined, () => undefined);
-    this.tails.set(key, tail);
-    void tail.then(() => {
-      if (this.tails.get(key) === tail) this.tails.delete(key);
-    });
+    for (const key of keys) {
+      this.tails.set(key, tail);
+      void tail.then(() => {
+        if (this.tails.get(key) === tail) this.tails.delete(key);
+      });
+    }
     return result;
   }
 
