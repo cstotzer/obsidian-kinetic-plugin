@@ -17,7 +17,8 @@ Decisions: session policy ([ADR 0009](../adr/0009-deny-tools-and-own-working-dir
       - `deny` for a tool the plugin does not know and, while a note agent with a tool list is selected, for a tool outside that list
       - no opinion on the other known tools.
   - Known tools are decided in core (`KnownTools`, one per chat session, [ADR 0041](../adr/0041-chat-denies-tools-the-plugin-does-not-know.md)): the filter's `builtin:` names, the session's plugin tools, and tools the session's tool list shows with an MCP server.
-  - The list (`rpc.tools.getCurrentMetadata()`) is read only for other names, cached, and read once more on a miss; unreadable, it makes nothing known.
+  - The list (`rpc.tools.getCurrentMetadata()`) is read only for other names, cached, and read once more on a miss.
+  - When the list can't be read, MCP tools are denied as unknown; the other known tools keep working.
   - A denied call, also of a sub-agent, shows no card, tells the agent the tool is not available, and ends as failed.
   - Action and inline-edit sessions get `availableTools: []` and no hook.
   - The filter is logged at debug when a session is created.
@@ -33,7 +34,7 @@ Decisions: session policy ([ADR 0009](../adr/0009-deny-tools-and-own-working-dir
 - **Plugin writes run without a card** ([ADR 0037](../adr/0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md), superseding parts of [ADR 0021](../adr/0021-tool-permission-policy-filter-and-approval-card.md) and [ADR 0022](../adr/0022-plugin-tools-and-writes-against-an-approved-plan.md)):
   - a plugin tool with a rule, read or write, is allowed by rule in a chat session (`policy.ts`; an action session still denies everything).
   - Write tools keep the permission request, so the broker's info line "allowed by rule" is the audit line for every write.
-  - The write tools' handlers check "Agents can change notes", "Allowed folders" and the arguments on every call, and write on the note's current text; a call that cannot be done ends as a refusal that starts "Not a user decision: the plugin refused this call because" (`REFUSAL_PREFIX`).
+  - The write tools' handlers check "Agents can change notes", the folder scopes ([ADR 0045](../adr/0045-writes-have-their-own-folder-scope-inside-the-read-scope.md), [ADR 0046](../adr/0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md)) and the arguments on every call, and write on the note's current text; a call that cannot be done ends as a refusal that starts "Not a user decision: the plugin refused this call because" (`REFUSAL_PREFIX`).
   - The broker keeps no plan: there is no `prepare`, no `PermissionAsk.preview` and no diff on the card.
   - The broker's debug "Arguments" line logs `[plugin tool: not logged]` for any tool with a plugin rule, and a sub-agent start's prompt and description as lengths (`core/diagnostics/subagent-log.ts`, shared with `chat-session`).
 - **Session approvals in core:**

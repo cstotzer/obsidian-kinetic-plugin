@@ -28,6 +28,7 @@ Files: `tests-integration/tool-permissions.test.cjs` and `tests-integration/unkn
 - [ ] **New CLI tools** ([ADR 0041](adr/0041-chat-denies-tools-the-plugin-does-not-know.md)): a new tool can pass the allowlist's `mcp:*`, as `lexical_code_search` did in 1.0.122. The pre-tool hook denies the next such tool because the plugin does not know it. `CHAT_EXCLUDED_TOOLS` keeps `lexical_code_search` because excluding it brings back the GitHub server's `search_code`.
 - [ ] **Unknown tools:** re-run `unknown-tools-probe.test.cjs` and the case "a tool the plugin does not know is denied" in `tool-permissions.test.cjs`, which also fails on any other case that logs an unknown-tool warning. The hook reads the experimental `rpc.tools.getCurrentMetadata()`; a renamed `name` or `mcpServerName` field denies every MCP tool.
 - [ ] **Managed ask rule** `CHAT_MANAGED_ASK_RULES` (`Mcp(*)`): the cases "a session with the managed ask rules is created", the GitHub read cases, "a user server's tool asks once" and the two sub-agent GitHub read cases in `tool-permissions.test.cjs`. A CLI that rejects the rule breaks every chat session; one that stops honouring it lets the built-in GitHub server's reads run without a card.
+- [ ] **Slow approval:** with `COPILOT_IT_SLOW=1`, the case "a url request waiting 6 minutes gets no CLI event and is accepted late" in `tool-permissions.test.cjs`.
 
 ### Agents
 
@@ -53,6 +54,9 @@ File: `tests-integration/vault-skills.test.cjs` (vault-skills, [ADR 0047](adr/00
 
 ### Sessions and turns
 
+- [ ] **End of a turn:** `tests-integration/turn-lifecycle.test.cjs`. A turn ends with `session.idle`, and `session.abort()` is confirmed by `session.idle` within 10 s, with the session usable afterwards.
+- [ ] **Transcript events** ([ADR 0019](adr/0019-chat-transcript-as-a-timeline-of-typed-items.md)): `tests-integration/turn-events.test.cjs`. A denied call starts before its permission request and ends with code `denied`, `session.todos_changed` fires and the todo read returns rows, and without a user-input handler no question is asked.
+- [ ] **Log level** ([ADR 0008](adr/0008-log-location-rotation-and-cli-level.md)): `tests-integration/cli-log-level.test.cjs`. The CLI starts with each mapped log level, connects and lists models.
 - [ ] **Resume** ([ADR 0026](adr/0026-a-conversation-resumes-its-last-copilot-session.md)): `tests-integration/session-resume.test.cjs`. A CLI that stops resuming sessions, or rejects a changed model on resume, sends every continued conversation into the "earlier turns" fallback.
 - [ ] **Rewind** ([ADR 0028](adr/0028-editing-a-message-rewinds-the-conversations-copilot-session-in-place.md)): `tests-integration/session-rewind.test.cjs`. Edit relies on the experimental `history.rewind`, on the `user.message` event id matching `history.listRewindPoints()`, and on `session-busy` while a turn runs. A CLI that changes them makes every edit fail with a notice.
 - [ ] **Delete** ([ADR 0027](adr/0027-a-deleted-conversations-sessions-are-deleted-now-or-at-the-next-start.md)): `tests-integration/session-delete.test.cjs`. The SDK adapter reads the CLI's "Session file not found" as an already deleted session.

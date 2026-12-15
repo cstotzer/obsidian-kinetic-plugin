@@ -46,7 +46,6 @@ How notes are named, linked and picked, in the chat and towards the agent. Sever
 - `noteLookupOf(resolver)` makes the converter's `NoteLookup` from the chat's resolver (`notePath` = `notePathOf`, `resolveLink` = `resolveNote` for notes only, `identity`)
 - `appendPlainWithNoteLinks(el, text, ctx, id)` shows plain text (reasoning, todo items) with the vault paths of notes as the same element (a missing note unresolved; without a resolver, or when converting fails with one warn, the text as is).
 - `showNoteNotice(parts, deps)` shows a review notice (`NoticePart[]` from core's `review-notices.ts`) with each note as such a link, with its own click listener (a notice is outside the chat view): it checks at click time and never creates a note.
-- A write card's header says where a new note goes ("new note in <folder>" as text, or "at the vault root").
 - A tool row shows a path to a note that does not exist yet as the unresolved link (`missingNote`, from the row's own path argument); a create given a link whose note does not exist shows its note part as text, and links once the note exists.
 - No approval card names a note (plugin tools open no card, ADR 0037); `readSavedItems` drops the removed note field of conversations saved earlier.
 - The tool row's summary and the chips, restore chip, labels and queued selection use the same element.

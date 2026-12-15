@@ -5,7 +5,7 @@ The plugin data file, the settings store and the settings tab. What it does: [sp
 ## Key patterns
 
 - **Settings and the plugin data file:** `SettingsStore` (`src/core/settings/store.ts`) is the only path to `data.json`, and holds one copy of the data for the plugin, the settings tab and every chat view.
-  - **Layout:** the data is split into sections, each owning top-level keys. Plugin options sit at the top level, chat history under `chatSettings`, and the file holds `settingsVersion`.
+  - **Layout:** the data is split into sections, each owning top-level keys. Plugin options sit at the top level, the chat options under `chatSettings`, and the file holds `settingsVersion`. Conversations are stored outside `data.json` since version 5 ([ADR 0025](../adr/0025-conversations-are-stored-outside-the-plugin-data-file.md), [conversation-history.md](conversation-history.md)).
   - **Saving:** readers change `store.get(section)` in place and call `store.save(section)`. Listeners get a `SettingsChanged` event at once. The write runs after earlier writes: it reads the file again, migrates it, sets that section's keys and the version, and keeps every other key.
   - **Read-only:** with data from a newer version, or data that cannot be read, nothing is written in that session and the plugin shows a notice (ADRs 0012, 0013).
   - **Settings version 2:** `defaultChatModel` moved from the chat data to the plugin options; the `1 → 2` step keeps its value.

@@ -7,7 +7,8 @@ Sub-agents, instruction notes, agent notes and skill notes, and the Kinetic fold
 - **Plugin sub-agents** ([ADR 0024](../adr/0024-agents-skills-and-instructions-reach-the-cli-as-data.md)):
   - `SessionOptions.agents` (core `AgentDefinition`s: name, display name, description, prompt, an explicit tool list) and `SessionOptions.hiddenBuiltinAgents`.
   - `ChatSessionManager` asks its `agents` provider (`plugin.vaultTools.agents()`: the Notes Explorer in every chat session) per new chat session and always hides `CHAT_HIDDEN_BUILTIN_AGENTS` (`explore`, which has no tool the chat filter offers).
-  - The SDK adapter maps them to `agents.definitions` (`infer: true`, no `model`: the chat's model) and `agents.excludedBuiltinAgents` for chat sessions only, each left out when empty.
+  - The SDK adapter maps them to `agents.definitions` and `agents.excludedBuiltinAgents` for chat sessions only, each left out when empty.
+  - `infer` is `true` unless the agent sets it, and `model` is passed only when the agent has one ([ADR 0044](../adr/0044-a-conversation-has-one-selected-agent-switching-restarts-its-session.md)). The Notes Explorer sets neither, so it runs on the chat's model.
   - The session's tool filter also limits a sub-agent's tool list (the CLI enforces it; `tests-integration/tool-permissions.test.cjs` re-checks it).
   - "Session created" logs the agent names and hidden built-ins at debug, never prompts.
 

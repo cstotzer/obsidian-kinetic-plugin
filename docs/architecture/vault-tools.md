@@ -44,7 +44,7 @@ Modules:
     - declining an earlier reply keeps later replies' text and rebases their stored parts
     - `editedNotes` finds the notes the user changed where the declined parts changed them, by replaying the agent's own text, and `overwrite` takes those lines back
     - `bind(toolCallId, conversationId, turn)`, `add`, `accept`/`acceptAll`
-    - `decline`/`declineAll` (an edited note is reverted part by part, newest first, inside one `VaultPort.transform`, so the user's edits stay; a created note goes to the trash only while the user did not edit it; independent of the scope and of "Agents can change notes")
+    - `decline`/`declineAll` (an edited note is reverted part by part, newest first, inside one `VaultPort.transform`, so the user's edits stay; a created note goes to the trash only while the user did not edit it; with "Overwrite my edits" the agent's changes go back also over the user's lines, and an edited created note goes to the trash too; independent of the scope and of "Agents can change notes")
     - `renamed`/`deleted` from the vault events
     - `firstChange`, `subscribe`, and `openCount`, which it writes to the `ReviewCountStore` when it changes
   - `three-way.ts` (pure, on `node-diff3`: `revertWrite` by line with the F1 split of a conflict region, `changeCount`, `firstChangeLine`)
