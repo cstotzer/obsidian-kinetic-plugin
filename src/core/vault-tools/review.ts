@@ -11,12 +11,13 @@
 import type { Log } from '../diagnostics/logger';
 import { Emitter } from '../events/emitter';
 import type { ReviewCountStore } from '../ports/review-count';
-import type { VaultPort } from '../ports/vault';
+import type { RewrittenNote, VaultPort } from '../ports/vault';
 import type { MoveEntry, UndoEntry } from './journal';
 import type { WriteToolName } from './plan';
 import { highlightLines, NO_HIGHLIGHTS, type Highlights } from './highlights';
 import { changeCount, firstChangeLine, mergeAgentWrite, revertWrite } from './three-way';
 import { planMoveBack } from './moves';
+import { replaceLinks } from './link-rewrites';
 
 /** How many tool call → conversation bindings are kept; the oldest is dropped beyond. */
 export const REVIEW_BINDINGS_CAP = 1_000;
@@ -31,11 +32,12 @@ export interface ReviewPart {
   /** The turn's key: the `user-turn` event id, or `local-<n>` before it. */
   readonly turn: string;
   readonly tool: WriteToolName;
-  readonly before: string | null;
-  readonly after: string;
+  /** Mutable only for `relink`: the links Obsidian rewrote follow into the stored texts (design.md D4). */
+  before: string | null;
+  after: string;
   readonly at: number;
   /** How many changes (hunks) the write made. */
-  readonly changes: number;
+  changes: number;
 }
 
 /** A move the agent made (vault-move-note, design.md D1): the note was at `from` and is now at `to`. */
@@ -279,6 +281,62 @@ export class ReviewSet {
   /** The paths with an open review in any conversation (the notes whose links a move compares, design.md D4). */
   reviewedPaths(): string[] {
     return [...new Set([...this.reviews.values()].map((r) => r.path))];
+  }
+
+  /**
+   * Puts the links Obsidian rewrote into the stored texts of the notes' parts, in every conversation and in writes not
+   * yet bound, so the rewrite is not the user's edit (design.md D4 steps 3 and 4). A review with a decline running gets
+   * the step after it, except `own`, whose decline is the caller.
+   */
+  relink(rewritten: readonly RewrittenNote[], unclear: number, own?: Review): void {
+    let followed = 0;
+    for (const note of rewritten) {
+      if (note.changes.length === 0) continue;
+      for (const review of [...this.reviews.values()].filter((r) => r.path === note.path)) {
+        const apply = (): void => {
+          if (this.relinkReview(review, note)) followed++;
+        };
+        const noteKey = key(review.conversationId, review.path);
+        const before = this.tails.get(noteKey);
+        if (review === own || !before) {
+          apply();
+          continue;
+        }
+        const step = before.then(apply, apply);
+        const settled = step.then(() => undefined, () => undefined);
+        this.tails.set(noteKey, settled);
+        void settled.finally(() => {
+          if (this.tails.get(noteKey) === settled) this.tails.delete(noteKey);
+        });
+      }
+      for (const entry of this.unbound.values()) {
+        if (entry.kind === 'text' && entry.path === note.path) {
+          this.unbound.set(entry.id, { ...entry, before: entry.before === null ? null : replaceLinks(entry.before, note.changes), after: replaceLinks(entry.after, note.changes) });
+          followed++;
+        }
+      }
+    }
+    if (followed > 0 || unclear > 0) this.options.log.debug(`Updated links followed in ${followed} reviewed notes, ${unclear} unclear`);
+  }
+
+  /** Rewrites the links in one review's parts; true when its texts changed. A part left without a change is dropped. */
+  private relinkReview(review: Review, note: RewrittenNote): boolean {
+    if (this.reviews.get(key(review.conversationId, review.path)) !== review) return false;
+    let touched = false;
+    for (const part of [...review.parts]) {
+      const before = part.before === null ? null : replaceLinks(part.before, note.changes);
+      const after = replaceLinks(part.after, note.changes);
+      if (before === part.before && after === part.after) continue;
+      touched = true;
+      part.before = before;
+      part.after = after;
+      part.changes = changeCount(before, after);
+      if (before !== null && part.changes === 0) review.parts.splice(review.parts.indexOf(part), 1);
+    }
+    if (!touched) return false;
+    if (review.parts.length === 0 && review.moves.length === 0) this.close(review);
+    else this.changed(review.conversationId);
+    return true;
   }
 
   /** The conversation's open reviews, oldest first. */
@@ -716,6 +774,7 @@ export class ReviewSet {
           return result;
         }
         if (moved.error !== undefined) log.error(`Links of ${target} failed after the move`, moved.error);
+        this.relink(moved.rewritten, moved.unclear, review);
         result.back = { from: path, to: target };
         log.info(`Move declined by ${trigger}: ${path} → ${target}`);
       } catch (error) {

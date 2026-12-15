@@ -385,3 +385,80 @@ test('Decline all: a swap whose places stay taken ends the loop, both moves stay
   assert.equal(reviews.openCount, 2);
   assert.ok(lines('warn').some((l) => l.startsWith('Move back refused by button')));
 });
+
+// ── 3.4: links Obsidian rewrote follow into the stored texts (D4) ──
+
+const OLD = L('# Hub', 'See [[Inbox/Plan]] and ![[Inbox/Plan|plan]]', 'Status: draft', '');
+const NEW = L('# Hub', 'See [[Projects/Plan]] and ![[Projects/Plan|plan]]', 'Status: draft', '');
+const OLD_DONE = L('# Hub', 'See [[Inbox/Plan]] and ![[Inbox/Plan|plan]]', 'Status: final', '');
+const NEW_DONE = L('# Hub', 'See [[Projects/Plan]] and ![[Projects/Plan|plan]]', 'Status: final', '');
+const rewrite = (path = 'Hub.md') => [{ path, changes: [{ from: '[[Inbox/Plan]]', to: '[[Projects/Plan]]' }, { from: '![[Inbox/Plan|plan]]', to: '![[Projects/Plan|plan]]' }] }];
+const partsOf = (reviews, conversation = 'c1', path = 'Hub.md') => reviews.reviews.get(`${conversation}\u0000${path}`).parts.map((p) => [p.before, p.after, p.changes]);
+
+test('relink: the links of the stored texts follow, every part, in every conversation; the change count stays', () => {
+  const { reviews, write } = setup({ notes: { 'Hub.md': NEW_DONE } });
+  write('Hub.md', { before: OLD, after: OLD_DONE, conversation: 'c1' });
+  write('Hub.md', { before: OLD_DONE, after: OLD, conversation: 'c1', turn: 't2' });
+  write('Hub.md', { before: OLD, after: OLD_DONE, conversation: 'c2' });
+  reviews.relink(rewrite(), 0);
+  assert.deepEqual(partsOf(reviews), [[NEW, NEW_DONE, 1], [NEW_DONE, NEW, 1]]);
+  assert.deepEqual(partsOf(reviews, 'c2'), [[NEW, NEW_DONE, 1]]);
+  assert.deepEqual(reviews.list('c1').map((r) => [r.path, r.changes]), [['Hub.md', 2]]);
+});
+
+test('relink: a part whose only change was the links is dropped, and a review left empty closes', () => {
+  const { reviews, write } = setup({ notes: { 'Hub.md': NEW } });
+  write('Hub.md', { before: OLD, after: NEW });
+  assert.equal(reviews.openCount, 1);
+  reviews.relink(rewrite(), 0);
+  assert.equal(reviews.openCount, 0);
+});
+
+test('relink: a write not yet bound is relinked before it attaches', () => {
+  const { reviews } = setup({ notes: { 'Hub.md': NEW_DONE } });
+  reviews.add({ kind: 'text', id: 'w9', tool: 'vault_edit_note', path: 'Hub.md', before: OLD, after: OLD_DONE, at: 5 });
+  reviews.relink(rewrite(), 0);
+  reviews.bind('w9', 'c1', 't1');
+  assert.deepEqual(partsOf(reviews), [[NEW, NEW_DONE, 1]]);
+});
+
+test('relink: a note without a review is left alone, and the debug line has counts only', () => {
+  const { reviews, write, lines } = setup({ notes: { 'Hub.md': NEW_DONE } });
+  write('Hub.md', { before: OLD, after: OLD_DONE });
+  reviews.relink([...rewrite('Other.md')], 0);
+  assert.ok(!lines('debug').some((l) => l.startsWith('Updated links followed')), 'nothing followed, nothing unclear: no line');
+  reviews.relink(rewrite(), 2);
+  assert.ok(lines('debug').includes('Updated links followed in 1 reviewed notes, 2 unclear'));
+  assert.ok(!lines('debug').filter((l) => l.startsWith('Updated links')).some((l) => /Hub|Plan/.test(l)), 'no name or link text');
+});
+
+test('relink: a decline running of the linking note gets the step after it', async () => {
+  const { reviews, write, vault } = setup({ notes: { 'Hub.md': OLD_DONE } });
+  write('Hub.md', { before: OLD, after: OLD_DONE });
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const transform = vault.transform.bind(vault);
+  vault.transform = async (...args) => {
+    await gate;
+    return transform(...args);
+  };
+  const declining = reviews.decline('c1', 'Hub.md', 'button');
+  reviews.relink(rewrite(), 0);
+  // The step is queued: the stored texts are not changed yet.
+  assert.deepEqual(partsOf(reviews), [[OLD, OLD_DONE, 1]]);
+  release();
+  await declining;
+  assert.equal(reviews.openCount, 0);
+});
+
+test('Decline of a moved note: the rewrite of its own relative links follows inside the decline; a linking note\'s review follows too', async () => {
+  const { reviews, move, write, vault } = setup({ notes: { 'Projects/Plan.md': FINAL, 'Hub.md': NEW_DONE } });
+  move('Inbox/Plan.md', 'Projects/Plan.md');
+  write('Hub.md', { before: NEW, after: NEW_DONE });
+  vault.moveResult = () => ({ links: { state: 'updated', notes: 1 }, rewritten: [{ path: 'Hub.md', changes: [{ from: '[[Projects/Plan]]', to: '[[Inbox/Plan]]' }, { from: '![[Projects/Plan|plan]]', to: '![[Inbox/Plan|plan]]' }] }], unclear: 0 });
+  // The reviewed paths are asked for right before the rename.
+  await reviews.decline('c1', 'Projects/Plan.md', 'button');
+  assert.deepEqual(vault.moves, [['Projects/Plan.md', 'Inbox/Plan.md']]);
+  // Hub's stored texts held the links to the new place; the move back rewrote them to the old one.
+  assert.deepEqual(partsOf(reviews), [[OLD, OLD_DONE, 1]]);
+});

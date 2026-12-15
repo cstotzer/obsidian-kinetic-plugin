@@ -313,6 +313,8 @@ async function moveNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal: U
     if (outcome.type === 'missing') return moveNoteMissing(ctx, from, noteLink(from));
     if (outcome.type === 'exists') return moveNoteExists(ctx, from, to, ctx.port.findIgnoringCase(to) ?? to);
     if (outcome.error !== undefined) ctx.log.error(`Links of ${to} failed after the move`, outcome.error);
+    // The links Obsidian rewrote in reviewed notes are not the user's edits (D4).
+    reviews.relink(outcome.rewritten, outcome.unclear);
     return movedResult(ctx, { from, to, links: outcome.links, droppedDisplay, link, started, failed: outcome.error !== undefined });
   });
 }

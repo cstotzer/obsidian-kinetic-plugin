@@ -1246,3 +1246,15 @@ test('move: asks for the reviewed notes right before the rename; no linking note
   assert.ok(moveLines.length >= 2);
   assert.ok(!moveLines.some((e) => e.text.includes('Other/Z') || e.text.includes('[[Plan]]')), moveLines.map((e) => e.text).join('\n'));
 });
+
+test('move: the links Obsidian rewrote are put into the reviewed note\'s stored texts, with a counts-only debug line', async () => {
+  const t = moveSetup();
+  t.tools.reviews.bind('e1', 'c1', 't1');
+  t.vault.setText('Other/Z.md', 'z [[Plan]]');
+  await edit(t, { path: '[[Other/Z]]', old_text: 'z', new_text: 'y' }, 'e1');
+  t.vault.moveResult = { links: { state: 'updated', notes: 1 }, rewritten: [{ path: 'Other/Z.md', changes: [{ from: '[[Plan]]', to: '[[Roadmap]]' }] }], unclear: 0 };
+  await mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Roadmap]]' });
+  const part = t.tools.reviews.reviews.get('c1\u0000Other/Z.md').parts[0];
+  assert.ok(part.before.includes('[[Roadmap]]') && part.after.includes('[[Roadmap]]'), [part.before, part.after].join('|'));
+  assert.ok(t.entries.some((e) => e.level === 'debug' && e.text === 'Updated links followed in 1 reviewed notes, 0 unclear'));
+});
