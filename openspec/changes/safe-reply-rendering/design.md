@@ -1,0 +1,165 @@
+# Design: safe-reply-rendering
+
+## Context
+
+See proposal.md (Why). All Markdown in the chat goes through one port, `RenderContext.renderMarkdown` (`src/ui/chat/context.ts:53`), which the chat view fills with `MarkdownRenderer.render(app, markdown, el, '', view)` (`src/ui/chat/chat-view.ts:324`). It has three callers: `MarkdownStream.render` (`markdown-stream.ts:140`, replies and command blocks), `renderUserMessage` (`user-markdown.ts:12`) and the diff of a tool's output (`renderers/blocks.ts:330`). Each already shows plain text when the port rejects. Reasoning and todo items are built from text nodes (`appendPlainWithNoteLinks`) and never reach the renderer.
+
+### Evidence read in Obsidian's code
+
+Read on 2026-12-15 in Obsidian 1.15.1's `app.js` and `lib/pele.min.js`, not run. Task 1 confirms what matters.
+
+| Fact | Consequence |
+| --- | --- |
+| `render` turns the Markdown into an HTML string, sanitizes it, imports it into the live document, appends it to the target, runs the post processors in order, then loads `.internal-embed` elements | Images must be gone **before** the render; code and embeds can be taken out by the **first** post processor |
+| Post processors are kept sorted by `sortOrder` (a public argument of `registerMarkdownPostProcessor`); Obsidian's own and most plugins' have none, which counts as 0 | A processor with a very low `sortOrder` runs before all others |
+| A plugin's code block processor looks for `code.language-<name>` in the rendered element | No `code` element there, no call |
+| The sanitizer allows `iframe` and unknown schemes; it forbids the `style` element, not the attribute | HTML must not reach it |
+| `![[x]]` and `![](x)` without a scheme become `span.internal-embed`; other images become `img`, and YouTube and tweet addresses an `iframe` afterwards | Without an `img` there is no player |
+| Mermaid is drawn by Obsidian's own library. Its image nodes accept `http` and `https` unless images are turned off, and Obsidian does not turn them off | A diagram can load a remote image: pick 2a's condition is not met |
+
+## Goals / Non-Goals
+
+**Goals:** nothing remote loads and no code in the text runs, for every caller, by construction; the look of ordinary replies stays; one small pure core function with a property that tests can check.
+
+**Non-Goals:** a Markdown parser; a sanitizer; limits on notes shown by Obsidian; new settings.
+
+## Decisions
+
+### Accepted picks (Christoph, 2026-12-15)
+
+Christoph answered "picks ok" (2026-12-15 19:12 UTC, `cmsg_01JFeYtwwdns7gBVg3jASaW5NpWPQxKjzxjtP9aSD7BQ3F`): every pick as recommended in the change's `run.md` (PM repo).
+
+| # | Pick | Accepted |
+| --- | --- | --- |
+| 1a | A remote image or frame is a link that names the host; a click opens the browser | Accepted. An HTML frame shows as text (D3), since all HTML does |
+| 2a | Other plugins' code blocks show as plain, highlighted code; Mermaid draws only if the probe shows it loads nothing remote | Accepted. The code read says it can load, so Mermaid is code (D5) |
+| 3a | A note embed is a link to the note; vault images still show | Accepted |
+| 4a | The user's own messages follow the same rule | Accepted |
+
+Everything below is **Proposed**.
+
+### D1. One guard behind `renderMarkdown` (Proposed; brief question 1)
+
+New `src/ui/chat/safe-render.ts`, the only module that imports `MarkdownRenderer`; an ESLint `no-restricted-imports` entry for `src/ui/**` enforces it. `main.ts` builds one `SafeMarkdown` and registers its post processor; the chat view gets it through `ChatViewHost` and puts it behind `renderMarkdown`. A render runs in four steps:
+
+1. **Mask** (core): the text gets no image and no HTML syntax (D2).
+2. **Render**: the target element goes into a `WeakSet`, then `MarkdownRenderer.render` runs.
+3. **First post processor**: for a target in the set only, it takes code out, settles former images and embeds, and unmasks math (D3 to D5). For every other element in Obsidian it returns at once, so notes are untouched.
+4. **After the render**: check (D6), unmask the text, put the code back.
+
+*Why not the brief's default of cutting code out of the text:* a text scanner must agree with Obsidian's parser about what is code, for fences in lists and quotes, indented code and inline code. Where they differ, code would run. Here Obsidian's parser has already decided, and the first processor takes what it calls `code`.
+
+### D2. Mask, do not recognize (Proposed; brief question 2)
+
+New `src/core/chat/safe-markdown.ts`, pure. `maskMarkdown(text)` replaces single characters by private-use characters that do not occur in the text, one for each meaning, and returns the text with the key to undo it:
+
+- the `!` of every `![`, wikilink embeds included. Obsidian then parses the rest as a link, with its own rules for references, titles and nesting;
+- every `<`, except: a formatting tag of the spec's list written exactly `<name>`, `<name/>` or `</name>` (a closing tag only when an allowed opening tag of that name is open); `<!--` that has a `-->`; an autolink `<http…>`, `<https…>` or `<mailto:…>` without spaces or brackets;
+- in `](<…>)`, the brackets and the spaces, so that a vault path with spaces still parses as an address;
+- the `data:` of `data:image/`, because the sanitizer drops such an address from a link.
+
+**The property that makes it safe, tested over generated input:** the masked text holds no `![`, and no `<` that does not start one of the allowed forms. It holds without knowing what is code, so a wrong guess cannot exist. Code shows correctly because the characters are put back afterwards. The same masking runs on whole text, finished blocks and the streaming open block, so a half-written image is never an image.
+
+`unmask(value, key)` puts the characters back, also in their percent-encoded form in an address. The marks are chosen per render from characters the text does not use.
+
+### D3. Former images and embeds (Proposed)
+
+After masking, an image is a link right after the image mark. The first post processor settles each one by its address, with `classifyAddress(address)` from core:
+
+| Address | Shows |
+| --- | --- |
+| A file Obsidian finds from the vault root (the chat's `NoteResolver`) with an image, audio or video extension | Obsidian's own embed element, with the size from the alt text; Obsidian loads it right after the post processors |
+| A note, or any other vault file (PDF, canvas, base) | A link; a note with its shortest unique label (`noteIdentityLinkEl`) |
+| A wikilink target that does not exist | A link, unresolved as today |
+| `http`, `https` | `a.external-link` "alt (host)" or "Image (host)"; the full address as tooltip; `rel="noopener nofollow"` |
+| `data:image/…` | `img` |
+| Anything else (`file:`, `//host`, `\\host`, unknown schemes) | The text as written; the alt text alone where Obsidian's sanitizer already dropped the address (`javascript:`) |
+
+The host comes from `new URL(address).host`, so a user name before `@` does not count and an international name shows in its encoded form. The alt text is cut at 80 characters, so the host stays in view. An image inside a link stays text in Obsidian's parse; that text becomes the alt text, or "Image (host)".
+
+Text stays masked while the other post processors run, and any `![` or `<` in it that came from an entity (`&#33;[`) is masked too. So a plugin that renders a piece of the chat's text again finds no image or HTML syntax in it. Math is unmasked before Obsidian's math processor needs it.
+
+### D4. Code comes back after all processors (Proposed; brief question 3)
+
+The first post processor takes each `pre` and each inline `code` out and leaves an empty `span.kinetic-code-slot`. When `MarkdownRenderer.render` has resolved, the original elements go back, unmasked. Fenced code is highlighted with Obsidian's public `loadPrism()` and gets a copy button with Obsidian's class `copy-code-button`, since Obsidian's own button is added by a processor that no longer sees the code. If Prism fails to load, the code shows without colours.
+
+### D5. Mermaid, `query` and `base` are code (Proposed)
+
+Pick 2a gives the rule; the code read gives the answer (table above). Checking the source for image nodes would be a block list, which ADR 0051 point 5 excludes. Obsidian's `query` and `base` blocks are live views, so they are code as well. A "Draw diagram" button is a feature idea. If task 1.2 shows that a diagram cannot load anything remote, the plan is wrong here: stop and report (runbook), do not change the behaviour in APPLY.
+
+### D6. Check after the render, and failing closed (Proposed; brief question 4)
+
+- **Check:** before the code goes back, every element below the target with `src`, `srcset`, `poster`, `data`, an SVG `href` or a `url(` in `style` must point into the vault (`Platform.resourcePathPrefix`), to a `data:image/` address or into the document (`#…`). Anything else is removed and logged. It is a second line: it cannot undo a request.
+- **Fail closed:** if masking or the first processor throws, or the target is still in the `WeakSet` after the render (the processor did not run), the target is emptied and the port rejects. The callers then show plain text, as they do today. After a render in which the processor did not run, the guard rejects every later render before it starts, until the plugin reloads.
+
+### D7. Math and callouts stay (Proposed; brief question 5)
+
+Both are drawn by Obsidian as today. Task 1.2 checks that math loads nothing (`\href`, `\style`, `\unicode`, `\require`). If it does, stop and report.
+
+### D8. Port signature (Proposed)
+
+`renderMarkdown(markdown, el, info: { id: string; final: boolean })`. `id` names the item in log lines; `final` is true for a whole text, false for the blocks of a streaming one, so a reply logs once.
+
+### Placement (ADR 0011)
+
+`src/core/chat/safe-markdown.ts` (mask, unmask, classify, label; no imports from outside core), `src/ui/chat/safe-render.ts` (Obsidian and DOM). No new port beyond D8, no adapter, no platform difference except that `\\host` is a network share only on Windows; it is text everywhere.
+
+### ADR
+
+[ADR 0051](../../../docs/adr/0051-text-in-the-chat-is-untrusted-when-it-is-rendered.md), **Proposed**: text in the chat is untrusted when it is rendered. It constrains every later change that renders agent text.
+
+## Open questions for Christoph
+
+1. **ADR 0051**: accept it? Pick: yes.
+2. **Mermaid diagrams show as code** (D5). This follows from pick 2a, but it is the change users will notice most. Pick: yes, code now; a "Draw diagram" button as a later idea.
+3. **Wording of the link**: "Sales chart (cdn.example.com)" and "Image (cdn.example.com)". Pick: as written.
+
+D1 to D4 and D6 to D8 are technical and need no answer from him.
+
+## Libraries considered
+
+| Option | Reference images, nested HTML, incomplete text | Bundle | Verdict |
+| --- | --- | --- | --- |
+| A Markdown parser (`micromark`, `mdast-util-from-markdown`, `markdown-it`) | Handles all three by its own rules, which differ from Obsidian's (wikilinks, `$` math, callouts, `%%`); each difference is a possible leak | Tens of kilobytes or more (estimate, not measured) | Rejected, as in ADR 0033 |
+| DOMPurify | Cleans HTML, not Markdown; runs no earlier than Obsidian's own. Obsidian's copy is not a public API | Own copy needed | Rejected |
+| Extending the scanners in `note-paths.ts` and `markdown-blocks.ts` | Would need all three added | None | Rejected: must agree with Obsidian's parser (D1) |
+| Masking (D2), with Obsidian's parser doing the parsing | All three, by Obsidian's own rules | About 100 lines | **Pick** |
+| Prism for highlighting | - | None: Obsidian's public `loadPrism()` | **Pick** |
+
+## Log points
+
+Source `chat-session`. Never an address, a host, alt text or any of the text. The error object of a failure is passed as a detail, as today.
+
+| Level | When | Line |
+| --- | --- | --- |
+| debug | A final render held something that was not loaded | "Content not loaded in the chat" with `id` and counts: `images`, `embeds`, `html` |
+| warn | The check after a render removed something, once per message | "Content that points outside was removed after the render" with `id` and the count |
+| warn | The guard failed | The callers' existing lines: "Markdown could not be rendered, showing plain text" and "User message could not be rendered as Markdown, showing plain text"; new for a diff: "Diff could not be rendered, showing plain text", with the item's id |
+
+## Evidence table
+
+| Requirement | Code today | Tests |
+| --- | --- | --- |
+| The reply streams into the chat | `src/ui/chat/markdown-stream.ts:41`, `:80`, `:107` | `tests/transcript-view.test.cjs:260`, `:275`, `:290` |
+| A part of the transcript that fails to render… | `src/ui/chat/markdown-stream.ts:138` | `tests/transcript-view.test.cjs:304`; `tests/message-view.test.cjs:494` |
+| Links to notes in the chat behave as in Obsidian | `src/ui/chat/note-links.ts:165`, `src/ui/chat/chat-view.ts:582` | `tests/note-links-dom.test.cjs:30` to `:82`; embeds only in the live renderer (task 1.3 adds what is missing) |
+| The user's message is rendered as Markdown | `src/ui/chat/user-markdown.ts:10` | `tests/user-markdown.test.cjs:44`, `:62`; `tests/message-view.test.cjs:167`, `:173` |
+| Vault paths in a reply show as note links | `src/ui/chat/renderers/simple.ts:24` | `tests/transcript-view.test.cjs:831` to `:887` |
+| Copy and Insert use only the reply's own text | `src/core/chat/transcript/reply-text.ts` | `tests/message-view.test.cjs:396`, `:408`, `:424` |
+| A command's result shows as a block… | `src/ui/chat/renderers/command-block.ts:29` | `tests/message-view.test.cjs:469`, `:494` |
+| A diff in tool output | `src/ui/chat/renderers/blocks.ts:324` | `tests/transcript-view.test.cjs:124` |
+| New: nothing loads; images as links; code; HTML; plain text; log | none | tasks 2.1 to 3.5, each with tests; live in 4.2 and 4.3 |
+
+## Risks / Trade-offs
+
+- **Obsidian changes the order or the timing of post processors** → every render checks that the guard ran, and plain text follows if not (D6). AGENTS.md gets the re-check after an Obsidian update; PR 33 (the `obsidian` types, 1.16.0) is open today.
+- **Obsidian's parser treats the private-use marks unexpectedly** (as part of a link, or in an address) → task 1.2 checks them before any code is built on them. If they do not survive, stop and report: the brief's placeholder scanner is the alternative and needs an UPDATE.
+- **Another plugin's processor also registers a very low order** → it could run first and see the code. Accepted: the order is chosen by the plugin's author, not by the model's text.
+- **General post processors of other plugins still run** on the text (known gap in the proposal).
+- **A browser may look up the host names of links in advance.** From general knowledge Chromium does so only for pages served over `http`, and Obsidian's are not. Not checked here: the local server cannot see it. Ordinary links in replies have the same property today.
+- **Less to see:** no Mermaid, Dataview or note content in replies. Accepted with picks 2a and 3a.
+- **Cost while streaming:** masking is one pass over the open block, at most every 100 ms.
+
+## Migration Plan
+
+None: no setting or stored data changes. Saved conversations hold the text as written and are guarded when shown. Rollback is the previous version.
