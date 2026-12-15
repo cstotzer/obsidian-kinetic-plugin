@@ -96,15 +96,6 @@ test('the renderer gets the masked text: no image syntax, no HTML', async () => 
   assert.ok(!fo.renders[0].markdown.includes('<'));
 });
 
-test('math is unmasked before it is drawn', async () => {
-  const { render } = setup();
-  let formula = null;
-  fo.add((el) => { formula = el.find('math')?.textContent ?? null; });
-  const el = await render('and $x<y ![a]$');
-  assert.equal(formula, 'x<y ![a]');
-  assert.ok(el.textContent.includes('x<y ![a]'));
-});
-
 // ── 3.2 former images and embeds ──────────────────────────────────────────────
 
 test('a remote image is a link with its alt text and host; the full address is the tooltip', async () => {
@@ -491,4 +482,135 @@ test('an escaped `<` shows without its backslash, in code with it; an escaped `!
   const el = await render('a \\< b `c \\< d` \\![e](https://host.example/e)');
   assert.equal(el.textContent, 'a < b c \\< d !e');
   assert.ok(cleanOf(el));
+});
+
+// ── 6.1 formulas: taken out, drawn by the guard (D4, D6, D7) ──────────────────
+
+/** A processor like another plugin's: it records every link and formula it is given, and what any of them holds. */
+function watchLinks() {
+  const seen = { links: [], formulas: 0, mjx: 0 };
+  fo.add((el) => {
+    for (const a of el.querySelectorAll('a')) seen.links.push(a.getAttribute('href'));
+    seen.formulas += el.querySelectorAll('.math').length;
+    seen.mjx += el.querySelectorAll('mjx-container').length;
+  });
+  return seen;
+}
+
+test('a link processor finds neither a link nor a formula for \\href, inline, as a block and in a callout', async () => {
+  const { render } = setup();
+  const seen = watchLinks();
+  fo.state.renderHook = (el) => {
+    const callout = el.createEl('div', { cls: 'callout' });
+    callout.createEl('div', { cls: 'callout-content' }).createEl('p').createSpan({ cls: 'math math-inline', text: '\\href{https://host.example/c}{c}' });
+  };
+  const el = await render('inline $\\href{https://host.example/a}{a}$ and\n\n$$\\href{https://host.example/b}{b}$$');
+  assert.deepEqual(seen, { links: [], formulas: 0, mjx: 0 });
+  assert.equal(fo.math.drawnByProcessor, 0);
+  assert.equal(fo.math.renders.length, 3);
+  // The guard drew all three; the links in them stay (a link is not loaded).
+  assert.equal(el.querySelectorAll('mjx-container').length, 3);
+  assert.deepEqual(links(el).map((a) => a.getAttribute('href')).sort(), ['https://host.example/a', 'https://host.example/b', 'https://host.example/c']);
+});
+
+test('formulas keep order and place, with text and links around them', async () => {
+  const { render } = setup();
+  const el = await render('one $a$ two [x](https://example.com/p) three $b$ four\n\n$$c$$\n\nfive');
+  assert.equal(el.textContent.replace(/\s+/g, ' ').trim(), 'one a two x three b four c five');
+  const order = el.all().filter((n) => n.nodeType === 1 && (n.hasClass('math') || n.tagName === 'A')).map((n) => (n.hasClass('math') ? `m:${n.textContent}` : `a:${n.textContent}`));
+  assert.deepEqual(order, ['m:a', 'a:x', 'm:b', 'm:c']);
+  assert.equal(el.querySelector('.kinetic-math-slot'), null);
+});
+
+test('display is right for both kinds; the outer element keeps its classes and is loaded', async () => {
+  const { render } = setup();
+  const el = await render('$a$ and\n\n$$b$$');
+  assert.deepEqual(fo.math.renders, [{ source: 'a', display: false }, { source: 'b', display: true }]);
+  const [inline, block] = el.querySelectorAll('.math');
+  assert.ok(inline.hasClass('math-inline') && inline.hasClass('is-loaded'));
+  assert.ok(block.hasClass('math-block') && block.hasClass('is-loaded'));
+  assert.equal(inline.querySelectorAll('mjx-container').length, 1);
+  assert.equal(block.querySelector('mjx-container').getAttribute('display'), 'true');
+});
+
+test('math is unmasked before it is drawn: x<y and ![a] reach renderMath as written', async () => {
+  const { render } = setup();
+  const el = await render('and $x<y ![a]$');
+  assert.deepEqual(fo.math.renders, [{ source: 'x<y ![a]', display: false }]);
+  assert.ok(el.textContent.includes('x<y ![a]'));
+  assert.ok(cleanOf(el));
+});
+
+test('a formula that cannot be drawn shows its source and the rest of the text renders', async () => {
+  const { render } = setup();
+  fo.state.renderMath = (source) => { if (source === 'bad') throw new Error('parse'); return new FakeElement('mjx-container'); };
+  const el = await render('good $ok$ bad $bad$ **after**');
+  const [ok, bad] = el.querySelectorAll('.math');
+  assert.equal(ok.querySelectorAll('mjx-container').length, 1);
+  assert.equal(bad.textContent, 'bad');
+  assert.equal(bad.querySelectorAll('mjx-container').length, 0);
+  assert.ok(el.textContent.includes('after'));
+});
+
+test('when MathJax does not load, every formula shows its source and the rest renders', async () => {
+  const { render, entries } = setup();
+  fo.state.mathLoadFails = true;
+  const el = await render('a $x<y$ b $$z$$ c [l](https://example.com/l)');
+  assert.deepEqual(el.querySelectorAll('.math').map((m) => m.textContent), ['x<y', 'z']);
+  assert.equal(fo.math.renders.length, 0);
+  assert.equal(links(el).length, 1);
+  assert.equal(entries.filter((e) => e.level === 'warn').length, 0);
+});
+
+test('a text without a formula does not load MathJax', async () => {
+  const { render } = setup();
+  await render('plain **text** with `code` and [a](https://example.com)');
+  assert.equal(fo.math.loads, 0);
+  assert.equal(fo.math.finishes, 0);
+});
+
+test('a remote src in a drawn formula is removed with one warning that counts the rest of the message too; a link in it stays', async () => {
+  const { render, entries } = setup();
+  fo.state.renderHook = (el) => el.createEl('p').createEl('img', { attr: { src: 'https://tracker.example/p.gif' } });
+  fo.state.renderMath = () => {
+    const container = new FakeElement('mjx-container');
+    container.createEl('img', { attr: { src: 'https://tracker.example/f.png' } });
+    container.createEl('a', { text: 'l', attr: { href: 'https://example.com/l' } });
+    return container;
+  };
+  const el = await render('$x$');
+  assert.equal(el.querySelectorAll('img').length, 0);
+  assert.equal(links(el).length, 1);
+  const warns = entries.filter((e) => e.level === 'warn');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0].text, /"count":2/);
+  assert.ok(!JSON.stringify(entries).includes('tracker.example'));
+});
+
+test('finishRenderMath is called once per render, after the last formula, and the render does not wait for it', async () => {
+  const { render } = setup();
+  let release;
+  fo.state.finish = () => new Promise((resolve) => { release = resolve; });
+  const done = render('$a$ $b$ $$c$$');
+  const result = await Promise.race([done.then(() => 'rendered'), new Promise((resolve) => setTimeout(() => resolve('waited'), 50))]);
+  assert.equal(result, 'rendered');
+  assert.equal(fo.math.finishes, 1);
+  assert.equal(fo.math.renders.length, 3);
+  release();
+});
+
+test('a rejected finishRenderMath is caught', async () => {
+  const { render } = setup();
+  fo.state.finish = () => Promise.reject(new Error('css'));
+  await render('$a$');
+  await new Promise((resolve) => setImmediate(resolve));
+});
+
+test('a formula in the text of an external link stays with that link and shows as its source', async () => {
+  const { render } = setup();
+  const seen = watchLinks();
+  const el = await render('[see $x$](https://example.com/p)');
+  assert.deepEqual(seen, { links: [], formulas: 0, mjx: 0 });
+  assert.equal(fo.math.renders.length, 0);
+  assert.equal(links(el).length, 1);
 });

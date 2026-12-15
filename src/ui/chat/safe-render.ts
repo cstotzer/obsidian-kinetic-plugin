@@ -3,13 +3,15 @@
 //   1. masks the text (core): no image and no HTML syntax reaches Obsidian;
 //   2. renders it; Obsidian's post processors run in order, and ours runs
 //      first (`process`) for this target only: it settles former images and
-//      embeds, takes external links and code out, and masks what entities made;
+//      embeds, takes external links, code and formulas out, and masks what
+//      entities made;
 //   3. checks the result, unmasks text and addresses, and puts links and code
-//      back (highlighted with Obsidian's `loadPrism`).
+//      back (highlighted with Obsidian's `loadPrism`); the formulas are drawn
+//      last with Obsidian's `renderMath`, and each drawing gets the same check.
 // Anything that goes wrong empties the target and rejects, so the callers show
 // plain text. Only this module imports `MarkdownRenderer` (ESLint).
 
-import { loadPrism, MarkdownRenderer, Platform, sanitizeHTMLToDom, setIcon } from 'obsidian';
+import { finishRenderMath, loadMathJax, loadPrism, MarkdownRenderer, Platform, renderMath, sanitizeHTMLToDom, setIcon } from 'obsidian';
 import type { App, Component } from 'obsidian';
 import { classifyAddress, findUnmasked, maskMarkdown, remoteImageLabel, splitImageSize, unmask, unmaskProse, type MaskMarks } from '../../core/chat/safe-markdown';
 import type { Log } from '../../core/diagnostics/logger';
@@ -38,7 +40,7 @@ function isMediaPath(path: string): boolean {
 }
 
 interface Slot {
-  kind: 'link' | 'code';
+  kind: 'link' | 'code' | 'math';
   /** The element taken out. */
   node: HTMLElement;
   /** The empty element that holds its place. */
@@ -123,10 +125,10 @@ export class SafeMarkdown {
         throw new Error('The render guard did not run');
       }
       if (state.failure !== null) throw state.failure;
-      const removed = this.removeOutside(el);
-      if (removed > 0) this.warnOutside(log, info.id, removed);
+      let removed = removeOutside(el);
       unmaskTree(el, state.marks);
-      await restore(el, state);
+      removed += await restore(el, state);
+      if (removed > 0) this.warnOutside(log, info.id, removed);
     } catch (error) {
       el.empty();
       throw error;
@@ -138,7 +140,7 @@ export class SafeMarkdown {
 
   /**
    * The first post processor (`sortOrder` lowest): for a target of `render` only, it settles former images and
-   * embeds, takes external links and code out, unmasks math and masks what entities made. Every other element
+   * embeds, takes external links, code and formulas out and masks what entities made. Every other element
    * (a note, another view) is left alone.
    */
   process(el: HTMLElement): void {
@@ -149,24 +151,11 @@ export class SafeMarkdown {
       settleImages(el, state);
       takeOutLinks(el, state);
       takeOutCode(el, state);
-      unmaskMath(el, state.marks);
+      takeOutMath(el, state);
       maskEntityMade(el, state.marks);
     } catch (error) {
       state.failure = error;
     }
-  }
-
-  /** The second line (D6): everything that would load from outside the vault is removed. Returns how many elements. */
-  private removeOutside(root: HTMLElement): number {
-    const prefix = Platform.resourcePathPrefix;
-    let removed = 0;
-    for (const el of elementsBelow(root)) {
-      if (pointsOutside(el, prefix)) {
-        el.remove();
-        removed++;
-      }
-    }
-    return removed;
   }
 
   private warnOutside(log: Log, id: string, count: number): void {
@@ -336,20 +325,19 @@ function takeOut(node: HTMLElement, kind: Slot['kind'], cls: string): Slot {
   return { kind, node, slot };
 }
 
-/** Obsidian's math processor needs the formula as written; it runs after this one. */
-function unmaskMath(root: HTMLElement, marks: MaskMarks): void {
-  for (const math of elementsBelow(root)) {
-    if (!math.hasClass('math')) continue;
-    walk(math, (node) => {
-      if (isTextNode(node)) node.nodeValue = unmask(node.nodeValue ?? '', marks);
-    });
+/**
+ * Formulas go out last, so that Obsidian's math processor, and every plugin that acts on a formula or on the link
+ * `\href` makes, finds none; `restore` draws them (D4, D7). Inline, as a block, in a callout or in a table alike.
+ */
+function takeOutMath(root: HTMLElement, state: RenderState): void {
+  for (const el of elementsBelow(root)) {
+    if (el.hasClass('math')) state.slots.push(takeOut(el, 'math', 'kinetic-math-slot'));
   }
 }
 
 /** `&#33;[x](y)` and `&lt;img&gt;` come out of the parser as `![` and `<` in text: masked, so the processors after this one never see them. */
 function maskEntityMade(root: HTMLElement, marks: MaskMarks): void {
   walk(root, (node) => {
-    if (node.nodeType === 1 && (node as HTMLElement).hasClass('math')) return false;
     if (!isTextNode(node)) return;
     const value = node.nodeValue ?? '';
     if (!value.includes('<') && !value.includes('![')) return;
@@ -358,6 +346,19 @@ function maskEntityMade(root: HTMLElement, marks: MaskMarks): void {
 }
 
 // ── After the render ────────────────────────────────────────────────────────
+
+/** The second line (D6): everything below `root` that would load from outside the vault is removed. Returns how many elements. */
+function removeOutside(root: HTMLElement): number {
+  const prefix = Platform.resourcePathPrefix;
+  let removed = 0;
+  for (const el of elementsBelow(root)) {
+    if (pointsOutside(el, prefix)) {
+      el.remove();
+      removed++;
+    }
+  }
+  return removed;
+}
 
 function pointsOutside(el: HTMLElement, prefix: string): boolean {
   // An embed's `src` is a vault path that Obsidian loads from the vault; it is not an address.
@@ -397,8 +398,8 @@ function unmaskTree(root: HTMLElement, marks: MaskMarks): void {
       if (next !== value) el.setAttribute(name, next);
     }
   };
-  /** Code and math show a backslash as written. */
-  const raw = (node: Node): boolean => !!node.parentElement?.closest('pre, code, .math');
+  /** Code shows a backslash as written. */
+  const raw = (node: Node): boolean => !!node.parentElement?.closest('pre, code');
   fix(root);
   walk(root, (node) => {
     if (isTextNode(node)) {
@@ -409,8 +410,11 @@ function unmaskTree(root: HTMLElement, marks: MaskMarks): void {
   });
 }
 
-/** Puts the links and the code back where the slots are, unmasked; code is highlighted as Obsidian does and gets its copy button. */
-async function restore(root: HTMLElement, state: RenderState): Promise<void> {
+/**
+ * Puts the links and the code back where the slots are, unmasked; code is highlighted as Obsidian does and gets its
+ * copy button. Then the formulas are drawn (D7). Returns how many elements the check removed from the drawn formulas.
+ */
+async function restore(root: HTMLElement, state: RenderState): Promise<number> {
   const { marks } = state;
   let prism: PrismLike | null = null;
   if (state.slots.some((s) => s.kind === 'code' && s.node.tagName === 'PRE')) {
@@ -421,6 +425,7 @@ async function restore(root: HTMLElement, state: RenderState): Promise<void> {
     }
   }
   for (const { kind, node, slot } of state.slots) {
+    if (kind === 'math') continue;
     if (kind === 'link') {
       unmaskTree(node, marks);
     } else if (node.tagName === 'PRE') {
@@ -430,8 +435,54 @@ async function restore(root: HTMLElement, state: RenderState): Promise<void> {
     }
     slot.replaceWith(node);
   }
+  const removed = await drawFormulas(state);
   // A slot nobody filled would leave a hole; none is left empty.
-  if (root.querySelector('.kinetic-link-slot, .kinetic-code-slot')) throw new Error('A slot was not filled');
+  if (root.querySelector('.kinetic-link-slot, .kinetic-code-slot, .kinetic-math-slot')) throw new Error('A slot was not filled');
+  return removed;
+}
+
+/**
+ * Draws each formula taken out with Obsidian's `renderMath` (D7). One that cannot be drawn, or all of them when
+ * MathJax does not load, show their source: the rest of the text is not affected. Each drawing gets the check of D6.
+ */
+async function drawFormulas(state: RenderState): Promise<number> {
+  const formulas = state.slots.filter((s) => s.kind === 'math');
+  if (formulas.length === 0) return 0;
+  let loaded = true;
+  try {
+    await loadMathJax();
+  } catch {
+    loaded = false;
+  }
+  let removed = 0;
+  let drawn = false;
+  for (const { node, slot } of formulas) {
+    const source = unmask(node.textContent ?? '', state.marks);
+    node.empty();
+    if (loaded) {
+      try {
+        const display = node.hasClass('math-block');
+        node.appendChild(renderMath(source, display));
+        node.addClass('is-loaded');
+        removed += removeOutside(node);
+        drawn = true;
+      } catch {
+        node.empty();
+        node.removeClass('is-loaded');
+        node.appendText(source);
+      }
+    } else node.appendText(source);
+    slot.replaceWith(node);
+  }
+  // Obsidian flushes MathJax's stylesheet 100 ms later on purpose; a streaming reply renders every 100 ms, so it is not waited for.
+  if (drawn) {
+    try {
+      finishRenderMath().catch(() => undefined);
+    } catch {
+      // The styles come with the next formula.
+    }
+  }
+  return removed;
 }
 
 interface PrismLike {

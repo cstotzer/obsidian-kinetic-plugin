@@ -180,7 +180,7 @@ function applyOptions(el, options) {
   if (options.title) el.attributes.title = options.title;
 }
 
-const SIMPLE = /^([a-z][a-z0-9]*)?((?:\.[\w-]+)*)((?:\[[\w-]+(?:=[^\]]*)?\])*)$/i;
+const SIMPLE = /^([a-z][a-z0-9-]*)?((?:\.[\w-]+)*)((?:\[[\w-]+(?:=[^\]]*)?\])*)$/i;
 
 function matchesSimple(el, selector) {
   const m = SIMPLE.exec(selector);
