@@ -7,13 +7,15 @@
 //      entities made;
 //   3. checks the result, unmasks text and addresses, and puts links and code
 //      back (highlighted with Obsidian's `loadPrism`); the formulas are drawn
-//      last with Obsidian's `renderMath`, and each drawing gets the same check.
+//      last with Obsidian's `renderMath` once the source holds only known
+//      commands (safe-formula), and each drawing gets the same check.
 // Anything that goes wrong empties the target and rejects, so the callers show
 // plain text. Only this module imports `MarkdownRenderer` (ESLint).
 
 import { finishRenderMath, loadMathJax, loadPrism, MarkdownRenderer, Platform, renderMath, sanitizeHTMLToDom, setIcon } from 'obsidian';
 import type { App, Component } from 'obsidian';
 import { classifyAddress, findUnmasked, maskMarkdown, remoteImageLabel, splitImageSize, unmask, unmaskProse, type MaskMarks } from '../../core/chat/safe-markdown';
+import { isKnownFormula } from '../../core/chat/safe-formula';
 import type { Log } from '../../core/diagnostics/logger';
 import { isNotePath } from '../../core/notes/note-identity';
 import type { NoteResolver, RenderInfo } from './context';
@@ -60,6 +62,8 @@ interface RenderState {
   images: number;
   embeds: number;
   html: number;
+  /** Formulas shown as their source because they hold a command the plugin does not know (D7). */
+  formulas: number;
 }
 
 /** The attributes whose value is an address: marks in them also come percent-encoded, and the brackets of `](<…>)` are dropped. */
@@ -105,7 +109,7 @@ export class SafeMarkdown {
       const result = maskMarkdown(args.markdown);
       if (findUnmasked(result.text) !== null) throw new Error('The text still holds image or HTML syntax after masking');
       masked = result.text;
-      state = { marks: result.marks, masked, notes: args.notes, ran: false, failure: null, slots: [], images: 0, embeds: 0, html: result.html };
+      state = { marks: result.marks, masked, notes: args.notes, ran: false, failure: null, slots: [], images: 0, embeds: 0, html: result.html, formulas: 0 };
     } catch (error) {
       el.empty();
       throw error;
@@ -133,8 +137,8 @@ export class SafeMarkdown {
       el.empty();
       throw error;
     }
-    if (info.final && state.images + state.embeds + state.html > 0) {
-      log.debug('Content not loaded in the chat', { id: info.id, images: state.images, embeds: state.embeds, html: state.html });
+    if (info.final && state.images + state.embeds + state.html + state.formulas > 0) {
+      log.debug('Content not loaded in the chat', { id: info.id, images: state.images, embeds: state.embeds, html: state.html, formulas: state.formulas });
     }
   }
 
@@ -442,24 +446,32 @@ async function restore(root: HTMLElement, state: RenderState): Promise<number> {
 }
 
 /**
- * Draws each formula taken out with Obsidian's `renderMath` (D7). One that cannot be drawn, or all of them when
- * MathJax does not load, show their source: the rest of the text is not affected. Each drawing gets the check of D6.
+ * Draws each formula taken out with Obsidian's `renderMath` (D7), after the check of its source. One that is not
+ * known, or cannot be drawn, or all of them when MathJax does not load, show their source: the rest of the text is not affected. Each drawing gets the check of D6.
  */
 async function drawFormulas(state: RenderState): Promise<number> {
   const formulas = state.slots.filter((s) => s.kind === 'math');
   if (formulas.length === 0) return 0;
-  let loaded = true;
-  try {
-    await loadMathJax();
-  } catch {
-    loaded = false;
+  // The check comes first: a source with a command the plugin does not know never reaches MathJax (D7).
+  const checked = formulas.map((formula) => {
+    const source = unmask(formula.node.textContent ?? '', state.marks);
+    return { ...formula, source, known: isKnownFormula(source) };
+  });
+  state.formulas += checked.filter((formula) => !formula.known).length;
+  let loaded = false;
+  if (checked.some((formula) => formula.known)) {
+    loaded = true;
+    try {
+      await loadMathJax();
+    } catch {
+      loaded = false;
+    }
   }
   let removed = 0;
   let drawn = false;
-  for (const { node, slot } of formulas) {
-    const source = unmask(node.textContent ?? '', state.marks);
+  for (const { node, slot, source, known } of checked) {
     node.empty();
-    if (loaded) {
+    if (loaded && known) {
       try {
         const display = node.hasClass('math-block');
         node.appendChild(renderMath(source, display));

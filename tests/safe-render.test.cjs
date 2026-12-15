@@ -614,3 +614,76 @@ test('a formula in the text of an external link stays with that link and shows a
   assert.equal(fo.math.renders.length, 0);
   assert.equal(links(el).length, 1);
 });
+
+// ── 7.1 only formulas of known commands are drawn (D7) ───────────────────────
+
+const MML = '\\mmlToken{mglyph}[src="http://127.0.0.1:8765/x.png"]{}';
+
+test('a refused formula never reaches renderMath, shows unmasked and keeps its place next to one that is drawn', async () => {
+  const { render } = setup();
+  const el = await render(`before $\\alpha + x<y$ middle $${MML}$ after $$\\frac{a}{b}$$ end`);
+  assert.deepEqual(fo.math.renders.map((r) => r.source), ['\\alpha + x<y', '\\frac{a}{b}']);
+  const formulas = el.querySelectorAll('.math');
+  assert.equal(formulas.length, 3);
+  assert.equal(formulas[1].textContent, MML);
+  assert.ok(!formulas[1].hasClass('is-loaded'));
+  assert.equal(formulas[1].querySelectorAll('mjx-container').length, 0);
+  assert.equal(el.querySelector('.kinetic-math-slot'), null);
+  assert.deepEqual(formulas.map((n) => n.hasClass('is-loaded')), [true, false, true]);
+});
+
+test('the string that was checked is the one drawn', async () => {
+  const { render } = setup();
+  await render('$a \\\\ b ![c] \\, \\href{https://example.com/p}{x}$');
+  assert.equal(fo.math.renders.length, 1);
+  assert.equal(fo.math.renders[0].source, 'a \\\\ b ![c] \\, \\href{https://example.com/p}{x}');
+});
+
+test('a macro hides nothing: \\def, \\let and \\verb show as their source and nothing is drawn', async () => {
+  const { render } = setup();
+  const sources = ['\\def\\zy#1{\\mmlToken{mglyph}[src="#1"]{}}\\zy{http://127.0.0.1:8765/y.png}', '\\let\\zz\\mmlToken', '\\verb\\alpha\\\\mmlToken{x}'];
+  const el = await render(sources.map((s) => `$${s}$`).join(' and '));
+  assert.equal(fo.math.renders.length, 0);
+  assert.deepEqual(el.querySelectorAll('.math').map((m) => m.textContent), sources);
+});
+
+test('a text with only refused formulas does not load MathJax', async () => {
+  const { render } = setup();
+  const el = await render(`a $${MML}$ b $$\\unknown{x}$$ c`);
+  assert.equal(fo.math.loads, 0);
+  assert.equal(fo.math.finishes, 0);
+  assert.equal(fo.math.renders.length, 0);
+  assert.equal(el.querySelectorAll('.math').length, 2);
+});
+
+test('a refused formula in a callout, a block and a table is refused too', async () => {
+  const { render } = setup();
+  fo.state.renderHook = (el) => {
+    const callout = el.createEl('div', { cls: 'callout' });
+    callout.createEl('div', { cls: 'callout-content' }).createEl('p').createSpan({ cls: 'math math-inline', text: MML });
+  };
+  const el = await render(`$$${MML}$$\n\n| a |\n| - |\n| $${MML}$ |`);
+  assert.equal(fo.math.renders.length, 0);
+  assert.ok(el.querySelectorAll('.math').length >= 2);
+  assert.ok(el.querySelectorAll('.math').every((m) => m.textContent === MML));
+});
+
+test('the debug line counts formulas, also as the only count, and holds no command name and no source', async () => {
+  const { render, entries } = setup();
+  const text = `$${MML}$ and $\\alpha$ and $\\def\\q{1}$`;
+  await render(text, { final: false });
+  assert.equal(entries.length, 0);
+  await render(text);
+  const lines = entries.filter((e) => e.level === 'debug');
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0].text.startsWith('Content not loaded in the chat'));
+  assert.match(lines[0].text, /"formulas":2/);
+  assert.match(lines[0].text, /"images":0/);
+  for (const entry of entries) assert.ok(!/mmlToken|mglyph|127\.0\.0\.1|def|alpha|8765/.test(entry.text), entry.text);
+});
+
+test('a final text with known formulas only logs nothing', async () => {
+  const { render, entries } = setup();
+  await render('$\\alpha$ and $x$');
+  assert.equal(entries.length, 0);
+});
