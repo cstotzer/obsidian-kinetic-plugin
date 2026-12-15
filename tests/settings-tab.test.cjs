@@ -727,7 +727,7 @@ test('Vault tools: "Agents can change notes" (off by default) and the folders fi
   const toggle = ui.setting('Agents can change notes').controls.find((c) => c.kind === 'toggle');
   assert.equal(toggle.value, false);
   assert.equal(ui.setting('Agents can change notes').desc,
-    'Agents in the chat always read, list and search your notes, only within "Allowed folders". Turn this on to let them also create, edit and append to notes: changes apply at once, without asking. Review them under "Changed notes" above the chat input, where you can decline them. New conversations get the write tools; in open conversations, changes are refused while this is off.');
+    'Agents in the chat always read, list and search your notes, only within "Allowed folders". Turn this on to let them also create, edit, append to and move notes: changes apply at once, without asking. Review them under "Changed notes" above the chat input, where you can decline them. New conversations get the write tools; in open conversations, changes are refused while this is off.');
   // instruction-notes 2.2: the description names the Kinetic folder (design.md Q6).
   assert.equal(ui.setting('Allowed folders').desc,
     'One folder per line. Empty: the whole vault apart from the Kinetic folder. The config folder and .trash are never available. A folder inside the Kinetic folder opens that part, in addition to the rest.');
@@ -823,7 +823,7 @@ test('Vault tools: "Writable folders" sits after "Allowed folders" with its desc
   const { plugin } = await loadPlugin(null);
   openTab(plugin);
   assert.equal(ui.setting('Writable folders').desc,
-    'One folder per line, inside "Allowed folders". Agents create, edit and append to notes only there; they still read every allowed folder. Empty: the same as "Allowed folders". Applies only while "Agents can change notes" is on.');
+    'One folder per line, inside "Allowed folders". Agents create, edit, append to and move notes only there; they still read every allowed folder. Empty: the same as "Allowed folders". Applies only while "Agents can change notes" is on.');
   const { area, notes } = writableFolders();
   assert.equal(area.value, '');
   assert.equal(area.placeholder, 'Wiki/data-platform/pages\nWiki/data-platform/meta');
