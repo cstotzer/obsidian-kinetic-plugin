@@ -145,7 +145,9 @@ test('an image from the vault is Obsidian\'s embed, with its size, and loads aft
   assert.equal(embeds.length, 4);
   assert.equal(embeds[0].getAttribute('src'), 'Files/chart.png');
   assert.equal(embeds[0].getAttribute('alt'), 'chart');
-  assert.equal(embeds[1].getAttribute('alt'), 'chart|100x50');
+  assert.equal(embeds[1].getAttribute('alt'), 'chart');
+  assert.equal(embeds[1].getAttribute('width'), '100');
+  assert.equal(embeds[1].getAttribute('height'), '50');
   assert.equal(embeds[2].getAttribute('src'), 'Files/clip.mp4');
   assert.equal(embeds[3].getAttribute('src'), 'Files/My Chart.png');
   assert.ok(embeds.every((e) => e.hasClass('is-loaded')), 'Obsidian loaded them after the processors');
@@ -439,4 +441,54 @@ test('the order with the note-path converter: a path in prose still becomes a li
   assert.deepEqual(links(el).map((a) => a.textContent), ['Projects/Plan', 'other (cdn.example.com)']);
   assert.equal(links(el)[0].getAttribute('data-href'), 'Projects/Plan');
   assert.equal(el.querySelectorAll('.internal-embed').length, 1);
+});
+
+// ── found by VERIFY-1 ─────────────────────────────────────────────────────────
+
+test('a note link whose address is outside is kept from other plugins like an external link', async () => {
+  const { render } = setup();
+  const seen = [];
+  fo.add((el) => seen.push(...links(el).map((a) => a.getAttribute('href'))));
+  const el = await render('[[https://host.example/x]] [[//host.example/y]] ![b](http%3A//host.example/z) [[Plan]]');
+  assert.deepEqual(seen, ['Plan']);
+  assert.ok(el.textContent.startsWith('https://host.example/x //host.example/y ![b](http%3A//host.example/z) Plan'));
+});
+
+test('an image by reference inside a link shows as its alt text, or its host', async () => {
+  const { render } = setup();
+  fo.state.drawn = false;
+  fo.state.renderHook = (el) => {
+    const mark = fo.renders.at(-1).markdown[0];
+    for (const text of [`${mark}[build][1]`, `${mark}[][1]`, `${mark}[note]`]) el.createEl('a', { cls: 'external-link', text, attr: { href: 'https://example.com/ci' } });
+  };
+  const el = await render('![build][1]\n\n[1]: https://img.example/b.svg');
+  assert.deepEqual(links(el).map((a) => a.textContent), ['build', 'Image (img.example)', '![note]']);
+});
+
+test('the label of a remote image leaves out the size and an alt text that is the address', async () => {
+  const { render } = setup();
+  const el = await render('![Chart|300x200](https://cdn.example/c.png) ![[https://cdn.example/d.png]]');
+  assert.deepEqual(links(el).map((a) => a.textContent), ['Chart (cdn.example)', 'Image (cdn.example)']);
+  // Obsidian reads the size of an embed from its attributes, not from the alt text.
+  const [embed] = (await render('![[Files/chart.png|60]]')).querySelectorAll('.internal-embed');
+  assert.deepEqual([embed.getAttribute('width'), embed.getAttribute('height'), embed.getAttribute('alt')], ['60', null, 'Files/chart.png']);
+});
+
+test('an HTML `pre` without `code`, or with text beside it, shows its text once', async () => {
+  const { render } = setup();
+  fo.state.drawn = false;
+  fo.state.renderHook = (el) => {
+    el.createEl('pre', { text: 'plain' });
+    const mixed = el.createEl('pre', { text: 'a ' });
+    mixed.createEl('code', { text: 'b' });
+  };
+  const el = await render('x');
+  assert.deepEqual(el.querySelectorAll('pre').map((pre) => pre.textContent), ['plain', 'a b']);
+});
+
+test('an escaped `<` shows without its backslash, in code with it; an escaped `![` is a `!` and a link', async () => {
+  const { render } = setup();
+  const el = await render('a \\< b `c \\< d` \\![e](https://host.example/e)');
+  assert.equal(el.textContent, 'a < b c \\< d !e');
+  assert.ok(cleanOf(el));
 });

@@ -29,7 +29,17 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 
 - [x] 4.1 Docs: README, "Network" (the chat shows remote images as links that name the host and opens them only on a click; code of other plugins and diagrams show as code; other plugins are not given the chat's external links); `docs/architecture.md` (the two files, the render steps); AGENTS.md, Pitfalls (render chat Markdown only through the guard, ADR 0051; after an Obsidian update repeat 1.2 (b) and (c) and 4.2). Verify: `npm test` and `npm run build:release` pass.
 - [ ] 4.2 Manual check, safety (VERIFY runs it): `npm run build`, `npm run dev:obsidian -- reload`. Repeat every form of 1.1 and the processors of 1.2 (a) and (d) with the new build: the server logs no request, no processor is called, no `iframe` appears. The link processor of 1.2 (a) gets a reply with an ordinary external link and a remote image: it is given neither, and the server logs no icon request. Also a message with an image sent through the input, a reply in which the agent is asked to write an image link to the server (streamed), and a saved conversation with such a reply reopened after a reload. Then click one image link and one ordinary link to the server: exactly one request each, from the browser. In a note, the throwaway processors still run. Record under "4.2 record"; screenshot `.ui-checks/safe-reply-rendering-links.png`.
-- [ ] 4.3 Manual check, look (VERIFY runs it): a reply with a vault image (wikilink, Markdown link, with a size), a vault audio file, a note embed, a table with `<br>`, a callout, math with `<`, a highlighted code block, inline code and a Mermaid block. Compare the code block with 1.2 (f). Copy from the code block, and Copy of the reply, give the text as written. Hover shows the full address. `browser_console_messages`: no errors from the plugin. Log level debug: the `chat-session` lines hold no address. Screenshots `.ui-checks/safe-reply-rendering-look.png` and `.ui-checks/safe-reply-rendering-code-after.png`. Record under "4.3 record".
+- [x] 4.3 Manual check, look (VERIFY runs it): a reply with a vault image (wikilink, Markdown link, with a size), a vault audio file, a note embed, a table with `<br>`, a callout, math with `<`, a highlighted code block, inline code and a Mermaid block. Compare the code block with 1.2 (f). Copy from the code block, and Copy of the reply, give the text as written. Hover shows the full address. `browser_console_messages`: no errors from the plugin. Log level debug: the `chat-session` lines hold no address. Screenshots `.ui-checks/safe-reply-rendering-look.png` and `.ui-checks/safe-reply-rendering-code-after.png`. Record under "4.3 record".
+
+## 5. Found by VERIFY-1, inside the plan
+
+- [x] 5.1 A note link whose address is outside (`[[https://host/x]]`, `[[//host/x]]`) was given to other plugins' processors. It is taken out like any external link (D4).
+- [x] 5.2 An image address that leaves the vault only once decoded (`%2F%2Fhost`, `http%3A//host`, a tab in the scheme) or starts with one backslash (Markdown reads `\\server` as `\server`) became a note link. It shows as text (D3).
+- [x] 5.3 `![[x.png|60]]` and `![a|80x40](x.png)` lost their size: Obsidian reads it from the embed's `width` and `height`, not from `alt`. The label of a remote image no longer shows the size, nor the whole address of `![[https://…]]`.
+- [x] 5.4 An image by reference inside a link (`[![b][1]](…)`), or one whose address holds brackets or emphasis characters, showed its source instead of its alt text. Image syntax in code inside a link stays as written.
+- [x] 5.5 An HTML `<pre>` without `code`, or with text beside it, showed its text twice, with a mark in it.
+- [x] 5.6 `\<` and `\![` in prose showed their backslash. Two more marks (`escapedLt`, `escapedBang`) keep it in code and drop it in prose; an escaped `![` is a `!` and an ordinary link, as in Obsidian.
+- [x] 5.7 The chat could stop following its end when a reply with vault images completed (`src/ui/chat/message-list.ts`): the content gets shorter for a moment, and the browser's move up was read as the user's. Also on `main` (15 of 25 replays there); the requirement "The reply streams into the chat" covers it.
 
 ## 1.1 record
 
@@ -81,3 +91,28 @@ Nothing contradicts design.md. Cleanup: server stopped, `Wiki/test/Probe.md` and
 - Obsidian turns an address inside the text of a masked tag, for example `<img src="https://host/x">`, into an ordinary autolink that includes the closing quote and bracket. It shows as a link and loads nothing; not a gap.
 - The user message sent in 1.1 stays as a conversation in the dev vault.
 - Found, not fixed, out of this change's scope: none.
+
+## 4.2 record
+
+VERIFY-1, 2026-12-15, Obsidian 1.15.1, dev vault. Every address outside `127.0.0.1` was blocked in the window (Playwright `route`, checked with a blocked and an allowed control image), so no probe request left the machine. Server on `127.0.0.1:8765`. The block, inline code and link processors of 1.2 (a) ran with `sortOrder` 100; the link processor takes every `a` with an `http`, `https` or `//` address.
+
+- **4.2 stays open** because of the formula link below; everything else passed.
+- 42 forms in all. Those from 1.1 and 1.2 (d): no request, no processor called, no `iframe`. Empty and comment-only texts do not trip the fail-closed check.
+- 20 forms the tests did not have, none loaded anything: attributes inside an autolink in an HTML block, the same in `<pre>`, `\href` and `\style` and `\includegraphics` and `\unicode` in math, wikilinks and embeds with a web address, images in footnotes (normal and inline), entity-made syntax, escaped syntax, an image in a title and in an angle address, comments closed early (`--!>`, `<!-->`), images in headings, tasks, highlights and strikethrough, `query` / `base` / `dataview` blocks, upper-case and `link` / `meta` / `base` tags, `ftp:` / `app:` / `blob:` / `http:host` addresses, a tab or encoded slashes in an address, `data:image/svg+xml` that names a remote image, `<img` in math, an image in an embed's label, images in `<details>` and `<sub>`, protocol-relative and `obsidian:` links.
+- **Open, needs a plan change:** a formula with `\href{https://host/…}{x}`. Obsidian's math processor makes an `<a>` with the address, and the link processor, which runs after it, was given it and requested its icon (once MathJax is loaded; the first formula after a start was not seen). Nothing loads without such a plugin. D3 and D7 leave math to Obsidian's processor, so this is not fixed here. Proposed: take math out with the code and the links, and draw it after the render with Obsidian's public `renderMath` and `finishRenderMath`.
+- Live: a message with these forms sent through the input, and the reply of the agent (Claude Haiku 5.5), streamed: no remote `src` in the chat in any of the 116 states recorded while it streamed, no request, no processor called. On the build of `main` the same run did request the images and the frame, so the method detects loads. Reopened after a reload, and the conversation APPLY-1 left: no request.
+- One click on the image link and one on the ordinary link: one request each, from the browser (plus its `favicon.ico`). Hover shows the full address for both.
+- In a note the three processors ran as before.
+- Screenshot `.ui-checks/safe-reply-rendering-links.png`.
+
+## 4.3 record
+
+VERIFY-1, same setup, after the fixes of group 5.
+
+- Vault images as wikilink with a size, Markdown link, and wikilink with width and height; an audio file; a note embed (a link that opened the note); a table with `<br>`; a callout with `<sub>` and `$x<y$`; code, inline code, Mermaid and an unknown language: as planned. The code block has the colours and the copy button of 1.2 (f).
+- Copy of the code block and Copy of the reply gave the text as written; the saved conversation holds it without any mark.
+- Scroll: 29 replays of a streamed reply with images ended at the end of the chat, and so did the live reply.
+- Log (debug): "Content not loaded in the chat" with the id and counts only. No console error from the plugin in the messages read; the console was not read again after the last live run, which counted 4 errors.
+- Screenshots `.ui-checks/safe-reply-rendering-look.png` (before 5.3 and 5.7) and `.ui-checks/safe-reply-rendering-code-after.png`.
+- Not checked live: a command block and a diff (same port, covered by `tests/chat-view-wiring.test.cjs`), and Insert (uses the same text as Copy).
+- Cleanup: the conversation APPLY-1 left and the four of this round deleted through the history list, probe files removed, dev instance and server stopped.

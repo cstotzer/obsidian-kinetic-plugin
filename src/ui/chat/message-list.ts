@@ -20,10 +20,13 @@ export const FOLLOW_BOTTOM_PX = 40;
  * Whether the messages stay pinned to their end after a scroll event
  * (user-message-markdown, Decision 7): at the end they are; a move up away
  * from it unpins; anything else (content growing, scroll anchoring) keeps the state.
+ * A move up while the content got shorter (`lastHeight`) is the browser's, not the
+ * user's: a completed reply replaces its streamed blocks, and its images have not
+ * loaded yet (safe-reply-rendering verify).
  */
-export function nextPinned(pinned: boolean, lastTop: number, el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
+export function nextPinned(pinned: boolean, lastTop: number, lastHeight: number, el: { scrollTop: number; scrollHeight: number; clientHeight: number }): boolean {
   if (isNearBottom(el)) return true;
-  if (el.scrollTop < lastTop) return false;
+  if (el.scrollTop < lastTop && el.scrollHeight >= lastHeight) return false;
   return pinned;
 }
 
@@ -68,6 +71,8 @@ export class MessageList {
    * read as a move up (gap-cleanup-2 verify, task 2.2).
    */
   private lastTop = 0;
+  /** How tall the messages were then, so a move up that only follows shrinking content is told apart. */
+  private lastHeight = 0;
 
   constructor(private readonly deps: MessageListDeps) {}
 
@@ -75,10 +80,10 @@ export class MessageList {
   attach(el: HTMLElement): void {
     // A user who scrolls away is not pulled back when a user message grows (user-message-markdown, Decision 7).
     // Only a move up, away from the end, unpins: growth and scroll anchoring never move up.
-    this.lastTop = el.scrollTop;
+    this.remember(el);
     this.deps.listen(el, 'scroll', () => {
-      this.pinned = nextPinned(this.pinned, this.lastTop, el);
-      this.lastTop = el.scrollTop;
+      this.pinned = nextPinned(this.pinned, this.lastTop, this.lastHeight, el);
+      this.remember(el);
     });
     if (typeof ResizeObserver !== 'undefined') {
       this.resize = new ResizeObserver((entries) => {
@@ -223,7 +228,12 @@ export class MessageList {
   /** Scrolls `el` to its end and records where that left it (the browser clamps `scrollTop`). */
   private scrollToEnd(el: HTMLElement): void {
     el.scrollTop = el.scrollHeight;
+    this.remember(el);
+  }
+
+  private remember(el: HTMLElement): void {
     this.lastTop = el.scrollTop;
+    this.lastHeight = el.scrollHeight;
   }
 
   /** Whether the messages show their end now. */

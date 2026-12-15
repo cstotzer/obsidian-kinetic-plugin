@@ -30,6 +30,9 @@ export interface MaskMarks {
   space: string;
   /** The colon of `data:image/`. */
   colon: string;
+  /** The `!` of `\![` and the `<` of `\<`: escaped, so the backslash before them goes when shown outside code. */
+  escapedBang: string;
+  escapedLt: string;
 }
 
 export interface MaskResult {
@@ -43,10 +46,10 @@ export interface MaskResult {
   html: number;
 }
 
-const MARK_NAMES = ['bang', 'lt', 'open', 'close', 'space', 'colon'] as const;
-const ORIGINAL: Record<(typeof MARK_NAMES)[number], string> = { bang: '!', lt: '<', open: '<', close: '>', space: ' ', colon: ':' };
+const MARK_NAMES = ['bang', 'lt', 'open', 'close', 'space', 'colon', 'escapedBang', 'escapedLt'] as const;
+const ORIGINAL: Record<(typeof MARK_NAMES)[number], string> = { bang: '!', lt: '<', open: '<', close: '>', space: ' ', colon: ':', escapedBang: '!', escapedLt: '<' };
 
-/** Six private-use characters that `text` does not hold; throws when there are not enough. */
+/** One private-use character for each mark, none of which `text` holds; throws when there are not enough. */
 function chooseMarks(text: string): MaskMarks {
   const used = new Set<string>();
   for (const ch of text) {
@@ -64,6 +67,13 @@ function chooseMarks(text: string): MaskMarks {
     marks[name] = free[i];
   });
   return marks;
+}
+
+/** Whether a backslash escapes the character at `index`: an odd number of them stands before it. */
+function isEscaped(text: string, index: number): boolean {
+  let count = 0;
+  while (text[index - 1 - count] === '\\') count++;
+  return count % 2 === 1;
 }
 
 const COMMENT = /<!--(?!-?>)[\s\S]*?-->/y;
@@ -112,6 +122,12 @@ export function maskMarkdown(text: string): MaskResult {
   while (i < text.length) {
     const ch = text[i];
     if (ch === '!' && text[i + 1] === '[') {
+      if (isEscaped(text, i)) {
+        // Not an image but a `!` before an ordinary link, as Obsidian reads it.
+        out += marks.escapedBang;
+        i++;
+        continue;
+      }
       out += marks.bang;
       images++;
       if (text[i + 2] === '[') embeds++;
@@ -141,7 +157,7 @@ export function maskMarkdown(text: string): MaskResult {
         i += allowed.length;
         continue;
       }
-      out += marks.lt;
+      out += isEscaped(text, i) ? marks.escapedLt : marks.lt;
       if (startsTag(text[i + 1])) html++;
       i++;
       continue;
@@ -197,6 +213,14 @@ export function findUnmasked(masked: string): string | null {
 
 const PERCENT_FORM = (mark: string): string => encodeURIComponent(mark);
 
+/**
+ * Puts the marks back in prose: as `unmask`, and the backslash of an escaped `\<` or `\![` goes, as in Obsidian.
+ * Code and math keep the backslash; they use `unmask`.
+ */
+export function unmaskProse(value: string, marks: MaskMarks): string {
+  return unmask(value.split(`\\${marks.escapedBang}`).join('!').split(`\\${marks.escapedLt}`).join('<'), marks);
+}
+
 /** Puts the marks back in `value`. In an address (`address: true`) the marks of percent-encoded forms count too and the angle brackets of `](<…>)` are dropped. */
 export function unmask(value: string, marks: MaskMarks, options: { address?: boolean } = {}): string {
   const address = options.address === true;
@@ -222,6 +246,11 @@ export type AddressKind =
   | { kind: 'vault'; path: string }
   | { kind: 'text' };
 
+/** Whether a decoded path is on another host or drive, has a scheme or holds a control character: never a path in the vault. */
+function notAVaultPath(path: string): boolean {
+  return /^(?:[\\/]{2}|\\|[a-z][a-z0-9+.-]*:)/i.test(path) || [...path].some((ch) => ch < ' ');
+}
+
 /** What an unmasked address is (D3). Anything that is not a vault path, an `http` or `https` address or a `data:image/` is text. */
 export function classifyAddress(address: string): AddressKind {
   const trimmed = address.trim();
@@ -246,7 +275,15 @@ export function classifyAddress(address: string): AddressKind {
   } catch {
     // An address that is not valid percent-encoding is a path as written.
   }
-  return { kind: 'vault', path };
+  // Checked after decoding, so `%2F%2Fhost` and `http%3A//host` are no vault paths either.
+  return notAVaultPath(path) ? { kind: 'text' } : { kind: 'vault', path };
+}
+
+/** The alt text of an image without its size, and the size: `Chart|300x200`, or `300` alone (Obsidian's syntax). */
+export function splitImageSize(label: string): { alt: string; width?: string; height?: string } {
+  const m = /^(?:([\s\S]*)\|)?(\d+)(?:x(\d+))?$/.exec(label.trim());
+  if (!m) return { alt: label };
+  return { alt: (m[1] ?? '').trim(), width: m[2], ...(m[3] === undefined ? {} : { height: m[3] }) };
 }
 
 /** The longest alt text in a link, so the host stays in view. */

@@ -11,7 +11,7 @@
 
 import { loadPrism, MarkdownRenderer, Platform, sanitizeHTMLToDom, setIcon } from 'obsidian';
 import type { App, Component } from 'obsidian';
-import { classifyAddress, findUnmasked, maskMarkdown, remoteImageLabel, unmask, type MaskMarks } from '../../core/chat/safe-markdown';
+import { classifyAddress, findUnmasked, maskMarkdown, remoteImageLabel, splitImageSize, unmask, unmaskProse, type MaskMarks } from '../../core/chat/safe-markdown';
 import type { Log } from '../../core/diagnostics/logger';
 import { isNotePath } from '../../core/notes/note-identity';
 import type { NoteResolver, RenderInfo } from './context';
@@ -47,6 +47,8 @@ interface Slot {
 
 interface RenderState {
   marks: MaskMarks;
+  /** The masked text, for the reference definitions of an image inside a link. */
+  masked: string;
   notes?: NoteResolver;
   /** Set when the first post processor has run for this target. */
   ran: boolean;
@@ -101,7 +103,7 @@ export class SafeMarkdown {
       const result = maskMarkdown(args.markdown);
       if (findUnmasked(result.text) !== null) throw new Error('The text still holds image or HTML syntax after masking');
       masked = result.text;
-      state = { marks: result.marks, notes: args.notes, ran: false, failure: null, slots: [], images: 0, embeds: 0, html: result.html };
+      state = { marks: result.marks, masked, notes: args.notes, ran: false, failure: null, slots: [], images: 0, embeds: 0, html: result.html };
     } catch (error) {
       el.empty();
       throw error;
@@ -201,19 +203,46 @@ function settleImages(root: HTMLElement, state: RenderState): void {
   }
 }
 
-/** `[![build](https://img.example/b.svg)](https://example.com/ci)`: Obsidian reads no link inside a link, so the inner image is left as the text `MARK[build](address)`. */
+/**
+ * `[![build](https://img.example/b.svg)](https://example.com/ci)`: Obsidian reads no link inside a link, so the inner
+ * image is left as the text `MARK[build](address)`, or `MARK[build][ref]` for a reference. Code in the link stays.
+ */
 function nestedImagesToText(a: HTMLElement, state: RenderState): void {
   const { marks } = state;
-  const pattern = new RegExp(`${escapeForRegExp(marks.bang)}\\[([^\\]]*)\\]\\(([^)]*)\\)`, 'g');
+  if (!(a.textContent ?? '').includes(marks.bang)) return;
+  const mark = escapeForRegExp(marks.bang);
+  const inline = new RegExp(`${mark}\\[([^\\]]*)\\]\\(((?:[^()]|\\([^()]*\\))*)\\)`, 'g');
+  const reference = new RegExp(`${mark}\\[([^\\]]*)\\](?:\\[([^\\]]*)\\])?`, 'g');
+  const label = (alt: string, address: string): string => {
+    const kind = classifyAddress(unmask(address, marks, { address: true }));
+    const text = unmaskProse(alt, marks).trim();
+    if (kind.kind === 'remote') state.images++;
+    return text !== '' ? text : kind.kind === 'remote' ? remoteImageLabel('', kind.host) : 'Image';
+  };
+  const settle = (text: string): string =>
+    text
+      .replace(inline, (_all, alt: string, address: string) => label(alt, address))
+      .replace(reference, (all, alt: string, ref: string | undefined) => {
+        const address = definitionOf(ref || alt, state.masked);
+        return address === null ? all : label(alt, address);
+      });
   walk(a, (node) => {
-    if (!isTextNode(node) || !(node.nodeValue ?? '').includes(marks.bang)) return;
-    node.nodeValue = (node.nodeValue ?? '').replace(pattern, (_all, alt: string, address: string) => {
-      const kind = classifyAddress(unmask(address, marks, { address: true }));
-      const text = unmask(alt, marks).trim();
-      if (kind.kind === 'remote') state.images++;
-      return text !== '' ? text : kind.kind === 'remote' ? remoteImageLabel('', kind.host) : 'Image';
-    });
+    if (node.nodeType === 1 && (node as HTMLElement).tagName === 'CODE') return false;
+    if (isTextNode(node) && (node.nodeValue ?? '').includes(marks.bang)) node.nodeValue = settle(node.nodeValue ?? '');
   });
+  // Emphasis characters in the address can split the image over several nodes.
+  const whole = a.textContent ?? '';
+  if (whole.includes(marks.bang) && !a.querySelector('code')) {
+    const settled = settle(whole);
+    if (settled !== whole) a.textContent = settled;
+  }
+}
+
+/** The address of the reference definition `[name]: address` in the text, or null. */
+function definitionOf(name: string, masked: string): string | null {
+  const wanted = name.trim().toLowerCase();
+  for (const match of masked.matchAll(/^ {0,3}\[([^\]\n]+)\]:[ \t]*(\S+)/gm)) if (match[1].trim().toLowerCase() === wanted) return match[2];
+  return null;
 }
 
 function escapeForRegExp(text: string): string {
@@ -223,7 +252,7 @@ function escapeForRegExp(text: string): string {
 /** Replaces the link `a`, which was an image or an embed, by what D3 says its address is. */
 function settleImage(a: HTMLElement, state: RenderState): void {
   const { marks, notes } = state;
-  const alt = unmask(a.textContent ?? '', marks);
+  const alt = unmaskProse(a.textContent ?? '', marks);
   const address = addressOf(a, marks);
   if (address === null) {
     // Obsidian's sanitizer dropped the address (`javascript:`): the alt text alone.
@@ -232,16 +261,18 @@ function settleImage(a: HTMLElement, state: RenderState): void {
     return;
   }
   const kind = classifyAddress(address);
+  // The size in `![Chart|300](…)` is no alt text, and neither is the address of `![[https://…]]`.
+  const { alt: name, ...size } = splitImageSize(alt === address ? '' : alt);
   switch (kind.kind) {
     case 'data-image':
-      a.replaceWith(createEl('img', { attr: { src: address, alt } }));
+      a.replaceWith(createEl('img', { attr: { src: address, alt: name, ...size } }));
       return;
     case 'remote':
       state.images++;
       a.replaceWith(
         createEl('a', {
           cls: 'external-link',
-          text: remoteImageLabel(alt, kind.host),
+          text: remoteImageLabel(name, kind.host),
           attr: { href: address, 'aria-label': address, 'data-tooltip-position': 'top', rel: 'noopener nofollow', target: '_blank' },
         }),
       );
@@ -257,7 +288,7 @@ function settleImage(a: HTMLElement, state: RenderState): void {
       const resolved = notes?.resolveNote(kind.path) ?? null;
       if (resolved && isMediaPath(resolved)) {
         // Obsidian's own embed element: it loads the file from the vault right after the post processors.
-        a.replaceWith(createEl('span', { cls: 'internal-embed', attr: { src: kind.path, alt } }));
+        a.replaceWith(createEl('span', { cls: 'internal-embed', attr: { src: kind.path, alt: name || kind.path, ...size } }));
         return;
       }
       if (resolved && isNotePath(resolved) && notes) {
@@ -274,14 +305,15 @@ function settleImage(a: HTMLElement, state: RenderState): void {
 }
 
 /** Whether `a` is a link inside the document or the vault: a note link, a tag, a place in the same text. */
-function isInternalLink(a: HTMLElement): boolean {
-  if (a.hasClass('internal-link') || a.hasClass('tag')) return true;
-  return (a.getAttribute('href') ?? '').startsWith('#');
+function isInternalLink(a: HTMLElement, marks: MaskMarks): boolean {
+  if ((a.getAttribute('href') ?? '').startsWith('#')) return true;
+  // `[[https://host/x]]` is a note link to Obsidian, but its address is outside.
+  return a.hasClass('internal-link') && classifyAddress(addressOf(a, marks) ?? '').kind === 'vault';
 }
 
 function takeOutLinks(root: HTMLElement, state: RenderState): void {
   for (const a of elementsBelow(root)) {
-    if (a.tagName !== 'A' || isInternalLink(a) || a.closest('pre, code')) continue;
+    if (a.tagName !== 'A' || isInternalLink(a, state.marks) || a.closest('pre, code')) continue;
     state.slots.push(takeOut(a, 'link', 'kinetic-link-slot'));
   }
 }
@@ -365,11 +397,13 @@ function unmaskTree(root: HTMLElement, marks: MaskMarks): void {
       if (next !== value) el.setAttribute(name, next);
     }
   };
+  /** Code and math show a backslash as written. */
+  const raw = (node: Node): boolean => !!node.parentElement?.closest('pre, code, .math');
   fix(root);
   walk(root, (node) => {
     if (isTextNode(node)) {
       const value = node.nodeValue ?? '';
-      const next = unmask(value, marks);
+      const next = raw(node) ? unmask(value, marks) : unmaskProse(value, marks);
       if (next !== value) node.nodeValue = next;
     } else if (node.nodeType === 1) fix(node as HTMLElement);
   });
@@ -407,8 +441,11 @@ interface PrismLike {
 
 /** A fenced or indented block: its code as written, highlighted, with Obsidian's copy button. */
 function restoreBlock(pre: HTMLElement, marks: MaskMarks, prism: PrismLike | null): void {
-  const code = pre.querySelector('code') as HTMLElement | null;
+  // A `<pre>` written as HTML may hold no `code`, or text beside it: then all of its text is the code.
+  const only = childNodesOf(pre).length === 1 ? (childNodesOf(pre)[0] as HTMLElement) : null;
+  const code = only?.tagName === 'CODE' ? only : null;
   const written = unmask((code ?? pre).textContent ?? '', marks);
+  if (!code) pre.empty();
   const target = code ?? pre.createEl('code');
   const language = /(?:^|\s)language-([\w+-]+)/.exec(target.className)?.[1]?.toLowerCase();
   target.empty();
@@ -421,7 +458,6 @@ function restoreBlock(pre: HTMLElement, marks: MaskMarks, prism: PrismLike | nul
     }
   } else target.textContent = written;
   target.addClass('is-loaded');
-  for (const old of Array.from(pre.querySelectorAll('button'))) old.remove();
   const button = pre.createEl('button', { cls: 'copy-code-button', attr: { 'aria-label': 'Copy' } });
   setIcon(button, 'copy');
   button.addEventListener('click', (event: Event) => {

@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 
-const { maskMarkdown, unmask, classifyAddress, remoteImageLabel, findUnmasked, ALLOWED_TAGS, ALT_LIMIT } = loadSource('core/chat/safe-markdown.ts');
+const { maskMarkdown, unmask, classifyAddress, remoteImageLabel, findUnmasked, ALLOWED_TAGS, ALT_LIMIT, unmaskProse } = loadSource('core/chat/safe-markdown.ts');
 
 /** The checker of the tests, independent of the module's scanner: every `<` starts an allowed form. */
 function problems(masked) {
@@ -264,4 +264,19 @@ test('remoteImageLabel: alt text and host, or "Image" and host; a long alt text 
   const long = remoteImageLabel('x'.repeat(500), 'cdn.example.com');
   assert.ok(long.endsWith('(cdn.example.com)'));
   assert.ok(long.length <= ALT_LIMIT + ' (cdn.example.com)'.length);
+});
+
+test('classifyAddress: an address that leaves the vault only once decoded is text', () => {
+  for (const address of ['%2F%2Fhost/a.png', '/%5Chost/a.png', '\\server\\share\\a.png', 'http%3A//host/a.png', 'ht\ttp://host/a.png']) {
+    assert.deepEqual(classifyAddress(address), { kind: 'text' }, JSON.stringify(address));
+  }
+});
+
+test('an escaped `\\<` and `\\![` lose their backslash in prose and keep it in code; two backslashes escape nothing', () => {
+  const written = 'a \\< b \\![x](y) \\\\<i';
+  const { text, marks, images } = maskMarkdown(written);
+  assert.equal(images, 0, 'an ordinary link after a `!`, no image');
+  assert.ok(!text.includes('![') && !text.includes('<'));
+  assert.equal(unmask(text, marks), written);
+  assert.equal(unmaskProse(text, marks), 'a < b ![x](y) \\\\<i');
 });
