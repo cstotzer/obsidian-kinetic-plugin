@@ -17,10 +17,21 @@ export interface DeclinedNote {
   how: 'reverted' | 'trashed';
   /** Changes that stayed because the user had edited them. */
   kept: number;
+  /** Whether text changes were declined; false for a decline of only a move. Default true. */
+  text?: boolean;
+  /** The note was moved back: it was at `from`, it is at `to` now (vault-move-note, design.md D12). */
+  moved?: { from: string; to: string };
 }
 
 function line(note: DeclinedNote): string {
-  const link = noteLink(note.path);
+  const moved = note.moved ? `- The user declined moving ${noteLink(note.moved.to)} to ${noteLink(note.moved.from)}; it is back at ${noteLink(note.moved.to)}.` : null;
+  if (note.text === false) return moved ?? '';
+  const text = textLine(note);
+  return moved ? `${moved}\n${text}` : text;
+}
+
+function textLine(note: DeclinedNote): string {
+  const link = noteLink(note.moved ? note.moved.to : note.path);
   if (note.how === 'trashed') return `- The user declined the note ${link} you created. It is in the trash and no longer in the vault.`;
   if (note.kept > 0) return `- The user declined your changes to ${link}; ${note.kept} of them stayed because the user had edited them. Read it again before you rely on it.`;
   return `- The user declined your changes to ${link}. The note is back to its text from before your edits. Read it again before you rely on it.`;

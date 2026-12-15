@@ -562,17 +562,42 @@ export class ReviewSet {
 
   private async declineEach(conversationId: string, paths: readonly string[], trigger: ReviewTrigger, turn: string | undefined, options: DeclineManyOptions): Promise<DeclineOutcome[]> {
     const outcomes: DeclineOutcome[] = [];
+    const ofPath: string[] = [];
     let overwritten = 0;
     for (const path of paths) {
       if (options.prepare && !(await options.prepare(path))) {
         outcomes.push({ type: 'failed', path });
+        ofPath.push(path);
         continue;
       }
       const running = this.start(conversationId, path, trigger, { turn, overwrite: options.overwrite }, false);
       if (!running) continue;
       const { outcome, overwrote } = await running.ran;
-      if (outcome) outcomes.push(outcome);
+      if (outcome) {
+        outcomes.push(outcome);
+        ofPath.push(path);
+      }
       if (overwrote) overwritten++;
+    }
+    // A note whose old place another note of this decline held is tried again once that place is free (D11).
+    const freed = (o: DeclineOutcome): boolean => o.type === 'declined' && (o.how === 'trashed' || o.moves?.back !== undefined);
+    let pending = outcomes.flatMap((o, i) => (o.type === 'declined' && o.moves?.taken !== undefined ? [i] : []));
+    let someFreed = outcomes.some(freed);
+    while (pending.length > 0 && someFreed) {
+      someFreed = false;
+      const again: number[] = [];
+      for (const i of pending) {
+        const earlier = outcomes[i] as Extract<DeclineOutcome, { type: 'declined' }>;
+        const running = this.start(conversationId, ofPath[i], trigger, { turn, overwrite: options.overwrite }, false);
+        if (!running) continue;
+        const { outcome } = await running.ran;
+        if (outcome?.type !== 'declined') continue;
+        // The text was taken back the first time; this outcome is only about the move.
+        outcomes[i] = { ...outcome, how: earlier.how, reverted: earlier.reverted, kept: earlier.kept, keptLater: earlier.keptLater, overwritten: earlier.overwritten };
+        if (outcome.moves?.back !== undefined) someFreed = true;
+        if (outcome.moves?.taken !== undefined) again.push(i);
+      }
+      pending = again;
     }
     this.logOverwritten(overwritten);
     return outcomes;

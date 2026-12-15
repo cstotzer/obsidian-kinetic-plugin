@@ -93,3 +93,14 @@ test('a reply decline of two notes queues two lines in decline order; an overwri
   assert.equal(a, '- The user declined your changes to [[A]]. The note is back to its text from before your edits. Read it again before you rely on it.');
   assert.match(b, /\[\[B\]\]/);
 });
+
+test('a note moved back: the agent line names both places by link, then the text line when text was taken back too', () => {
+  const { notes } = setup();
+  notes.queue('c1', { path: 'Projects/Plan.md', how: 'reverted', kept: 0, text: false, moved: { from: 'Projects/Plan.md', to: 'Inbox/Plan.md' } });
+  notes.queue('c1', { path: 'Projects/Ideas.md', how: 'reverted', kept: 0, moved: { from: 'Projects/Ideas.md', to: 'Inbox/Ideas.md' } });
+  const lines = notes.take('c1').split('\n');
+  assert.equal(lines[1], '- The user declined moving [[Inbox/Plan]] to [[Projects/Plan]]; it is back at [[Inbox/Plan]].');
+  assert.equal(lines[2], '- The user declined moving [[Inbox/Ideas]] to [[Projects/Ideas]]; it is back at [[Inbox/Ideas]].');
+  assert.match(lines[3], /^- The user declined your changes to \[\[Inbox\/Ideas\]\]/);
+  assert.ok(!lines.join('\n').includes('.md'));
+});

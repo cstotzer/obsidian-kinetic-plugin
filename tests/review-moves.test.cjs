@@ -337,3 +337,51 @@ test('no log line holds note text', async () => {
   await reviews.decline('c1', 'Projects/Plan.md', 'button');
   assert.ok(!entries.some((e) => e.text.includes('Status')), 'no text');
 });
+
+// ── 3.3: Decline all and a reply repeat notes whose old place was taken (D11) ──
+
+test('Decline all: a note created at the freed place is trashed, then the moved note goes back', async () => {
+  const { reviews, move, write, vault } = setup({ notes: { 'Projects/Plan.md': FINAL, 'Inbox/Plan.md': 'new' } });
+  move('Inbox/Plan.md', 'Projects/Plan.md');
+  write('Inbox/Plan.md', { before: null, after: 'new', tool: 'vault_create_note' });
+  const outcomes = await reviews.declineAll('c1', 'button');
+  assert.equal(outcomes.length, 2);
+  assert.equal(vault.textOf('Inbox/Plan.md'), FINAL);
+  assert.equal(vault.stat('Projects/Plan.md'), null);
+  assert.equal(reviews.openCount, 0);
+  assert.ok(outcomes.some((o) => o.moves?.back), 'the outcome says it was moved back');
+  assert.ok(!outcomes.some((o) => o.moves?.taken !== undefined), 'no outcome is left as taken');
+});
+
+test('Decline all: a chain, each note moved into the place the next one left, all go back', async () => {
+  // X: A>B, Y: B>C (Y was at B before X arrived? no: Y moved away first), modelled as separate reviews.
+  const { reviews, vault } = setup({ notes: { 'B.md': 'x', 'C.md': 'y' } });
+  const add = (id, from, to, at) => {
+    reviews.bind(id, 'c1', 't1');
+    reviews.add({ kind: 'move', id, tool: 'vault_move_note', from, to, at });
+  };
+  add('m1', 'B.md', 'C.md', 1); // y: B -> C
+  add('m2', 'A.md', 'B.md', 2); // x: A -> B
+  const outcomes = await reviews.declineAll('c1', 'button');
+  assert.equal(outcomes.length, 2);
+  assert.ok(outcomes.every((o) => o.moves?.back), 'both moved back');
+  assert.equal(vault.textOf('A.md'), 'x');
+  assert.equal(vault.textOf('B.md'), 'y');
+  assert.equal(reviews.openCount, 0);
+});
+
+test('Decline all: a swap whose places stay taken ends the loop, both moves stay open, with warn lines', async () => {
+  const { reviews, vault, lines } = setup({ notes: { 'B.md': 'x', 'A.md': 'y' } });
+  const add = (id, from, to, at) => {
+    reviews.bind(id, 'c1', 't1');
+    reviews.add({ kind: 'move', id, tool: 'vault_move_note', from, to, at });
+  };
+  add('m1', 'A.md', 'B.md', 1);
+  add('m2', 'B.md', 'A.md', 2);
+  const outcomes = await reviews.declineAll('c1', 'button');
+  assert.equal(outcomes.length, 2);
+  assert.deepEqual(vault.moves, []);
+  assert.ok(outcomes.every((o) => o.moves?.taken !== undefined));
+  assert.equal(reviews.openCount, 2);
+  assert.ok(lines('warn').some((l) => l.startsWith('Move back refused by button')));
+});

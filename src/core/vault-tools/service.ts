@@ -80,7 +80,13 @@ export class VaultTools {
       log: options.log,
       now: ctx.now,
       count: options.reviewCount,
-      onDeclined: (conversationId, outcome) => this.declinedNotes.queue(conversationId, { path: outcome.path, how: outcome.how, kept: outcome.kept + outcome.keptLater }),
+      onDeclined: (conversationId, outcome) => {
+        const text = !(outcome.moves && outcome.reverted + outcome.kept + outcome.keptLater + outcome.overwritten === 0);
+        const moved = outcome.moves?.back;
+        // A decline of only a move that was not taken back tells the agent nothing.
+        if (!text && !moved) return;
+        this.declinedNotes.queue(conversationId, { path: outcome.path, how: outcome.how, kept: outcome.kept + outcome.keptLater, ...(text ? {} : { text }), ...(moved ? { moved: { from: moved.from, to: moved.to } } : {}) });
+      },
     });
     this.journal = new UndoJournal({ log: options.log, now: ctx.now, onRecorded: (entry) => this.reviews.add(entry) });
     this.all = this.build(ctx);
