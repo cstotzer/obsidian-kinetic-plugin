@@ -99,7 +99,12 @@ function fakeObsidian({ prefix = 'app://vault/', prism = true } = {}) {
     sanitizeHTMLToDom: (html) => {
       const frag = new FakeElement('span');
       frag.setAttribute('data-html', html);
-      frag.ownText = html.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
+      let text = html;
+      for (let prev = null; prev !== text;) {
+        prev = text;
+        text = text.replace(/<[^>]*>/g, '');
+      }
+      frag.ownText = text.replace(/&lt;/g, '<').replace(/&amp;/g, '&');
       return frag;
     },
     loadMathJax: async () => {

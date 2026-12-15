@@ -14,7 +14,10 @@ function problems(masked) {
   for (let i = masked.indexOf('<'); i >= 0; i = masked.indexOf('<', i + 1)) {
     const rest = masked.slice(i);
     const tag = /^<(\/?)([a-zA-Z][a-zA-Z0-9]*)( ?\/)?>/.exec(rest);
-    if (/^<!--(?!-?>)/.test(rest) && /-->/.test(rest.slice(4)) && !rest.slice(0, rest.indexOf('-->')).includes('--!>')) continue;
+    if (rest.startsWith('<!--') && !rest.startsWith('<!-->') && !rest.startsWith('<!--->')) {
+      const end = rest.indexOf('-->', 4);
+      if (end >= 0 && !rest.slice(0, end).includes('--!>')) continue;
+    }
     if (/^<(https?:\/\/|mailto:)[^\s<>]*>/i.test(rest)) continue;
     if (tag && ALLOWED_TAGS.has(tag[2].toLowerCase()) && !(tag[1] === '/' && tag[3])) continue;
     found.push(`< at ${i}: ${rest.slice(0, 20)}`);
