@@ -19,6 +19,27 @@ export type VaultFrontmatter =
   | { found: true; data: Record<string, unknown> }
   | { found: true; error: true; raw: string };
 
+/** What became of the links to a moved note (vault-move-note, design.md D6). `notes` counts the notes concerned. */
+export type MovedLinks = { state: 'none' | 'unknown' } | { state: 'intact' | 'updated' | 'kept'; notes: number };
+
+/** A link Obsidian rewrote: the whole link as written before and after. */
+export interface LinkRewrite {
+  from: string;
+  to: string;
+}
+
+/** A reviewed note, or the moved one, in which Obsidian changed only links. `path` is where the note is now. */
+export interface RewrittenNote {
+  path: string;
+  changes: LinkRewrite[];
+}
+
+/** The result of `moveNote`: `missing` and `exists` moved nothing. `error` is a failure after the move. */
+export type MoveOutcome =
+  | { type: 'moved'; links: MovedLinks; rewritten: RewrittenNote[]; unclear: number; error?: unknown }
+  | { type: 'missing' }
+  | { type: 'exists' };
+
 export interface VaultPort {
   /** The vault's config folder (`app.vault.configDir`), e.g. `.obsidian`. */
   readonly configDir: string;
@@ -77,6 +98,15 @@ export interface VaultPort {
    * path. Rejects on any other error. `fn` may run more than once.
    */
   transform(path: string, fn: (text: string) => string | null): Promise<'written' | 'unchanged' | 'missing'>;
+
+  /**
+   * Renames or moves the note with Obsidian's own rename (fileManager.renameFile), creating missing parent folders;
+   * `missing` when no note is at `from`, `exists` when anything is at `to` in any case (the note itself apart: a change
+   * of case). Moves of this port run one after another. `onMoved` runs once, when the note is at `to`, before
+   * Obsidian handles its links (the call itself waits for Obsidian's dialog). `reviewed` is asked right before the
+   * rename: the notes whose links are compared before and after (design.md D4). Rejects when the note was not moved.
+   */
+  moveNote(from: string, to: string, options: { onMoved: () => void; reviewed: () => readonly string[] }): Promise<MoveOutcome>;
 
   // ── Trash (vault-undo, design.md Decision 3). ──
 

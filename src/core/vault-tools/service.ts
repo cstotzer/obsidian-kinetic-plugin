@@ -26,7 +26,7 @@ import { SEARCH_NOTES, searchNotesTool } from './search';
 import { checkPath, type AgentFolderEntries, type AgentFolders } from './scope';
 import type { VaultToolsSettings } from './settings';
 import { KINETIC_FOLDER_DEFAULT } from '../kinetic-folder/settings';
-import { appendNoteTool, createNoteTool, editNoteTool, writeRules } from './write-tools';
+import { appendNoteTool, createNoteTool, editNoteTool, moveNoteTool, writeRules } from './write-tools';
 
 export interface VaultToolsOptions {
   port: VaultPort;
@@ -80,7 +80,13 @@ export class VaultTools {
       log: options.log,
       now: ctx.now,
       count: options.reviewCount,
-      onDeclined: (conversationId, outcome) => this.declinedNotes.queue(conversationId, { path: outcome.path, how: outcome.how, kept: outcome.kept + outcome.keptLater }),
+      onDeclined: (conversationId, outcome) => {
+        const text = !(outcome.moves && outcome.reverted + outcome.kept + outcome.keptLater + outcome.overwritten === 0);
+        const moved = outcome.moves?.back;
+        // A decline of only a move that was not taken back tells the agent nothing.
+        if (!text && !moved) return;
+        this.declinedNotes.queue(conversationId, { path: outcome.path, how: outcome.how, kept: outcome.kept + outcome.keptLater, ...(text ? {} : { text }), ...(moved ? { moved: { from: moved.from, to: moved.to } } : {}) });
+      },
     });
     this.journal = new UndoJournal({ log: options.log, now: ctx.now, onRecorded: (entry) => this.reviews.add(entry) });
     this.all = this.build(ctx);
@@ -134,7 +140,7 @@ export class VaultTools {
     return Object.freeze([
       readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx), relatedNotesTool(ctx),
       createNoteTool(ctx, this.queue, this.journal), editNoteTool(ctx, this.queue, this.journal),
-      appendNoteTool(ctx, this.queue, this.journal),
+      appendNoteTool(ctx, this.queue, this.journal), moveNoteTool(ctx, this.queue, this.journal, this.reviews),
     ]);
   }
 

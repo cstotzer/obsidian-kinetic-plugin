@@ -13,7 +13,7 @@ test('every alias of pick 3 maps to its tools', () => {
   assert.deepEqual(map('read').tools, ['vault_read_note', 'vault_list_folder']);
   assert.deepEqual(map('view').tools, ['vault_read_note', 'vault_list_folder']);
   assert.deepEqual(map('search').tools, ['vault_search_notes', 'vault_related_notes']);
-  assert.deepEqual(map('edit').tools, ['vault_create_note', 'vault_edit_note', 'vault_append_note']);
+  assert.deepEqual(map('edit').tools, ['vault_create_note', 'vault_edit_note', 'vault_append_note', 'vault_move_note']);
   assert.deepEqual(map('web').tools, ['web_fetch']);
   assert.deepEqual(map('fetch').tools, ['web_fetch']);
   assert.deepEqual(Object.keys(COPILOT_TOOL_ALIASES).sort(), ['agent', 'custom-agent', 'edit', 'fetch', 'read', 'search', 'todo', 'view', 'web']);
@@ -33,7 +33,7 @@ test('names that map to nothing are dropped and reported as typed, in order', ()
 
 test('the spec example: read, edit, web_fetch, execute, github/*', () => {
   const result = map('read', 'edit', 'web_fetch', 'execute', 'github/*');
-  assert.deepEqual(result.tools, ['vault_read_note', 'vault_list_folder', 'vault_create_note', 'vault_edit_note', 'vault_append_note', 'web_fetch']);
+  assert.deepEqual(result.tools, ['vault_read_note', 'vault_list_folder', 'vault_create_note', 'vault_edit_note', 'vault_append_note', 'vault_move_note', 'web_fetch']);
   assert.deepEqual(result.dropped, ['execute', 'github/*']);
 });
 
@@ -88,4 +88,6 @@ test('`skill` in an agent\'s tools is kept, nothing dropped (skill-tool)', () =>
 test('vault_append_note is kept by name and known to the chat (vault-append-note 3.1)', () => {
   assert.deepEqual(map('vault_append_note'), { tools: ['vault_append_note'], dropped: [] });
   assert.ok(chatStaticToolNames(VAULT_TOOL_NAMES).has('vault_append_note'));
+  assert.deepEqual(map('vault_move_note'), { tools: ['vault_move_note'], dropped: [] });
+  assert.ok(chatStaticToolNames(VAULT_TOOL_NAMES).has('vault_move_note'));
 });

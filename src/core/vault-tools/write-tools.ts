@@ -16,10 +16,12 @@ import type { UndoJournal } from './journal';
 import { ambiguityClause } from './note-ref';
 import type { NoteWriteQueue } from './note-queue';
 import {
-  APPEND_NOTE, CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS,
-  appendRefusal, checkAppend, checkCreate, checkEdit, editRefusal, failureOf, noteExists, noteMissing, replaceOnce, type Replaced,
+  APPEND_NOTE, CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, MOVE_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS,
+  appendRefusal, checkAppend, checkCreate, checkEdit, checkMove, editRefusal, failureOf, moveNoteExists, moveNoteMissing, noteExists, noteMissing, replaceOnce, type Replaced,
 } from './plan';
-import { writeFailed } from './results';
+import type { MovedLinks } from '../ports/vault';
+import type { ReviewSet } from './review';
+import { moveFailed, writeFailed } from './results';
 
 /** A write's result; `applied` is what the undo journal records. The SDK mapping ignores it. */
 export type WriteToolResult = PluginToolResult & { applied?: { path: string; before: string | null; after: string } };
@@ -28,7 +30,8 @@ const CREATE_DESCRIPTION =
   'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown. '
   + 'Give the new note as its link, e.g. `[[Projects/Ideas]]`: a link with folders creates the note there, with missing folders; '
   + 'a link without a folder, e.g. `[[Ideas]]`, puts it where the user\'s Obsidian creates new notes. A vault path works too. '
-  + 'The note is created at once; the user reviews the agent\'s changes afterwards. Fails if the link already names a note; use vault_edit_note to change one.';
+  + 'The note is created at once; the user reviews the agent\'s changes afterwards. Fails if the link already names a note; use vault_edit_note to change one. '
+  + 'To rename or move a note, use vault_move_note.';
 
 const EDIT_DESCRIPTION =
   'Change a note in the user\'s Obsidian vault by replacing one passage, in Obsidian Flavored Markdown. Give the note as its link, '
@@ -44,11 +47,17 @@ const APPEND_DESCRIPTION =
   + 'after its subsections; a vault path works too. No need to read the note first. '
   + 'It never creates a note or a section: use vault_create_note for a new note. The change applies at once; the user reviews the agent\'s changes afterwards.';
 
+const MOVE_DESCRIPTION =
+  'Rename a note in the user\'s Obsidian vault or move it to another folder. Give the note as its link, e.g. `[[Inbox/Plan]]`, and its new place in new_path: '
+  + 'a link with a folder, e.g. `[[Projects/Plan]]`, moves it there, with missing folders; a link without a folder, e.g. `[[Roadmap]]`, renames it in its folder. '
+  + 'Use this instead of creating a copy. Obsidian handles the links to the note, so do not edit them yourself. It moves one note, never a folder. '
+  + 'The change applies at once; the user reviews the agent\'s changes afterwards.';
+
 const fmt = (n: number) => n.toLocaleString('en-US');
 
 /** The rules of the write tools: write access and nothing else. No card shows for a write, so no rule describes a call (write-without-card, Decision 8). */
 export function writeRules(): ToolRule[] {
-  return [{ name: CREATE_NOTE, access: 'write' }, { name: EDIT_NOTE, access: 'write' }, { name: APPEND_NOTE, access: 'write' }];
+  return [{ name: CREATE_NOTE, access: 'write' }, { name: EDIT_NOTE, access: 'write' }, { name: APPEND_NOTE, access: 'write' }, { name: MOVE_NOTE, access: 'write' }];
 }
 
 export function createNoteTool(ctx: VaultToolContext, queue: NoteWriteQueue, journal: UndoJournal): PluginTool {
@@ -103,6 +112,24 @@ export function appendNoteTool(ctx: VaultToolContext, queue: NoteWriteQueue, jou
       additionalProperties: false,
     },
     handler: (args, call) => appendNote(ctx, queue, journal, args, call),
+  };
+}
+
+export function moveNoteTool(ctx: VaultToolContext, queue: NoteWriteQueue, journal: UndoJournal, reviews: ReviewSet): PluginTool {
+  return {
+    name: MOVE_NOTE,
+    description: MOVE_DESCRIPTION,
+    access: 'write',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'The note: its link, e.g. `[[Inbox/Plan]]`, or its vault path.' },
+        new_path: { type: 'string', description: 'Its new place: `[[Projects/Plan]]` to move it there, `[[Roadmap]]` to rename it in its folder, or a vault path from the vault root, e.g. `Projects/Plan.md`.' },
+      },
+      required: ['path', 'new_path'],
+      additionalProperties: false,
+    },
+    handler: (args, call) => moveNote(ctx, queue, journal, reviews, args, call),
   };
 }
 
@@ -232,4 +259,76 @@ async function appendNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal:
     const clause = ambiguityClause(link);
     return { ok: true, text: `Appended ${added} to ${target} (${sizes}).${clause === '' ? '' : ` ${clause}`}`, applied };
   });
+}
+
+const notesOf = (n: number): string => (n === 1 ? '1 note' : `${n} notes`);
+
+/** What became of the links, as the result says it (design.md D6) and as the info line abbreviates it. */
+function linkSentence(links: MovedLinks): { text: string; log: string } {
+  switch (links.state) {
+    case 'none': return { text: 'No other note links to it.', log: 'none' };
+    case 'intact': return { text: `Links to it in ${notesOf(links.notes)} still work.`, log: `intact in ${notesOf(links.notes)}` };
+    case 'updated': return { text: `Obsidian updated the links to it in ${notesOf(links.notes)}.`, log: `updated in ${notesOf(links.notes)}` };
+    case 'kept':
+      return {
+        text: `Links to it in ${notesOf(links.notes)} still use the old name and no longer open it; Obsidian did not update them. Change them only if the user asks.`,
+        log: `kept in ${notesOf(links.notes)}`,
+      };
+    case 'unknown': return { text: 'It is not known whether links to it were updated.', log: 'unknown' };
+  }
+}
+
+/**
+ * vault_move_note: the checks, then Obsidian's rename inside the queue of both places. The move is recorded and the
+ * review follows the rename as soon as the note is at its new place, while Obsidian's dialog may still be open (D5).
+ */
+async function moveNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal: UndoJournal, reviews: ReviewSet, args: unknown, call: PluginToolCall): Promise<WriteToolResult> {
+  const tool = MOVE_NOTE;
+  const off = refuseWriteWhenOff(ctx, tool);
+  if (off) return off;
+  const checked = checkMove(ctx, args);
+  if (!checked.ok) return failureOf(checked);
+  const { from, to, link, droppedDisplay } = checked.check;
+
+  return queue.run([from, to], async (): Promise<WriteToolResult> => {
+    const started = ctx.now();
+    let recorded = false;
+    let outcome;
+    try {
+      outcome = await ctx.port.moveNote(from, to, {
+        onMoved: () => {
+          if (recorded) return;
+          recorded = true;
+          // The review follows the note first, so the move joins the review at the new place.
+          reviews.renamed(from, to);
+          journal.recordMove({ id: call.toolCallId, from, to });
+          ctx.log.debug(`Note moved, Obsidian handles its links: ${from} → ${to}`);
+        },
+        reviewed: () => reviews.reviewedPaths(),
+      });
+    } catch (error) {
+      ctx.log.error(recorded ? `Links of ${to} failed after the move` : `Moving ${from} failed`, error);
+      return recorded ? movedResult(ctx, { from, to, links: { state: 'unknown' }, droppedDisplay, link, started }) : moveFailed(from);
+    }
+    if (outcome.type === 'missing') return moveNoteMissing(ctx, from, noteLink(from));
+    if (outcome.type === 'exists') return moveNoteExists(ctx, from, to, ctx.port.findIgnoringCase(to) ?? to);
+    if (outcome.error !== undefined) ctx.log.error(`Links of ${to} failed after the move`, outcome.error);
+    // The links Obsidian rewrote in reviewed notes are not the user's edits (D4).
+    reviews.relink(outcome.rewritten, outcome.unclear);
+    return movedResult(ctx, { from, to, links: outcome.links, droppedDisplay, link, started, failed: outcome.error !== undefined });
+  });
+}
+
+function movedResult(
+  ctx: VaultToolContext,
+  moved: { from: string; to: string; links: MovedLinks; droppedDisplay?: string; link?: Parameters<typeof ambiguityClause>[0]; started: number; failed?: boolean },
+): WriteToolResult {
+  const { from, to, links } = moved;
+  const sentence = linkSentence(links);
+  const waited = ctx.now() - moved.started;
+  ctx.log.info(`Write applied: ${MOVE_NOTE} ${from} → ${to} (links: ${sentence.log}${waited >= 1_000 ? `, ${Math.round(waited / 1_000)} s` : ''})`);
+  const dropped = moved.droppedDisplay === undefined ? '' : ` The display text \`${moved.droppedDisplay}\` was dropped.`;
+  const clause = ambiguityClause(moved.link);
+  const failed = moved.failed ? ' Obsidian failed while it handled the links.' : '';
+  return { ok: true, text: `Moved ${noteLink(from)} to ${noteLink(to)}.${failed} ${sentence.text}${dropped}${clause === '' ? '' : ` ${clause}`}` };
 }

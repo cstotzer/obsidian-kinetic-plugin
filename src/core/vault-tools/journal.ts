@@ -6,7 +6,7 @@
 
 import type { Log } from '../diagnostics/logger';
 import { Emitter } from '../events/emitter';
-import type { WriteToolName } from './plan';
+import type { MOVE_NOTE, WriteToolName } from './plan';
 
 /** How many applied writes the journal keeps; the oldest is dropped beyond. */
 export const UNDO_JOURNAL_CAP = 100;
@@ -15,7 +15,9 @@ export const RECENT_WRITES_MS = 10 * 60_000;
 /** How many of those notes it waits for at most. */
 export const RECENT_WRITES_MAX = 50;
 
-export interface UndoEntry {
+/** A write that changed a note's text. */
+export interface TextEntry {
+  readonly kind: 'text';
   /** The write's tool call id. */
   readonly id: string;
   readonly tool: WriteToolName;
@@ -25,6 +27,18 @@ export interface UndoEntry {
   readonly after: string;
   readonly at: number;
 }
+
+/** A move: the note was at `from` and is now at `to` (vault-move-note, design.md D1). */
+export interface MoveEntry {
+  readonly kind: 'move';
+  readonly id: string;
+  readonly tool: typeof MOVE_NOTE;
+  readonly from: string;
+  readonly to: string;
+  readonly at: number;
+}
+
+export type UndoEntry = TextEntry | MoveEntry;
 
 export interface UndoJournalOptions {
   /** The `vault-tools` log. */
@@ -58,13 +72,25 @@ export class UndoJournal {
   }
 
   /** Records an applied write; beyond the cap the oldest entry is dropped. */
-  record(write: { id: string; tool: WriteToolName; path: string; before: string | null; after: string }): UndoEntry {
-    const entry: UndoEntry = { ...write, at: this.now() };
-    this.entries = this.entries.filter((e) => e.id !== write.id);
+  record(write: { id: string; tool: WriteToolName; path: string; before: string | null; after: string }): TextEntry {
+    const entry: TextEntry = { kind: 'text', ...write, at: this.now() };
+    this.push(entry, `${entry.tool} ${entry.path}`);
+    return entry;
+  }
+
+  /** Records an applied move, as soon as the note is at its new place (design.md D5). */
+  recordMove(move: { id: string; from: string; to: string }): MoveEntry {
+    const entry: MoveEntry = { kind: 'move', id: move.id, tool: 'vault_move_note', from: move.from, to: move.to, at: this.now() };
+    this.push(entry, `${entry.tool} ${entry.from} → ${entry.to}`);
+    return entry;
+  }
+
+  private push(entry: UndoEntry, what: string): void {
+    this.entries = this.entries.filter((e) => e.id !== entry.id);
     this.entries.push(entry);
     let dropped: UndoEntry | undefined;
     if (this.entries.length > this.cap) dropped = this.entries.shift();
-    this.options.log.debug(`Journal: recorded ${entry.tool} ${entry.path}; ${this.entries.length} entries${dropped ? ', dropped oldest' : ''}`);
+    this.options.log.debug(`Journal: recorded ${what}; ${this.entries.length} entries${dropped ? ', dropped oldest' : ''}`);
     if (dropped) this.events.emit('changed', dropped.id);
     this.events.emit('changed', entry.id);
     try {
@@ -72,15 +98,25 @@ export class UndoJournal {
     } catch (error) {
       this.options.log.error('A journal listener failed', error);
     }
-    return entry;
   }
 
-  /** The distinct paths written in the last `sinceMs`, newest first, at most `max` (renames are not followed). */
+  /**
+   * The distinct paths written in the last `sinceMs`, newest first, at most `max`. A move gives its new path, and
+   * the older writes of the place it moved away from are left out: nothing is there any more.
+   */
   recentPaths(sinceMs: number, max: number = RECENT_WRITES_MAX): string[] {
     const from = this.now() - sinceMs;
     const paths = new Set<string>();
+    const gone = new Set<string>();
     for (let i = this.entries.length - 1; i >= 0 && paths.size < max; i--) {
-      if (this.entries[i].at >= from) paths.add(this.entries[i].path);
+      const entry = this.entries[i];
+      if (entry.at < from) continue;
+      if (entry.kind === 'move') {
+        gone.add(entry.from);
+        if (!gone.has(entry.to)) paths.add(entry.to);
+      } else if (!gone.has(entry.path)) {
+        paths.add(entry.path);
+      }
     }
     return [...paths];
   }

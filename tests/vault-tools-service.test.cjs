@@ -20,9 +20,9 @@ function setup(enabled = true) {
 }
 
 const NAMES = ['vault_read_note', 'vault_list_folder', 'vault_search_notes'];
-const WRITE_NAMES = ['vault_create_note', 'vault_edit_note', 'vault_append_note'];
+const WRITE_NAMES = ['vault_create_note', 'vault_edit_note', 'vault_append_note', 'vault_move_note'];
 
-test('tools(): the three read tools with note changes off; all six, in order, with them on; read live', () => {
+test('tools(): the three read tools with note changes off; all seven, in order, with them on; read live', () => {
   const { service, settings } = setup(false);
   assert.deepEqual(service.tools().map((t) => [t.name, t.access]), NAMES.map((n) => [n, 'read']));
   assert.equal(service.writesEnabled, false);

@@ -116,6 +116,8 @@ export class ChangedNotesView {
         this.run(this.host.open(id, note.path, this.ctx.isModEvent(event)));
       });
       item.createSpan({ cls: 'kinetic-changed-notes-label' }).appendChild(link);
+      // Where this reply's first open move started (design.md D12).
+      if (note.movedFrom) item.createSpan({ cls: 'kinetic-changed-notes-moved', text: `moved from ${note.movedFrom.replace(/\.md$/, '')}` });
       const noteName = link.textContent ?? basename(note.path);
       this.addActions(
         item,

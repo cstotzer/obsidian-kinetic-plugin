@@ -34,8 +34,8 @@ const create = (t, args, id = 'c1') => t.tool('vault_create_note').handler(args,
 test('the write tools are offered with the read tools; their rules are write rules that carry no card details', () => {
   const { tools, rules } = setup();
   const names = tools.tools().map((t) => t.name);
-  assert.deepEqual(names.slice(-3), ['vault_create_note', 'vault_edit_note', 'vault_append_note']);
-  for (const name of ['vault_create_note', 'vault_edit_note', 'vault_append_note']) {
+  assert.deepEqual(names.slice(-4), ['vault_create_note', 'vault_edit_note', 'vault_append_note', 'vault_move_note']);
+  for (const name of ['vault_create_note', 'vault_edit_note', 'vault_append_note', 'vault_move_note']) {
     const rule = rules.lookup(name);
     assert.equal(rule.access, 'write');
     assert.equal('prepare' in rule, false);
@@ -412,7 +412,8 @@ test('the create description and path parameter give a full-folder link, say whe
   assert.equal(create.description, 'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown. '
     + 'Give the new note as its link, e.g. `[[Projects/Ideas]]`: a link with folders creates the note there, with missing folders; '
     + 'a link without a folder, e.g. `[[Ideas]]`, puts it where the user\'s Obsidian creates new notes. A vault path works too. '
-    + 'The note is created at once; the user reviews the agent\'s changes afterwards. Fails if the link already names a note; use vault_edit_note to change one.');
+    + 'The note is created at once; the user reviews the agent\'s changes afterwards. Fails if the link already names a note; use vault_edit_note to change one. '
+    + 'To rename or move a note, use vault_move_note.');
   const path = create.parameters.properties.path;
   assert.equal('pattern' in path, false, 'no pattern');
   assert.equal(path.description, 'The new note: its link, e.g. `[[Projects/Ideas]]`, or its vault path.');
@@ -1045,4 +1046,215 @@ test('create: a write that throws is still a failure, logged at error', async ()
   const result = await create(t, { path: 'VT/Fine.md', content: 'x' });
   assert.equal(result.reason, 'write failed');
   assert.match(t.logText(), /error Writing VT\/Fine\.md failed/);
+});
+
+// ── vault-move-note 2.2: the queue for two places (design.md D7) ──
+
+test('NoteWriteQueue with several keys: waits on all of them, order kept on both, other notes do not wait', async () => {
+  const queue = new NoteWriteQueue();
+  const order = [];
+  const step = (name, ms) => () => new Promise((resolve) => setTimeout(() => { order.push(name); resolve(name); }, ms));
+  const results = await Promise.all([
+    queue.run('A.md', step('a', 20)),
+    queue.run('B.md', step('b', 5)),
+    queue.run(['A.md', 'C.md'], step('move AC', 1)),
+    queue.run('C.md', step('c after move', 1)),
+    queue.run('D.md', step('d', 1)),
+  ]);
+  assert.deepEqual(results, ['a', 'b', 'move AC', 'c after move', 'd']);
+  assert.deepEqual(order, ['d', 'b', 'a', 'move AC', 'c after move']);
+});
+
+test('NoteWriteQueue: opposite moves started together both end, in the order they started', async () => {
+  const queue = new NoteWriteQueue();
+  const order = [];
+  const run = (keys, name) => queue.run(keys, async () => { order.push(name); });
+  await Promise.all([run(['A/Plan.md', 'B/Plan.md'], 'first'), run(['B/Plan.md', 'A/Plan.md'], 'second')]);
+  assert.deepEqual(order, ['first', 'second']);
+});
+
+test('NoteWriteQueue: two spellings of one key count once (a case-only rename), a failing step does not stop the chain, no key is left behind', async () => {
+  const queue = new NoteWriteQueue();
+  await assert.rejects(queue.run(['VT/Plan.md', 'vt/plan.md'], async () => { throw new Error('boom'); }), /boom/);
+  assert.equal(await queue.run(['VT/Plan.md', 'vt/plan.md'], async () => 'next'), 'next');
+  assert.equal(await queue.run(['X.md', 'Y.md'], async () => 'xy'), 'xy');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(queue.size, 0);
+});
+
+// ── vault_move_note (vault-move-note 2.4) ──
+
+const moveNotes = { 'Inbox/Plan.md': '# Plan\nStatus: draft\n', 'Other/Z.md': 'z' };
+const moveSetup = (opts = {}) => setup({ notes: moveNotes, ...opts });
+const mv = (t, args, id = 'm1') => t.tool('vault_move_note').handler(args, { toolCallId: id });
+
+test('move: the result names both links and what became of the links; the info line holds the paths and the link state', async () => {
+  const t = moveSetup();
+  const states = [
+    [{ state: 'none' }, 'No other note links to it.', 'none'],
+    [{ state: 'intact', notes: 2 }, 'Links to it in 2 notes still work.', 'intact in 2 notes'],
+    [{ state: 'updated', notes: 3 }, 'Obsidian updated the links to it in 3 notes.', 'updated in 3 notes'],
+    [{ state: 'kept', notes: 1 }, 'Links to it in 1 note still use the old name and no longer open it; Obsidian did not update them. Change them only if the user asks.', 'kept in 1 note'],
+    [{ state: 'unknown' }, 'It is not known whether links to it were updated.', 'unknown'],
+  ];
+  let from = 'Inbox/Plan.md';
+  for (const [i, [links, sentence, log]] of states.entries()) {
+    const to = `Moved${i}/Plan.md`;
+    t.vault.moveResult = { links, rewritten: [], unclear: 0 };
+    const result = await mv(t, { path: `[[${from.replace(/\.md$/, '')}]]`, new_path: `[[${to.replace(/\.md$/, '')}]]` }, `m${i}`);
+    assert.deepEqual(result, { ok: true, text: `Moved [[${from.replace(/\.md$/, '')}]] to [[${to.replace(/\.md$/, '')}]]. ${sentence}` });
+    assert.ok(t.entries.some((e) => e.level === 'info' && e.text === `Write applied: vault_move_note ${from} → ${to} (links: ${log})`), log);
+    from = to;
+  }
+});
+
+test('move: display text and an ambiguous name are said in the result', async () => {
+  const t = setup({ notes: { 'Inbox/Plan.md': 'p', 'Archive/Plan.md': 'q' } });
+  const result = await mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Roadmap|Our roadmap]]' });
+  assert.equal(result.text, 'Moved [[Inbox/Plan]] to [[Inbox/Roadmap]]. No other note links to it. The display text `Our roadmap` was dropped.');
+  const u = setup({ notes: { 'Inbox/Plan.md': 'p', 'Archive/Plan.md': 'q' } });
+  const ambiguous = await mv(u, { path: '[[Plan]]', new_path: '[[Archive/Plan2]]' }, 'm2');
+  assert.match(ambiguous.text, /\[\[Plan\]\] fits 2 notes/);
+});
+
+test('move: the note is moved once, the move is in the journal while Obsidian\'s dialog is still open, and the call ends after it', async () => {
+  const t = moveSetup();
+  let release;
+  t.vault.holdMove = new Promise((resolve) => { release = resolve; });
+  let ended = false;
+  const done = mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' }).then((r) => { ended = true; return r; });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(ended, false);
+  assert.deepEqual(t.vault.moves, [['Inbox/Plan.md', 'Projects/Plan.md']]);
+  const entry = t.tools.journal.entryFor('m1');
+  assert.deepEqual([entry.kind, entry.tool, entry.from, entry.to], ['move', 'vault_move_note', 'Inbox/Plan.md', 'Projects/Plan.md']);
+  assert.ok(t.logText().includes('debug Note moved, Obsidian handles its links: Inbox/Plan.md → Projects/Plan.md'));
+  release();
+  assert.equal((await done).ok, true);
+  assert.equal(t.tools.journal.size, 1);
+});
+
+test('move: an edit and a move in one step, in both orders, in the queue of both places', async () => {
+  const t = moveSetup();
+  const [e, m] = await Promise.all([edit(t, { path: '[[Inbox/Plan]]', old_text: 'draft', new_text: 'final' }, 'e1'), mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' })]);
+  assert.deepEqual([e.ok, m.ok], [true, true]);
+  assert.equal(t.vault.textOf('Projects/Plan.md'), '# Plan\nStatus: final\n');
+  const u = moveSetup();
+  const [m2, e2] = await Promise.all([mv(u, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' }), edit(u, { path: '[[Inbox/Plan]]', old_text: 'draft', new_text: 'final' }, 'e1')]);
+  assert.equal(m2.ok, true);
+  assert.equal(e2.ok, false, 'the old link names no note any more');
+  assert.equal(e2.reason, 'refused: note missing');
+  const w = moveSetup();
+  const [m3, e3] = await Promise.all([mv(w, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' }), edit(w, { path: '[[Projects/Plan]]', old_text: 'draft', new_text: 'final' }, 'e1')]);
+  assert.equal(m3.ok, true);
+  assert.equal(e3.ok, false, 'checked before the move: nothing is at the new place yet');
+});
+
+test('move: a write to the new place waits for the move; a write to another note does not', async () => {
+  const t = moveSetup();
+  let release;
+  t.vault.holdMove = new Promise((resolve) => { release = resolve; });
+  const m = mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const other = await edit(t, { path: '[[Other/Z]]', old_text: 'z', new_text: 'y' }, 'e2');
+  assert.equal(other.ok, true, 'another note does not wait');
+  const sameFolder = create(t, { path: '[[Projects/Plan]]', content: 'x' }, 'c3');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  release();
+  assert.equal((await m).ok, true);
+  const refusedCreate = await sameFolder;
+  assert.equal(refusedCreate.ok, false, 'the create waited for the move, and the new place is taken by the moved note');
+  assert.equal(refusedCreate.reason, 'refused: link names a note');
+});
+
+test('move: opposite moves and a case-only rename both end', async () => {
+  const t = setup({ notes: { 'A/Plan.md': 'a' } });
+  t.vault.holdMove = null;
+  const [first, second] = await Promise.all([mv(t, { path: '[[A/Plan]]', new_path: '[[B/Plan]]' }, 'm1'), mv(t, { path: '[[B/Plan]]', new_path: '[[A/Plan]]' }, 'm2')]);
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, false, 'checked before the first moved: no note at B/Plan yet');
+  const c = setup({ notes: { 'VT/plan.md': 'p' } });
+  assert.equal((await mv(c, { path: '[[VT/plan]]', new_path: '[[Plan]]' })).ok, true);
+  assert.deepEqual(c.vault.moves, [['VT/plan.md', 'VT/Plan.md']]);
+});
+
+test('move: Obsidian says the place is taken or the note gone after the check: refused, nothing recorded', async () => {
+  const t = moveSetup();
+  t.vault.moveResult = { links: { state: 'none' } };
+  const origin = t.vault.moveOne;
+  t.vault.moveOne = async () => ({ type: 'exists' });
+  const taken = await mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' });
+  assert.equal(taken.reason, 'refused: note exists');
+  t.vault.moveOne = async () => ({ type: 'missing' });
+  const gone = await mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' }, 'm2');
+  assert.equal(gone.reason, 'refused: note missing');
+  assert.equal(t.tools.journal.size, 0);
+  void origin;
+});
+
+test('move: a failure before the move is a failure inside the plugin, logged with the error, nothing recorded', async () => {
+  const t = moveSetup();
+  t.vault.failMove = new Error('ENOENT');
+  const result = await mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' });
+  assert.deepEqual(result, { ok: false, forModel: 'Moving [[Inbox/Plan]] failed inside the plugin; it may not have been moved. Tell the user; do not retry.', reason: 'write failed' });
+  assert.equal(t.tools.journal.size, 0);
+  const error = t.entries.find((e) => e.level === 'error');
+  assert.ok(error.text.startsWith('Moving Inbox/Plan.md failed'), error.text);
+});
+
+test('move: a failure after the move keeps the move, tells the agent the links are unknown, and logs an error', async () => {
+  const t = moveSetup();
+  const error = new Error('links failed');
+  t.vault.moveResult = { links: { state: 'unknown' }, rewritten: [], unclear: 0, error };
+  const result = await mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' });
+  assert.equal(result.ok, true);
+  assert.match(result.text, /^Moved \[\[Inbox\/Plan\]\] to \[\[Projects\/Plan\]\]\. Obsidian failed while it handled the links\. It is not known whether links to it were updated\.$/);
+  assert.equal(t.tools.journal.size, 1);
+  assert.ok(t.entries.some((e) => e.level === 'error' && e.text.startsWith('Links of Projects/Plan.md failed after the move')));
+  // A rejection after onMoved is the same.
+  const u = moveSetup();
+  u.vault.afterMove = () => { throw new Error('late'); };
+  const late = await mv(u, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' });
+  assert.equal(late.ok, true);
+  assert.match(late.text, /It is not known whether links to it were updated\./);
+});
+
+test('move: refused while note changes are off, with the warn line, and the open review follows the rename', async () => {
+  const off = moveSetup({ enabled: false });
+  assert.equal(off.tool('vault_move_note'), undefined);
+  const t = moveSetup();
+  t.tools.reviews.bind('e1', 'c1', 't1');
+  await edit(t, { path: '[[Inbox/Plan]]', old_text: 'draft', new_text: 'final' }, 'e1');
+  const handler = t.tool('vault_move_note');
+  await handler.handler({ path: '[[Inbox/Plan]]', new_path: '[[Projects/Plan]]' }, { toolCallId: 'm1' });
+  assert.deepEqual(t.tools.reviews.list('c1').map((r) => r.path), ['Projects/Plan.md']);
+  t.settings.vaultWriteToolsEnabled = false;
+  const refusedOff = await handler.handler({ path: '[[Projects/Plan]]', new_path: '[[X]]' }, { toolCallId: 'm9' });
+  assert.equal(refusedOff.reason, 'refused: note changes off');
+  assert.ok(t.entries.some((e) => e.level === 'warn' && e.text === 'Write called while note changes are off: vault_move_note'));
+});
+
+test('move: asks for the reviewed notes right before the rename; no linking note is named in the result or any line', async () => {
+  const t = moveSetup();
+  t.tools.reviews.bind('e1', 'c1', 't1');
+  await edit(t, { path: '[[Other/Z]]', old_text: 'z', new_text: 'y' }, 'e1');
+  t.vault.moveResult = { links: { state: 'updated', notes: 1 }, rewritten: [{ path: 'Other/Z.md', changes: [{ from: '[[Plan]]', to: '[[Roadmap]]' }] }], unclear: 0 };
+  const result = await mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Roadmap]]' });
+  assert.deepEqual(t.vault.reviewedAsked, [['Other/Z.md']]);
+  assert.ok(!result.text.includes('Z'), result.text);
+  const moveLines = t.entries.filter((e) => /vault_move_note|Note moved|Updated links/.test(e.text));
+  assert.ok(moveLines.length >= 2);
+  assert.ok(!moveLines.some((e) => e.text.includes('Other/Z') || e.text.includes('[[Plan]]')), moveLines.map((e) => e.text).join('\n'));
+});
+
+test('move: the links Obsidian rewrote are put into the reviewed note\'s stored texts, with a counts-only debug line', async () => {
+  const t = moveSetup();
+  t.tools.reviews.bind('e1', 'c1', 't1');
+  t.vault.setText('Other/Z.md', 'z [[Plan]]');
+  await edit(t, { path: '[[Other/Z]]', old_text: 'z', new_text: 'y' }, 'e1');
+  t.vault.moveResult = { links: { state: 'updated', notes: 1 }, rewritten: [{ path: 'Other/Z.md', changes: [{ from: '[[Plan]]', to: '[[Roadmap]]' }] }], unclear: 0 };
+  await mv(t, { path: '[[Inbox/Plan]]', new_path: '[[Projects/Roadmap]]' });
+  const part = t.tools.reviews.reviews.get('c1\u0000Other/Z.md').parts[0];
+  assert.ok(part.before.includes('[[Roadmap]]') && part.after.includes('[[Roadmap]]'), [part.before, part.after].join('|'));
+  assert.ok(t.entries.some((e) => e.level === 'debug' && e.text === 'Updated links followed in 1 reviewed notes, 0 unclear'));
 });

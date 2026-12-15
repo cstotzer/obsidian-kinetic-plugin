@@ -991,3 +991,14 @@ test('skill row: expanding shows no arguments or output, only why it failed; ver
   rows(failed)[0].click();
   assert.equal(failed.find('kinetic-transcript-body').textContent, 'ERRORwhy not');
 });
+
+test('tool row: a moved note shows its old place as text with its folder, no brackets and no link, given as a link or a path (vault-move-note 4.1, 6.5)', () => {
+  for (const arg of ['[[Inbox/Plan]]', '[[Inbox/Plan|our plan]]', 'Inbox/Plan.md']) {
+    const { ctx } = context({ notes: fakeNotes(['Projects/Roadmap.md'], { basePath: '/Users/me/Vault' }) });
+    const container = new FakeElement();
+    new TranscriptView(container, ctx).render([tool('n', { name: 'vault_move_note', title: undefined, summary: arg, mainArg: arg, mainArgIsPath: true })]);
+    const row = rows(container)[0];
+    assert.equal(row.find('kinetic-transcript-summary').textContent, 'Inbox/Plan', arg);
+    assert.equal(row.querySelectorAll('a').length, 0, arg);
+  }
+});

@@ -446,3 +446,9 @@ test('vault_append_note passes custom:* and, as a plugin tool of the session, th
   const { hook } = hookSetup({ pluginTools: ['vault_append_note'], offered: null });
   assert.equal(await hook(input('vault_append_note'), { sessionId: 's' }), undefined);
 });
+
+test('vault_move_note passes custom:* and, as a plugin tool of the session, the pre-tool hook (vault-move-note 4.2)', async () => {
+  assert.ok(availableToolsFor('chat').includes('custom:*'));
+  const { hook } = hookSetup({ pluginTools: ['vault_move_note'], offered: null });
+  assert.equal(await hook(input('vault_move_note'), { sessionId: 's' }), undefined);
+});

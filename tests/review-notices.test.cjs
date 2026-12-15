@@ -74,3 +74,60 @@ test('an edit between two replies, kept: the notice says the user\'s edit stayed
   const notice = text(declineReplyNoticeParts(outcomes));
   assert.equal(notice, "Declined this reply's changes in 1 note. Kept your edits in P.md.");
 });
+
+// ── moves (vault-move-note design.md D12) ──
+
+const back = { since: false, later: false, failed: false, back: { from: 'Projects/Plan.md', to: 'Inbox/Plan.md' } };
+const noMoves = { since: false, later: false, failed: false };
+
+test('a note\'s notice for a move: moved back, with text, taken place, moved again, later reply', () => {
+  assert.equal(text(declineNoticeParts(declined('Projects/Plan.md', { reverted: 0, moves: back }))), 'Moved Inbox/Plan.md back to Inbox.');
+  assert.equal(
+    text(declineNoticeParts(declined('Projects/Plan.md', { moves: back }))),
+    "Declined the agent's changes in Inbox/Plan.md and moved it back to Inbox."
+  );
+  assert.equal(
+    text(declineNoticeParts(declined('Plan.md', { reverted: 0, moves: { ...back, back: { from: 'Plan.md', to: 'Notes/Plan.md' } } }))),
+    'Moved Notes/Plan.md back to Notes.'
+  );
+  assert.equal(
+    text(declineNoticeParts(declined('Projects/Plan.md', { reverted: 0, moves: { ...noMoves, taken: 'Inbox/Plan.md' } }))),
+    'Projects/Plan.md was not moved back: Inbox/Plan.md exists.'
+  );
+  assert.equal(
+    text(declineNoticeParts(declined('Projects/Plan.md', { reverted: 0, moves: { ...noMoves, since: true } }))),
+    'Projects/Plan.md was moved again since, so it stays here.'
+  );
+  assert.equal(
+    text(declineNoticeParts(declined('Projects/Plan.md', { reverted: 0, moves: { ...noMoves, later: true } }))),
+    'Projects/Plan.md stays here because a later reply moved it.'
+  );
+  assert.equal(
+    text(declineNoticeParts(declined('Projects/Plan.md', { reverted: 0, moves: { ...noMoves, failed: true } }))),
+    'Projects/Plan.md could not be moved back. See the log.'
+  );
+});
+
+test('a reply\'s and the all notice say the moves, notes as links', () => {
+  const outcomes = [
+    declined('A.md', { reverted: 0, moves: { ...back, back: { from: 'A.md', to: 'In/A.md' } } }),
+    declined('B.md', { reverted: 0, moves: { ...noMoves, taken: 'In/B.md' } }),
+    declined('C.md', { reverted: 0, moves: { ...noMoves, since: true } }),
+    declined('D.md'),
+  ];
+  const reply = declineReplyNoticeParts(outcomes);
+  assert.equal(
+    text(reply),
+    "Declined this reply's changes in 1 note. Moved In/A.md back. B.md was not moved back: its old place is taken; see Changed notes. 1 note was moved again since, so it stays where it is."
+  );
+  assert.ok(reply.some((p) => p.note === 'In/A.md'));
+  const all = text(declineAllNoticeParts(outcomes));
+  assert.match(all, /Moved 1 note back\./);
+  assert.match(all, /1 note was not moved back; see Changed notes\./);
+  assert.match(all, /1 note was moved again since, so it stays where it is\./);
+});
+
+test('a reply\'s notice does not say a place is taken when the move back failed (vault-move-note 6.4)', () => {
+  const reply = declineReplyNoticeParts([declined('B.md', { reverted: 0, moves: { ...noMoves, failed: true } })]);
+  assert.equal(text(reply), 'B.md could not be moved back. See the log.');
+});

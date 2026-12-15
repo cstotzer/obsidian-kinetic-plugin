@@ -16,7 +16,7 @@ import { detailLabel, endingClass, shortReason } from '../../../core/chat/transc
 import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold';
 import { isSkillLoad } from '../../../core/chat/transcript/skill-row';
 import { isWrappedLink } from '../../../core/chat/transcript/summary';
-import { CREATE_NOTE } from '../../../core/vault-tools/plan';
+import { CREATE_NOTE, MOVE_NOTE } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatDuration, formatTime } from '../format';
@@ -208,7 +208,11 @@ export class ToolView implements EntryView<ToolItem> {
     // A note shows as its link with its label; any other file keeps its shortened path (note-link-display, Decision 5).
     let link: RowLink | undefined;
     if (target) link = { kind: 'found', target, in: slot, note: isNotePath(target) };
-    else {
+    else if (item.name === MOVE_NOTE && item.mainArg && item.mainArgIsPath) {
+      // A moved note is not at its old place any more: that place as text, folders included, never a link.
+      const old = isWrappedLink(item.mainArg) ? linkTextOfArg(item.mainArg).split('#')[0].trim().replace(/^\/+/, '') : item.mainArg;
+      link = { kind: 'plain', in: slot, text: old.replace(/\.md$/i, '') || undefined };
+    } else {
       // A path to a note that does not exist: the unresolved link, or the text without `.md` when the scope refuses it.
       const missing = this.missingNote(item);
       if (missing) link = missing.inScope ? { kind: 'missing', target: missing.path, in: slot } : { kind: 'plain', in: slot };

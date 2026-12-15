@@ -244,6 +244,52 @@ function fakeVault({ notes = {}, files = [], folders = [], tags = {}, configDir 
       vault.writes.push(['trash', path]);
       return 'trashed';
     },
+    // ── moveNote (vault-move-note): Obsidian's rename, as far as the tools see it ──
+    /** What moveNote answers besides `type: 'moved'`: `links`, `rewritten`, `unclear`, `error`. Settable per test. */
+    moveResult: { links: { state: 'none' }, rewritten: [], unclear: 0 },
+    /** A promise: moveNote waits for it after the note moved and `onMoved` ran (Obsidian's dialog). */
+    holdMove: null,
+    /** Runs after the note moved and before the hold (a user or a sync typing, Obsidian rewriting links). */
+    afterMove: null,
+    /** Called with (from, to) when a note moved, as the vault's `rename` event is (before `onMoved`). */
+    onRename: null,
+    /** ['from', 'to'] per move that happened, and the order they started and ended in. */
+    moves: [],
+    moveLog: [],
+    /** Set to an Error: moveNote rejects before anything moved. */
+    failMove: null,
+    /** Every `reviewed()` answer moveNote asked for. */
+    reviewedAsked: [],
+    moveTail: Promise.resolve(),
+    moveNote(from, to, options) {
+      const run = vault.moveTail.then(() => vault.moveOne(from, to, options));
+      vault.moveTail = run.then(() => undefined, () => undefined);
+      return run;
+    },
+    async moveOne(from, to, { onMoved, reviewed }) {
+      if (vault.failMove) throw vault.failMove;
+      if (entries.get(from) !== 'note') return { type: 'missing' };
+      const other = vault.findIgnoringCase(to);
+      if (entries.has(to) || (other !== null && other !== from) || to === from) return { type: 'exists' };
+      vault.moveLog.push(`start ${from} -> ${to}`);
+      vault.reviewedAsked.push([...reviewed()]);
+      const parent = parentOf(to);
+      if (parent) addFolder(parent);
+      const text = texts.get(from);
+      entries.delete(from);
+      texts.delete(from);
+      addFile(to, 'note');
+      texts.set(to, text);
+      vault.moves.push([from, to]);
+      vault.writes.push(['move', from, to]);
+      vault.onRename?.(from, to);
+      onMoved();
+      vault.afterMove?.(from, to);
+      if (vault.holdMove) await vault.holdMove;
+      vault.moveLog.push(`end ${from} -> ${to}`);
+      const result = typeof vault.moveResult === 'function' ? vault.moveResult(from, to) : vault.moveResult;
+      return { type: 'moved', rewritten: [], unclear: 0, ...result };
+    },
     /** Test helper: remove a note (the user renamed or deleted it). */
     remove(path) {
       entries.delete(path);

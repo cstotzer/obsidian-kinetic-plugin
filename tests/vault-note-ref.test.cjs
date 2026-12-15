@@ -329,3 +329,51 @@ test('placeNewNote: a backslash in a link folder is refused even when a folder h
   assert.equal(r.kind, 'name');
   assert.match(r.message, /^the folder `A\\B` holds `\\`, which a folder name cannot contain\. Use \[\[A B\/Note\]\] instead$/);
 });
+
+// ── vault-move-note 2.3: placeMovedNote (design.md D8, D9, D12) ──
+
+const { placeMovedNote } = loadSource('core/vault-tools/note-ref.ts');
+
+const movedSetup = (fake = {}) => fakeVault({ notes: { 'Projects/Plan.md': 'p', 'Archive/Roadmap.md': 'r', 'Inbox/x.md': 'x' }, folders: ['Archive/Old'], ...fake });
+const placeMoved = (raw, from = 'Projects/Plan.md', vault = movedSetup()) => placeMovedNote(vault, from, raw);
+
+test('placeMovedNote: a link with a folder is taken from the vault root, one without keeps the note\'s folder', () => {
+  assert.deepEqual(placeMoved('[[Archive/Plan]]'), { ok: true, raw: 'Archive/Plan.md', placement: 'link folder', logName: '[[Archive/Plan]]' });
+  assert.deepEqual(placeMoved('[[Roadmap]]'), { ok: true, raw: 'Projects/Roadmap.md', placement: 'note folder', logName: '[[Roadmap]]' });
+  assert.equal(placeMoved('[[Roadmap]]', 'Top.md').raw, 'Roadmap.md');
+  assert.equal(placeMoved('Archive/Plan').raw, 'Archive/Plan.md');
+});
+
+test('placeMovedNote: a path ending in .md is taken as it is, without folder: the vault root', () => {
+  assert.deepEqual(placeMoved('Plan.md'), { ok: true, raw: 'Plan.md', placement: 'path' });
+  assert.equal(placeMoved('Archive/Old/Plan.md').raw, 'Archive/Old/Plan.md');
+});
+
+test('placeMovedNote: a link that fits another note elsewhere is fine, and the display text is dropped, reported', () => {
+  const out = placeMoved('[[Roadmap|Our roadmap]]');
+  assert.deepEqual([out.ok, out.raw, out.droppedDisplay], [true, 'Projects/Roadmap.md', 'Our roadmap']);
+});
+
+test('placeMovedNote: a folder, with or without a trailing slash, brackets or not, is refused with the link that moves the note there', () => {
+  for (const raw of ['Archive', 'Archive/', 'Archive/Old']) {
+    const out = placeMoved(raw);
+    assert.deepEqual([out.ok, out.kind, out.reason], [false, 'folder', 'is a folder'], raw);
+    assert.ok(out.message.endsWith(`to move the note there, give [[${raw.replace(/\/$/, '')}/Plan]]`), out.message);
+  }
+});
+
+test('placeMovedNote: a heading or block, an empty link, a wrong type', () => {
+  assert.deepEqual([placeMoved('[[Roadmap#Goals]]').kind, placeMoved('[[Roadmap#Goals]]').reason], ['heading', 'link with heading']);
+  assert.equal(placeMoved('[[Roadmap#Goals]]').message, 'a note\'s new link takes no heading or block; give [[Roadmap]]');
+  assert.equal(placeMoved('[[Roadmap#^id]]').reason, 'link with heading');
+  assert.equal(placeMoved('[[#Goals]]').reason, 'invalid arguments');
+  assert.equal(placeMoved(5).reason, 'invalid arguments');
+  assert.equal(placeMoved('  ').reason, 'invalid arguments');
+});
+
+test('placeMovedNote: a backslash or an empty heading in a link is an invalid name, not a folder', () => {
+  const back = placeMoved('[[A\\B]]');
+  assert.deepEqual([back.ok, back.reason], [false, 'invalid name']);
+  assert.match(back.message, /`\\`/);
+  assert.equal(placeMoved('[[C#]]').reason, 'invalid name');
+});

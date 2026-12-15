@@ -1618,6 +1618,16 @@
   color: var(--text-muted);
 }
 
+.kinetic-changed-notes-moved {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+
 .kinetic-changed-notes-created svg {
   width: var(--icon-xs);
   height: var(--icon-xs);

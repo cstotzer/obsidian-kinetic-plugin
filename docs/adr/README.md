@@ -55,4 +55,5 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md) | A selected agent's folders and tools narrow the session's scope | Accepted |
 | [0047](0047-skill-notes-reach-sessions-through-the-provider-filtered-by-the-selected-agent.md) | Skill notes reach sessions through the provider, filtered by the selected agent | Accepted |
 | [0048](0048-semantic-context-comes-from-latent-through-one-adapter.md) | Semantic context comes from Latent through one adapter | Accepted |
-| [0049](0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md) | A reply's note changes are accepted and declined as one change set | Proposed |
+| [0049](0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md) | A reply's note changes are accepted and declined as one change set | Accepted |
+| [0050](0050-agent-moves-go-through-obsidians-rename-and-are-reviewed-like-writes.md) | Agent moves go through Obsidian's rename and are reviewed like writes | Accepted |

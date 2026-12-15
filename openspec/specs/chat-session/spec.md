@@ -847,7 +847,7 @@ When a chat session is created or resumed, the plugin SHALL log from `chat-sessi
 #### Scenario: A session is created at level debug
 - **GIVEN** "Log level" is debug
 - **WHEN** a chat session is created with "Agents can change notes" on
-- **THEN** the log has one `chat-session` debug line "Session created" with the conversation, the model, `read-write`, the message's length, the tool count 6, the sub-agent `notes-explorer` and the hidden built-in `explore`
+- **THEN** the log has one `chat-session` debug line "Session created" with the conversation, the model, `read-write`, the message's length, the tool count 7, the sub-agent `notes-explorer` and the hidden built-in `explore`
 - **AND** the log holds none of the system message's text and none of the sub-agent's prompt
 
 #### Scenario: Note changes off at level debug
@@ -858,7 +858,7 @@ When a chat session is created or resumed, the plugin SHALL log from `chat-sessi
 #### Scenario: Agent notes at level debug
 - **GIVEN** "Log level" is debug, "Agents can change notes" is off, a valid note agent `writer` with `tools: [read, edit]` and one invalid agent note
 - **WHEN** a chat session is created
-- **THEN** the "Session created" line names the sub-agents `notes-explorer` and `writer`, the invalid count 1, and `vault_create_note`, `vault_edit_note` and `vault_append_note` as removed from `writer`
+- **THEN** the "Session created" line names the sub-agents `notes-explorer` and `writer`, the invalid count 1, and `vault_create_note`, `vault_edit_note`, `vault_append_note` and `vault_move_note` as removed from `writer`
 - **AND** the line holds neither agent's prompt or description
 
 #### Scenario: The kind of system message

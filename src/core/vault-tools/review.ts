@@ -11,11 +11,13 @@
 import type { Log } from '../diagnostics/logger';
 import { Emitter } from '../events/emitter';
 import type { ReviewCountStore } from '../ports/review-count';
-import type { VaultPort } from '../ports/vault';
-import type { UndoEntry } from './journal';
+import type { RewrittenNote, VaultPort } from '../ports/vault';
+import type { MoveEntry, UndoEntry } from './journal';
 import type { WriteToolName } from './plan';
 import { highlightLines, NO_HIGHLIGHTS, type Highlights } from './highlights';
 import { changeCount, firstChangeLine, mergeAgentWrite, revertWrite } from './three-way';
+import { planMoveBack } from './moves';
+import { replaceLinks } from './link-rewrites';
 
 /** How many tool call → conversation bindings are kept; the oldest is dropped beyond. */
 export const REVIEW_BINDINGS_CAP = 1_000;
@@ -30,11 +32,21 @@ export interface ReviewPart {
   /** The turn's key: the `user-turn` event id, or `local-<n>` before it. */
   readonly turn: string;
   readonly tool: WriteToolName;
-  readonly before: string | null;
-  readonly after: string;
+  /** Mutable only for `relink`: the links Obsidian rewrote follow into the stored texts (design.md D4). */
+  before: string | null;
+  after: string;
   readonly at: number;
   /** How many changes (hunks) the write made. */
-  readonly changes: number;
+  changes: number;
+}
+
+/** A move the agent made (vault-move-note, design.md D1): the note was at `from` and is now at `to`. */
+export interface MovePart {
+  readonly toolCallId: string;
+  readonly turn: string;
+  from: string;
+  to: string;
+  readonly at: number;
 }
 
 export interface Review {
@@ -45,8 +57,10 @@ export interface Review {
   readonly created: boolean;
   /** The oldest open part's before. */
   readonly baseline: string | null;
-  /** Oldest first. */
+  /** The text changes, oldest first. */
   readonly parts: ReviewPart[];
+  /** The moves, oldest first; a review closes when both lists are empty. */
+  moves: MovePart[];
 }
 
 /** A row of the Changed notes block. */
@@ -63,8 +77,10 @@ export interface ReviewGroupNote {
   path: string;
   /** This reply created the note. */
   created: boolean;
-  /** This reply's changes in the note. */
+  /** This reply's changes in the note (a move counts as one). */
   changes: number;
+  /** Where this reply's first open move started; absent when it created the note or the note is back there. */
+  movedFrom?: string;
 }
 
 /** One agent reply's open changes. */
@@ -89,8 +105,22 @@ export interface DeclineManyOptions {
   prepare?: (path: string) => Promise<boolean>;
 }
 
+/** What became of the moves a decline took on (design.md D2, D10); absent when it declined none. */
+export interface MovesOutcome {
+  /** The note was moved back: `from` is where it was, `to` where it is now. */
+  back?: { from: string; to: string };
+  /** The old place is taken: the note stays and the move stays open. */
+  taken?: string;
+  /** The note was moved again since, so it stays and the move closes. */
+  since: boolean;
+  /** A later reply's move keeps the note where it is. */
+  later: boolean;
+  /** The move back failed; the move stays open. */
+  failed: boolean;
+}
+
 export type DeclineOutcome =
-  | { type: 'declined'; path: string; how: 'reverted' | 'trashed'; reverted: number; kept: number; keptLater: number; overwritten: number }
+  | { type: 'declined'; path: string; how: 'reverted' | 'trashed'; reverted: number; kept: number; keptLater: number; overwritten: number; moves?: MovesOutcome }
   | { type: 'refused'; path: string; reason: 'note-edited' | 'note-missing' }
   | { type: 'failed'; path: string };
 
@@ -109,13 +139,25 @@ const key = (conversationId: string, path: string): string => `${conversationId}
 
 const noteCount = (n: number): string => (n === 1 ? '1 note' : `${n} notes`);
 
+/** Removes `value` under every key it has: a note renamed during its decline adds the new one. */
+function forget<T>(map: Map<string, T>, value: T): void {
+  for (const [k, v] of map) if (v === value) map.delete(k);
+}
+
 const sumChanges = (parts: readonly ReviewPart[]): number => parts.reduce((sum, p) => sum + p.changes, 0);
 
-function openReview(conversationId: string, path: string, parts: ReviewPart[]): Review {
+/** The changes of text parts and moves; a move counts as one. */
+const changesOf = (parts: readonly ReviewPart[], moves: readonly MovePart[]): number => sumChanges(parts) + moves.length;
+
+/** The time of the newest part or move. */
+const newestAt = (review: Review): number => Math.max(...review.parts.map((p) => p.at), ...review.moves.map((m) => m.at));
+
+function openReview(conversationId: string, path: string, parts: ReviewPart[], moves: MovePart[] = []): Review {
   return {
     conversationId,
     path,
     parts,
+    moves,
     get created() {
       return this.parts[0]?.before === null;
     },
@@ -236,9 +278,68 @@ export class ReviewSet {
       if (oldest !== undefined) {
         const dropped = this.unbound.get(oldest);
         this.unbound.delete(oldest);
-        this.options.log.debug(`Review part dropped, no conversation: ${dropped?.path ?? ''}`);
+        this.options.log.debug(`Review part dropped, no conversation: ${dropped ? (dropped.kind === 'move' ? dropped.to : dropped.path) : ''}`);
       }
     }
+  }
+
+  /** The paths with an open review in any conversation (the notes whose links a move compares, design.md D4). */
+  reviewedPaths(): string[] {
+    return [...new Set([...this.reviews.values()].map((r) => r.path))];
+  }
+
+  /**
+   * Puts the links Obsidian rewrote into the stored texts of the notes' parts, in every conversation and in writes not
+   * yet bound, so the rewrite is not the user's edit (design.md D4 steps 3 and 4). A review with a decline running gets
+   * the step after it, except `own`, whose decline is the caller.
+   */
+  relink(rewritten: readonly RewrittenNote[], unclear: number, own?: Review): void {
+    let followed = 0;
+    for (const note of rewritten) {
+      if (note.changes.length === 0) continue;
+      for (const review of [...this.reviews.values()].filter((r) => r.path === note.path)) {
+        const apply = (): void => {
+          if (this.relinkReview(review, note)) followed++;
+        };
+        const noteKey = key(review.conversationId, review.path);
+        const before = this.tails.get(noteKey);
+        if (review === own || !before) {
+          apply();
+          continue;
+        }
+        const step = before.then(apply, apply);
+        const settled = step.then(() => undefined, () => undefined);
+        this.tails.set(noteKey, settled);
+        void settled.finally(() => forget(this.tails, settled));
+      }
+      for (const entry of this.unbound.values()) {
+        if (entry.kind === 'text' && entry.path === note.path) {
+          this.unbound.set(entry.id, { ...entry, before: entry.before === null ? null : replaceLinks(entry.before, note.changes), after: replaceLinks(entry.after, note.changes) });
+          followed++;
+        }
+      }
+    }
+    if (followed > 0 || unclear > 0) this.options.log.debug(`Updated links followed in ${followed} reviewed notes, ${unclear} unclear`);
+  }
+
+  /** Rewrites the links in one review's parts; true when its texts changed. A part left without a change is dropped. */
+  private relinkReview(review: Review, note: RewrittenNote): boolean {
+    if (this.reviews.get(key(review.conversationId, review.path)) !== review) return false;
+    let touched = false;
+    for (const part of [...review.parts]) {
+      const before = part.before === null ? null : replaceLinks(part.before, note.changes);
+      const after = replaceLinks(part.after, note.changes);
+      if (before === part.before && after === part.after) continue;
+      touched = true;
+      part.before = before;
+      part.after = after;
+      part.changes = changeCount(before, after);
+      if (before !== null && part.changes === 0) review.parts.splice(review.parts.indexOf(part), 1);
+    }
+    if (!touched) return false;
+    if (review.parts.length === 0 && review.moves.length === 0) this.close(review);
+    else this.changed(review.conversationId);
+    return true;
   }
 
   /** The conversation's open reviews, oldest first. */
@@ -246,8 +347,8 @@ export class ReviewSet {
     return this.of(conversationId).map((r) => ({
       path: r.path,
       created: r.created,
-      changes: sumChanges(r.parts),
-      at: r.parts[r.parts.length - 1].at,
+      changes: changesOf(r.parts, r.moves),
+      at: newestAt(r),
     }));
   }
 
@@ -256,16 +357,21 @@ export class ReviewSet {
     const groups = new Map<string, ReviewGroup>();
     const starts = new Map<ReviewGroupNote, number>();
     for (const review of this.of(conversationId)) {
-      for (const turn of new Set(review.parts.map((p) => p.turn))) {
+      for (const turn of new Set([...review.parts, ...review.moves].map((p) => p.turn))) {
         const parts = review.parts.filter((p) => p.turn === turn);
-        const note: ReviewGroupNote = { path: review.path, created: parts[0].before === null, changes: sumChanges(parts) };
-        starts.set(note, parts[0].at);
+        const moves = review.moves.filter((m) => m.turn === turn);
+        const created = parts[0]?.before === null;
+        const note: ReviewGroupNote = { path: review.path, created, changes: changesOf(parts, moves) };
+        // Where this reply's first move started, unless the reply made the note or the note ends where it began.
+        if (!created && moves.length > 0 && moves[0].from !== moves[moves.length - 1].to) note.movedFrom = moves[0].from;
+        const start = Math.min(...parts.map((p) => p.at), ...moves.map((m) => m.at));
+        starts.set(note, start);
         const group = groups.get(turn);
         if (group) {
           group.notes.push(note);
-          group.at = Math.min(group.at, parts[0].at);
+          group.at = Math.min(group.at, start);
         } else {
-          groups.set(turn, { turn, at: parts[0].at, notes: [note] });
+          groups.set(turn, { turn, at: start, notes: [note] });
         }
       }
     }
@@ -277,7 +383,7 @@ export class ReviewSet {
   reviewsOf(path: string): { conversationId: string; at: number }[] {
     return [...this.reviews.values()]
       .filter((r) => r.path === path)
-      .map((r) => ({ conversationId: r.conversationId, at: r.parts[r.parts.length - 1].at }));
+      .map((r) => ({ conversationId: r.conversationId, at: newestAt(r) }));
   }
 
   /**
@@ -285,7 +391,7 @@ export class ReviewSet {
    * lines above which it removed lines (change-highlights, Decision 2). A created note has none. Never throws.
    */
   highlightsOf(path: string, current: string): Highlights {
-    const open = [...this.reviews.values()].filter((r) => r.path === path && !r.created);
+    const open = [...this.reviews.values()].filter((r) => r.path === path && !r.created && r.parts.length > 0);
     if (open.length === 0) return NO_HIGHLIGHTS;
     const started = Date.now();
     try {
@@ -308,7 +414,7 @@ export class ReviewSet {
   /** The 0-based line of the review's first change in the note now; null for a created note, a note without a change, or a note that cannot be read. */
   async firstChange(conversationId: string, path: string): Promise<number | null> {
     const review = this.reviews.get(key(conversationId, path));
-    if (!review || review.baseline === null) return null;
+    if (!review || review.baseline === null || review.parts.length === 0) return null;
     try {
       const current = await this.options.port.readFresh(path);
       return firstChangeLine(review.baseline, review.parts[review.parts.length - 1].after, current);
@@ -322,9 +428,10 @@ export class ReviewSet {
     const review = this.reviews.get(key(conversationId, path));
     if (!review) return null;
     const accepted = turn === undefined ? [...review.parts] : review.parts.filter((p) => p.turn === turn);
-    if (accepted.length === 0) return null;
-    const changes = sumChanges(accepted);
-    this.drop(review, accepted);
+    const acceptedMoves = turn === undefined ? [...review.moves] : review.moves.filter((m) => m.turn === turn);
+    if (accepted.length === 0 && acceptedMoves.length === 0) return null;
+    const changes = changesOf(accepted, acceptedMoves);
+    this.drop(review, accepted, acceptedMoves);
     this.options.log.info(`Review accepted by ${trigger}: ${path} (${changes} changes)${turn === undefined ? '' : ', turn only'}`);
     return { path, changes };
   }
@@ -398,22 +505,50 @@ export class ReviewSet {
 
   /** The vault renamed a note or a folder: reviews at or under `oldPath` move. */
   renamed(oldPath: string, newPath: string): void {
+    // A renamed folder moves the places of open moves under it; a renamed note does not (its move is one the user or the
+    // agent made, and `planMoveBack` finds it moved again) (design.md D10).
+    const touched = new Set<string>();
+    for (const review of this.reviews.values()) {
+      for (const move of review.moves) {
+        const from = move.from.startsWith(`${oldPath}/`) ? newPath + move.from.slice(oldPath.length) : move.from;
+        const to = move.to.startsWith(`${oldPath}/`) ? newPath + move.to.slice(oldPath.length) : move.to;
+        if (from === move.from && to === move.to) continue;
+        move.from = from;
+        move.to = to;
+        touched.add(review.conversationId);
+      }
+    }
     const moved = [...this.reviews.values()].filter((r) => r.path === oldPath || r.path.startsWith(`${oldPath}/`));
-    if (moved.length === 0) return;
+    if (moved.length === 0) {
+      for (const id of touched) this.events.emit('changed', id);
+      return;
+    }
     for (const review of moved) {
       this.reviews.delete(key(review.conversationId, review.path));
       const path = newPath + review.path.slice(oldPath.length);
       this.options.log.debug(`Review moved: ${review.path} -> ${path}`);
+      this.followDeclines(key(review.conversationId, review.path), key(review.conversationId, path));
       review.path = path;
       const clash = this.reviews.get(key(review.conversationId, path));
       if (clash) {
         clash.parts.push(...review.parts);
         clash.parts.sort((a, b) => a.at - b.at);
+        clash.moves.push(...review.moves);
+        clash.moves.sort((a, b) => a.at - b.at);
       } else {
         this.reviews.set(key(review.conversationId, path), review);
       }
     }
-    for (const id of new Set(moved.map((r) => r.conversationId))) this.events.emit('changed', id);
+    for (const id of new Set([...moved.map((r) => r.conversationId), ...touched])) this.events.emit('changed', id);
+  }
+
+  /** A note renamed while its decline runs (a move back waiting for Obsidian's dialog): a decline at the new place still joins or follows it. */
+  private followDeclines(oldKey: string, newKey: string): void {
+    const tail = this.tails.get(oldKey);
+    if (tail && !this.tails.has(newKey)) this.tails.set(newKey, tail);
+    for (const [k, started] of [...this.running]) {
+      if (k.startsWith(`${oldKey}\u0000`)) this.running.set(newKey + k.slice(oldKey.length), started);
+    }
   }
 
   /** The vault deleted a note or a folder: the open reviews at or under it close without a notice. */
@@ -425,6 +560,7 @@ export class ReviewSet {
   }
 
   private attach(entry: UndoEntry, conversationId: string, turn: string): void {
+    if (entry.kind === 'move') return this.attachMove(entry, conversationId, turn);
     const started = this.now();
     const changes = changeCount(entry.before, entry.after);
     this.options.log.debug(`Review changes computed: ${entry.path} (${changes} changes, ${this.now() - started} ms)`);
@@ -441,6 +577,21 @@ export class ReviewSet {
     this.changed(conversationId);
   }
 
+  /** A move joins the note's review at its new place, or opens one with only the move (design.md D1). */
+  private attachMove(entry: MoveEntry, conversationId: string, turn: string): void {
+    const move: MovePart = { toolCallId: entry.id, turn, from: entry.from, to: entry.to, at: entry.at };
+    const k = key(conversationId, entry.to);
+    const open = this.reviews.get(k);
+    if (open) {
+      open.moves.push(move);
+      this.options.log.debug(`Review move added: ${entry.to} (${open.moves.length} moves)`);
+    } else {
+      this.reviews.set(k, openReview(conversationId, entry.to, [], [move]));
+      this.options.log.debug(`Review opened: ${entry.to}`);
+    }
+    this.changed(conversationId);
+  }
+
   private of(conversationId: string): Review[] {
     return [...this.reviews.values()].filter((r) => r.conversationId === conversationId);
   }
@@ -450,13 +601,17 @@ export class ReviewSet {
     this.changed(review.conversationId);
   }
 
-  /** Removes parts from a review; it closes when none is left. */
-  private drop(review: Review, parts: readonly ReviewPart[]): void {
+  /** Removes parts and moves from a review; it closes when none is left. */
+  private drop(review: Review, parts: readonly ReviewPart[], moves: readonly MovePart[] = []): void {
     for (const part of parts) {
       const i = review.parts.indexOf(part);
       if (i >= 0) review.parts.splice(i, 1);
     }
-    if (review.parts.length === 0) this.close(review);
+    for (const move of moves) {
+      const i = review.moves.indexOf(move);
+      if (i >= 0) review.moves.splice(i, 1);
+    }
+    if (review.parts.length === 0 && review.moves.length === 0) this.close(review);
     else this.changed(review.conversationId);
   }
 
@@ -478,17 +633,42 @@ export class ReviewSet {
 
   private async declineEach(conversationId: string, paths: readonly string[], trigger: ReviewTrigger, turn: string | undefined, options: DeclineManyOptions): Promise<DeclineOutcome[]> {
     const outcomes: DeclineOutcome[] = [];
+    const ofPath: string[] = [];
     let overwritten = 0;
     for (const path of paths) {
       if (options.prepare && !(await options.prepare(path))) {
         outcomes.push({ type: 'failed', path });
+        ofPath.push(path);
         continue;
       }
       const running = this.start(conversationId, path, trigger, { turn, overwrite: options.overwrite }, false);
       if (!running) continue;
       const { outcome, overwrote } = await running.ran;
-      if (outcome) outcomes.push(outcome);
+      if (outcome) {
+        outcomes.push(outcome);
+        ofPath.push(path);
+      }
       if (overwrote) overwritten++;
+    }
+    // A note whose old place another note of this decline held is tried again once that place is free (D11).
+    const freed = (o: DeclineOutcome): boolean => o.type === 'declined' && (o.how === 'trashed' || o.moves?.back !== undefined);
+    let pending = outcomes.flatMap((o, i) => (o.type === 'declined' && o.moves?.taken !== undefined ? [i] : []));
+    let someFreed = outcomes.some(freed);
+    while (pending.length > 0 && someFreed) {
+      someFreed = false;
+      const again: number[] = [];
+      for (const i of pending) {
+        const earlier = outcomes[i] as Extract<DeclineOutcome, { type: 'declined' }>;
+        const running = this.start(conversationId, ofPath[i], trigger, { turn, overwrite: options.overwrite }, false);
+        if (!running) continue;
+        const { outcome } = await running.ran;
+        if (outcome?.type !== 'declined') continue;
+        // The text was taken back the first time; this outcome is only about the move.
+        outcomes[i] = { ...outcome, how: earlier.how, reverted: earlier.reverted, kept: earlier.kept, keptLater: earlier.keptLater, overwritten: earlier.overwritten };
+        if (outcome.moves?.back !== undefined) someFreed = true;
+        if (outcome.moves?.taken !== undefined) again.push(i);
+      }
+      pending = again;
     }
     this.logOverwritten(overwritten);
     return outcomes;
@@ -505,7 +685,7 @@ export class ReviewSet {
     const same = this.running.get(declineKey);
     if (same) return same;
     const review = this.reviews.get(noteKey);
-    if (!review || (options.turn !== undefined && !review.parts.some((p) => p.turn === options.turn))) return null;
+    if (!review || (options.turn !== undefined && ![...review.parts, ...review.moves].some((p) => p.turn === options.turn))) return null;
     const run = () => this.run(review, trigger, options);
     const before = this.tails.get(noteKey);
     const ran = before ? before.then(run, run) : run();
@@ -517,8 +697,8 @@ export class ReviewSet {
     const started = { ran, outcome };
     this.running.set(declineKey, started);
     void ran.finally(() => {
-      this.running.delete(declineKey);
-      if (this.tails.get(noteKey) === ran) this.tails.delete(noteKey);
+      forget(this.running, started);
+      forget(this.tails, ran);
     });
     return started;
   }
@@ -529,16 +709,23 @@ export class ReviewSet {
     // An earlier decline of the note may have closed it, or taken these parts.
     if (this.reviews.get(key(review.conversationId, path)) !== review) return { outcome: null, overwrote: false };
     const declined = turn === undefined ? [...review.parts] : review.parts.filter((p) => p.turn === turn);
-    if (declined.length === 0) return { outcome: null, overwrote: false };
+    const declinedMoves = turn === undefined ? [...review.moves] : review.moves.filter((m) => m.turn === turn);
+    if (declined.length === 0 && declinedMoves.length === 0) return { outcome: null, overwrote: false };
     const creating = declined.some((p) => p.before === null);
     let ran: Ran;
     try {
-      ran = creating ? await this.declineCreated(review, overwrite) : await this.declineEdited(review, declined, overwrite);
+      ran = creating
+        ? await this.declineCreated(review, overwrite)
+        : declined.length > 0 ? await this.declineEdited(review, declined, overwrite) : { outcome: { type: 'declined', path, how: 'reverted', reverted: 0, kept: 0, keptLater: 0, overwritten: 0 }, overwrote: false };
     } catch (error) {
       log.error(`Decline of ${path} by ${trigger} failed`, error);
       return { outcome: { type: 'failed', path }, overwrote: false };
     }
     const outcome = ran.outcome as DeclineOutcome;
+    // The text is back (or the note is gone); now the note goes back to where it was (D3). A created note went to the trash.
+    if (outcome.type === 'declined' && outcome.how === 'reverted' && declinedMoves.length > 0) {
+      outcome.moves = await this.declineMoves(review, declinedMoves, trigger);
+    }
     switch (outcome.type) {
       case 'declined':
         // A created note is gone, with every reply's changes to it.
@@ -559,6 +746,75 @@ export class ReviewSet {
         break;
     }
     return ran;
+  }
+
+  /**
+   * Takes the declined moves back (design.md D2, D10): the note goes to where the oldest declined move found it,
+   * through the port, never over a note that is there; moves it cannot take back stay open, a note moved again since
+   * closes them. Never throws: a failure is the outcome's `failed`.
+   */
+  private async declineMoves(review: Review, declined: readonly MovePart[], trigger: ReviewTrigger): Promise<MovesOutcome> {
+    const log = this.options.log;
+    const { port } = this.options;
+    const path = review.path;
+    const plan = planMoveBack(review.moves, declined, path);
+    const planned = new Set(review.moves.map((m) => m.toolCallId));
+    const result: MovesOutcome = { since: plan.keptSince, later: plan.keptLater > 0, failed: false };
+    const settle = (): void => {
+      // The declined moves close, the later ones start where the note now is (a move left without a change is gone).
+      // Read again: while Obsidian's dialog was open, a move may have been accepted or have joined.
+      const left = new Map(plan.remaining.map((m) => [m.toolCallId, m]));
+      review.moves = review.moves.flatMap((m) => (planned.has(m.toolCallId) ? left.get(m.toolCallId) ?? [] : [m]));
+      if (this.reviews.get(key(review.conversationId, review.path)) !== review) return;
+      if (review.parts.length === 0 && review.moves.length === 0) this.close(review);
+      else this.changed(review.conversationId);
+    };
+    if (plan.target !== null) {
+      const target = plan.target;
+      const other = port.findIgnoringCase(target);
+      if (port.stat(target) !== null || (other !== null && other !== path)) {
+        log.warn(`Move back refused by ${trigger} (place taken): ${path} → ${target}`);
+        result.taken = target;
+        // The declined moves stay open; the text is already taken back.
+        this.changed(review.conversationId);
+        return result;
+      }
+      try {
+        const moved = await port.moveNote(path, target, {
+          onMoved: () => this.renamed(path, target),
+          reviewed: () => this.reviewedPaths(),
+        });
+        if (moved.type === 'missing') {
+          log.warn(`Move back refused by ${trigger} (note missing): ${path} → ${target}`);
+          result.failed = true;
+          this.changed(review.conversationId);
+          return result;
+        }
+        if (moved.type === 'exists') {
+          log.warn(`Move back refused by ${trigger} (place taken): ${path} → ${target}`);
+          result.taken = target;
+          this.changed(review.conversationId);
+          return result;
+        }
+        if (moved.error !== undefined) log.error(`Links of ${target} failed after the move`, moved.error);
+        this.relink(moved.rewritten, moved.unclear, review);
+        result.back = { from: path, to: target };
+        log.info(`Move declined by ${trigger}: ${path} → ${target}`);
+      } catch (error) {
+        if (review.path === path) {
+          log.error(`Moving ${path} back by ${trigger} failed`, error);
+          result.failed = true;
+          this.changed(review.conversationId);
+          return result;
+        }
+        log.error(`Links of ${target} failed after the move`, error);
+        result.back = { from: path, to: target };
+      }
+    }
+    if (plan.keptSince) log.info(`Move kept by ${trigger} (moved again since): ${path}`);
+    if (plan.keptLater > 0) log.info(`Move kept by ${trigger} (moved by a later reply): ${path}`);
+    settle();
+    return result;
   }
 
   /** Whether the user changed what a decline of `declined` would take back (D3). */

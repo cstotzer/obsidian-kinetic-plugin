@@ -89,3 +89,12 @@ test('nameRefusal: the note name first, then folders from the root; the link cle
   assert.equal(nameRefusal(['Ideas [old]', 'a:b'], (p) => p === 'Ideas [old]'), 'the note name `a:b` holds `:`, which a note name cannot contain. Use `Ideas [old]/a b.md` instead');
   assert.equal(nameRefusal(['con', 'a:b'], none), 'the note name `a:b` holds `:`, which a note name cannot contain', 'no link when one name cannot be cleaned');
 });
+
+// ── vault-move-note 2.3: a kept name (design.md D12) ──
+
+test('nameRefusal: the name a moved note keeps is not checked; a new name, and folders not there yet, still are', () => {
+  assert.equal(nameRefusal(['Projects', 'Topic [draft]'], none, 'Topic [draft]'), null);
+  assert.match(nameRefusal(['Projects', 'Topic [other]'], none, 'Topic [draft]'), /holds `\[` and `\]`/);
+  assert.match(nameRefusal(['New?', 'Topic [draft]'], none, 'Topic [draft]'), /folder `New\?`/);
+  assert.equal(nameRefusal(['Projects', 'Plan: v2?'], (f) => f === 'Projects', 'Plan'), 'the note name `Plan: v2?` holds `:` and `?`, which a note name cannot contain. Use [[Projects/Plan v2]] instead');
+});

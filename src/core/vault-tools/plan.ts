@@ -8,7 +8,7 @@
 
 import { agentSuffix, argsObject, checkScoped, checkWritableScoped, scopeOf, type VaultToolContext } from './context';
 import { nameRefusal } from './note-name';
-import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink } from './note-ref';
+import { placeMovedNote, placeNewNote, resolveNoteArg, type MovedNotePlacement, type NewNotePlacement, type ResolvedLink } from './note-ref';
 import { ASK_WHERE, ASK_WHERE_NAMED, agentReadRefusal, checkPath, listedFolders } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { isNotePath, noteLink } from '../notes/note-identity';
@@ -18,7 +18,8 @@ import type { Appended } from './append';
 export const CREATE_NOTE = 'vault_create_note';
 export const EDIT_NOTE = 'vault_edit_note';
 export const APPEND_NOTE = 'vault_append_note';
-export type WriteToolName = typeof CREATE_NOTE | typeof EDIT_NOTE | typeof APPEND_NOTE;
+export const MOVE_NOTE = 'vault_move_note';
+export type WriteToolName = typeof CREATE_NOTE | typeof EDIT_NOTE | typeof APPEND_NOTE | typeof MOVE_NOTE;
 
 export const OLD_TEXT_MAX_CHARS = 50_000;
 export const NEW_TEXT_MAX_CHARS = 200_000;
@@ -54,6 +55,19 @@ export interface CreateCheck {
   /** What placed the new note (its path, its link's folder, or the folder for new notes), for the info line. */
   placement: NewNotePlacement;
   /** The display text of a bracketed link, which the note's name ignores (the result says so). */
+  droppedDisplay?: string;
+}
+
+/** What a move's handler does: the note and its new place, checked but not yet moved. */
+export interface MoveCheck {
+  tool: typeof MOVE_NOTE;
+  from: string;
+  to: string;
+  /** Set when the note was given as a link (for the result's ambiguity clause). */
+  link?: ResolvedLink;
+  /** What placed the new place, for the info line. */
+  placement: MovedNotePlacement;
+  /** The display text of a bracketed new link, which the note's name ignores. */
   droppedDisplay?: string;
 }
 
@@ -369,6 +383,91 @@ export function checkCreate(ctx: VaultToolContext, rawArgs: unknown): CheckResul
   const badName = nameRefusal(names, (folder) => ctx.port.stat(folder) !== null);
   if (badName !== null) return refuse(ctx, tool, path, 'invalid name', badName);
   const check: CreateCheck = { tool, path, content, placement: placed.placement };
+  if (placed.droppedDisplay !== undefined) check.droppedDisplay = placed.droppedDisplay;
+  return { ok: true, check };
+}
+
+/** The refusal of a move whose note is not there any more (it vanished after the check, or never was). */
+export function moveNoteMissing(ctx: VaultToolContext, from: string, named: string): ToolFailure {
+  return refuseWrite(ctx, MOVE_NOTE, from, 'note missing', `no note found for ${named}. Use vault_search_notes to find it`);
+}
+
+/** The refusal of a move whose new place is taken (also one taken after the check); `existing` is the spelling found. */
+export function moveNoteExists(ctx: VaultToolContext, from: string, to: string, existing: string): ToolFailure {
+  const named = isNotePath(existing) ? noteLink(existing) : `\`${existing}\``;
+  return refuseWrite(ctx, MOVE_NOTE, `${from} → ${to}`, 'note exists', `${named} exists, so nothing was moved. Give another name or folder`);
+}
+
+/**
+ * vault_move_note: the setting is checked by the handler; here the arguments, then the note's place and scope, the
+ * new place and its scope, what is at the new place, the folders on its way and the names it would make (design.md D12,
+ * Order of checks). The port checks the two places again inside the queue.
+ */
+export function checkMove(ctx: VaultToolContext, rawArgs: unknown): CheckResult<MoveCheck> {
+  const tool = MOVE_NOTE;
+  const args = argsObject(rawArgs);
+  const logFrom = typeof args.path === 'string' ? args.path : '';
+  if (typeof args.path !== 'string') return invalid(ctx, tool, args.path, 'path must be the note: its link, e.g. `[[Inbox/Plan]]`, or its vault path');
+  if (typeof args.new_path !== 'string') return invalid(ctx, tool, logFrom, 'new_path must be the note\'s new place, e.g. `[[Projects/Plan]]`');
+
+  const scope = scopeOf(ctx);
+  const checked = resolveNoteArg(ctx, scope, tool, args.path);
+  if (!checked.ok) {
+    if (checked.kind === 'not-found') return refuse(ctx, tool, checked.logName, 'note missing', `no note found for ${checked.written}. Use vault_search_notes to find it`);
+    if (checked.kind === 'invalid') return invalid(ctx, tool, logFrom, 'a link needs a note name, e.g. `[[Plan]]`');
+    return fromToolFailure(askBeforeElsewhere(checked.result));
+  }
+  const from = checked.path;
+  const writableFrom = checkWritableScoped(ctx, scope, tool, from, checked.link ? { link: checked.link.written } : {});
+  if (!writableFrom.ok) return fromToolFailure(writableFrom.result);
+  const stat = ctx.port.stat(from);
+  if (stat?.type === 'folder') return refuse(ctx, tool, from, 'is a folder', `\`${from}\` is a folder; this tool moves one note, never a folder`);
+  if (stat?.type !== 'note') return refuse(ctx, tool, from, 'note missing', `no note found for ${noteLink(from)}. Use vault_search_notes to find it`);
+
+  const placed = placeMovedNote(ctx.port, from, args.new_path);
+  if (!placed.ok) {
+    if (placed.kind === 'folder') {
+      // The scope first: a folder the agent may not see or change is not said to be there.
+      const inside = checkScoped(ctx, scope, tool, placed.raw, 'note');
+      if (!inside.ok) return fromToolFailure(askBeforeElsewhere(inside.result));
+      const writableInside = checkWritableScoped(ctx, scope, tool, inside.path);
+      if (!writableInside.ok) return fromToolFailure(writableInside.result);
+    }
+    return refuse(ctx, tool, `${from} → ${placed.logName}`, placed.reason, placed.message);
+  }
+  ctx.log.debug(`Placed moved note: ${tool} ${from} → ${placed.raw} (${placed.placement})`);
+  const scopedTo = checkScoped(ctx, scope, tool, placed.raw, 'note');
+  if (!scopedTo.ok) return fromToolFailure(askBeforeElsewhere(scopedTo.result));
+  const to = scopedTo.path;
+  const writableTo = checkWritableScoped(ctx, scope, tool, to, placed.logName ? { link: placed.logName } : {});
+  if (!writableTo.ok) return fromToolFailure(writableTo.result);
+
+  const label = `${from} → ${to}`;
+  if (to === from) return refuse(ctx, tool, label, 'nothing to change', `${noteLink(to)} is already there, so there is nothing to change`);
+  // Anything at the new place in any case is a conflict; the note itself, found in another case, is a change of case (D8).
+  const existing = ctx.port.stat(to) ? to : ctx.port.findIgnoringCase(to);
+  if (existing !== null && existing !== from) {
+    const result = moveNoteExists(ctx, from, to, existing);
+    return { ok: false, feedback: result.forModel, reason: 'note exists' };
+  }
+  const parts = to.split('/');
+  for (let i = 1; i < parts.length; i++) {
+    const folder = parts.slice(0, i).join('/');
+    const folderStat = ctx.port.stat(folder);
+    if (folderStat?.type === 'folder') continue;
+    if (folderStat) return refuse(ctx, tool, label, 'parent is not a folder', `${isNotePath(folder) ? noteLink(folder) : `\`${folder}\``} is not a folder`);
+    const otherFolder = ctx.port.findIgnoringCase(folder);
+    if (otherFolder !== null) {
+      return refuse(ctx, tool, label, 'folder exists with other case', `\`${otherFolder}/\` exists with a different case; use that folder`);
+    }
+  }
+  // Last, the names the move would make: the note's, unless it keeps it, and each folder not there yet.
+  const keptName = from.slice(from.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+  const names = [...parts.slice(0, -1), parts[parts.length - 1].replace(/\.md$/i, '')];
+  const badName = nameRefusal(names, (folder) => ctx.port.stat(folder) !== null, keptName);
+  if (badName !== null) return refuse(ctx, tool, label, 'invalid name', badName);
+  const check: MoveCheck = { tool, from, to, placement: placed.placement };
+  if (checked.link) check.link = checked.link;
   if (placed.droppedDisplay !== undefined) check.droppedDisplay = placed.droppedDisplay;
   return { ok: true, check };
 }

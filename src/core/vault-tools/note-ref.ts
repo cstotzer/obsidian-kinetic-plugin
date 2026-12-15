@@ -280,3 +280,70 @@ export function ambiguityClause(link: ResolvedLink | undefined): string {
   return `${link.name} fits ${link.fits} notes; this is the one Obsidian opens; others: ${others}`;
 }
 
+
+// ── A moved note's new place (vault-move-note, design.md D8, D9, D12) ──
+
+/** What placed a moved note: its path as given, the folders of a link, or the folder the note is in. */
+export type MovedNotePlacement = 'path' | 'link folder' | 'note folder';
+
+export type MovedNoteArg =
+  /** `raw`: the path to check against the scope; `logName`: the link's note part, for a log line. */
+  | { ok: true; raw: string; placement: MovedNotePlacement; logName?: string; droppedDisplay?: string }
+  /** `message`: the clause for the model; `reason`: the log's and the row's short reason; `logName`: what the warn line names. */
+  | { ok: false; kind: 'invalid' | 'heading' | 'name'; reason: string; message: string; logName: string }
+  /** `raw`: the note's path inside that folder, to check against the scope before the refusal says the folder is there. */
+  | { ok: false; kind: 'folder'; reason: string; message: string; logName: string; raw: string };
+
+/**
+ * Where `new_path` puts the note now at `from`: a wrapped link with a folder is taken from the vault root, one
+ * without keeps the note's folder; a path ending in `.md` is taken as it is; other text is a link, unless it names
+ * an existing folder or ends in `/`, which is refused with the link that would move the note there. Unlike a create,
+ * a link that fits another note elsewhere is fine: the agent names a place, not a note (D9). No log line, no scope check.
+ */
+export function placeMovedNote(port: VaultPort, from: string, raw: unknown): MovedNoteArg {
+  if (typeof raw !== 'string' || raw.trim() === '') {
+    return { ok: false, kind: 'invalid', reason: 'invalid arguments', message: 'the arguments are invalid: new_path must be the note\'s new place, e.g. `[[Projects/Plan]]`', logName: typeof raw === 'string' ? raw : '' };
+  }
+  const text = raw.trim();
+  const noteName = from.slice(from.lastIndexOf('/') + 1).replace(/\.md$/i, '');
+  const wrapped = WRAPPED.exec(text);
+  if (!wrapped) {
+    if (/\.md$/i.test(text)) return { ok: true, raw: text, placement: 'path' };
+    const folder = text.replace(/\/+$/, '');
+    if (text.endsWith('/') || port.stat(port.normalize(text))?.type === 'folder') {
+      return {
+        ok: false, kind: 'folder', reason: 'is a folder', logName: text, raw: `${folder === '' ? '' : `${folder}/`}${noteName}.md`,
+        message: `\`${folder}\` is a folder; to move the note there, give [[${folder}/${noteName}]]`,
+      };
+    }
+  }
+  const parsed: ParsedNoteArg = wrapped ? parseLink(wrapped[1]) : { kind: 'link', linkpath: text, subpath: null, written: `[[${text}]]` };
+  if (parsed.kind !== 'link') {
+    return { ok: false, kind: 'invalid', reason: 'invalid arguments', message: 'the arguments are invalid: a link needs a note name, e.g. `[[Plan]]`', logName: text };
+  }
+  const name = logName(parsed.linkpath, parsed.subpath);
+  if (parsed.subpath) {
+    return {
+      ok: false, kind: 'heading', reason: 'link with heading', logName: name,
+      message: `a note's new link takes no heading or block; give [[${parsed.linkpath}]]`,
+    };
+  }
+  const link = wrapped ? splitDisplay(wrapped[1]) : { target: '', display: '' };
+  const segments = linkSegments(parsed.linkpath);
+  const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : '';
+  const candidate = parsed.linkpath.includes('/') ? parsed.linkpath.replace(/^\/+/, '') : parent === '' ? parsed.linkpath : `${parent}/${parsed.linkpath}`;
+  const placement: MovedNotePlacement = parsed.linkpath.includes('/') ? 'link folder' : 'note folder';
+  // `\` and `#` in a link are not folder separators or headings here: the name check names them.
+  if ((wrapped ? link.target : parsed.linkpath).includes('\\') || link.target.includes('#')) {
+    const bad = segments.slice();
+    if (link.target.includes('#') && !link.target.includes('\\')) bad[bad.length - 1] += '#';
+    const base = placement === 'note folder' && parent !== '' ? [...parent.split('/'), ...bad] : bad;
+    return {
+      ok: false, kind: 'name', reason: 'invalid name', logName: name,
+      message: nameRefusal(base, (folder) => !folder.includes('\\') && port.stat(folder)?.type === 'folder', noteName) as string,
+    };
+  }
+  const placed: MovedNoteArg = { ok: true, raw: /\.md$/i.test(candidate) ? candidate : `${candidate}.md`, placement, logName: name };
+  if (link.display !== '') placed.droppedDisplay = link.display;
+  return placed;
+}
