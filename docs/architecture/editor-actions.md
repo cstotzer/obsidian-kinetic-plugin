@@ -21,7 +21,7 @@ Actions on the selection in a note. What it does: [spec](../../openspec/specs/ed
 
 ### `src/ui/editor/`
 
-- The editor actions' UI (editor-actions), six modules, no barrel; it imports core, Obsidian and CodeMirror, no adapter:
+- The editor actions' UI (editor-actions), seven modules, no barrel; it imports core, Obsidian and CodeMirror, no adapter:
   - `editor-actions.ts`:
     - `EditorActions`, the flow of an action on the selection, built by the plugin on an `EditorActionsHost` (`runtime()`, `actionSettings()`, `availableModels()`, `refreshEditors()`, `log`).
     - `run(editor, action)` creates a session through the runtime, streams into the spinner, tracks the selection range, inserts below the selection or asks for a diff review, and logs from source `editor-actions`

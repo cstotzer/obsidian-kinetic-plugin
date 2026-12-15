@@ -106,7 +106,8 @@ The chat panel, its input and how messages are drawn. Several capabilities share
     - text, reasoning, notice, tool, sub-agent, fold, and `permission.ts`:
       - the approval card with its keyboard rules, the one-line outcome, the sub-agent's name for a sub-agent's card, the one-line outcome of a write card in a conversation saved before write-without-card as text only (no Undo, no diff: new writes show no card, and their changes are accepted or declined per note in the Changed notes block), and a render failure that denies with `render-failed`
   - `status-line.ts`
-  - `todo-list.ts` (a title shows the vault paths of notes as links; the chat view registers `NoteActions` `click`, `auxclick` and `mouseover` on the list, which sits outside the messages container) (conversation-list: `ChatToolbar`, New conversation, History, the title button that renames, the verbose toggle)
+  - `todo-list.ts` (a title shows the vault paths of notes as links; the chat view registers `NoteActions` `click`, `auxclick` and `mouseover` on the list, which sits outside the messages container)
+  - `toolbar.ts` (conversation-list: `ChatToolbar`, New conversation, History, the title button that renames, the verbose toggle)
   - `history-modal.ts`:
     - conversation-list:
       - `HistoryModal`, a `SuggestModal` over the conversation summaries filtered by title, with a delete button per row (conversation-delete; the dialog is the settings tab's `confirmDialog`, and `plugin.deleteConversation()` makes every chat view leave the conversation and close its session before the store deletes it)

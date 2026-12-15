@@ -91,6 +91,9 @@ How notes are named, linked and picked, in the chat and towards the agent. Sever
 
 ### `src/adapters/sdk/prompt-hook.ts`
 
-- `createLinkReminderHook(text, log)` (note-link-guidance, [ADR 0034](../adr/0034-the-agent-sees-notes-only-as-full-folder-links.md)): the `onUserPromptSubmitted` handler of a chat session.
-- A root prompt (no `agentId`) gets `{ additionalContext: text }` and a debug line `Link reminder added` with the session id; a sub-agent's prompt gets nothing; anything that throws ends in the warn line `Link reminder not added` and no reminder, never in a failed turn.
-- `session.ts` drops the CLI's `hook.start` / `hook.end` events for it like those of the pre-tool hook, so the reminder reaches no transcript, no saved conversation and no prompt recall.
+- `createPromptContextHook({ reminder, perTurn }, log)` (note-link-guidance, [ADR 0034](../adr/0034-the-agent-sees-notes-only-as-full-folder-links.md); turn-review): the `onUserPromptSubmitted` handler of a chat session.
+- A root prompt (no `agentId`) gets `{ additionalContext }`: the link reminder, then the per-turn block (the declined notes).
+- It logs the debug line `Prompt context added` with the session id, whether there was a reminder, and the block's length.
+- A sub-agent's prompt gets nothing and does not take the per-turn block; with neither part there is no context and no log line.
+- Anything that throws ends in the warn line `Prompt context not added` and no context, never in a failed turn.
+- `session.ts` drops the CLI's `hook.start` / `hook.end` events for it like those of the pre-tool hook, so the context reaches no transcript, no saved conversation and no prompt recall.

@@ -16,7 +16,8 @@ Turns, Copilot sessions per conversation, and the reply transcript. The view tha
   - an AbortController per turn (in chat the Stop button or Escape in the chat input; a global Escape listener for editor actions, tracked for cleanup on unload).
   - Aborting calls `session.abort()` and waits up to 10 s for `session.idle`; if the CLI does not confirm, the chat drops that thread's session and the next message creates a new one.
   - In chat, the Send button reads Stop while a turn runs; after a cancel it is disabled until the turn has ended, then reads Send again.
-  - Enter does nothing while a turn runs, and the model select is disabled for the whole turn.
+  - Enter while a turn runs queues the message ([chat-controls.md](chat-controls.md)) or runs a slash command ([chat-commands.md](chat-commands.md)).
+  - The model select is disabled for the whole turn.
   - Sessions are disconnected in the background, so a CLI that does not answer cannot block the end of a turn.
 - **Per-turn subscriptions:** each turn subscribes to its session's events for exactly as long as it runs, so output of one turn never reaches another.
 
