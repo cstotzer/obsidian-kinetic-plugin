@@ -23,7 +23,7 @@ How conversations are stored, listed, deleted and kept. What it does: [spec](../
   - `format.ts`:
     - the file formats (`CONVERSATION_FORMAT`, `INDEX_FORMAT` = 1; the index's optional `sessionsToDelete` (`PendingSession`, conversation-delete); `parseConversation`, `serializeConversation`, `parseIndex`, `serializeIndex`, `isFileId`)
     - validation (`isChatThread`, `isChatMessage`, `readMessage`, `readThread`: malformed messages dropped, unknown keys kept, a reply saved while it ran shown as interrupted; message-edit: a message's `cli` record kept only with two non-empty strings, a conversation's `newSessionNext` only as `true`; both optional, so the format stays 1).
-    - A file is skipped as `not-json`, `invalid`, `id-mismatch` or `newer-format`; a newer format that validates is shown and never written.
+    - A file is skipped as `not-json`, `invalid`, `id-mismatch` or `newer-format`.
   - `titles.ts` (conversation-list):
     - `conversationTitle()` (the given name, else the first line of the first prompt cut to 60 characters, else "New conversation"), `ConversationSummary` (the index entry's fields), `summarize`, `byRecency`, `filterSummaries` (every word, ignoring case).
     - The index writes each conversation's display title.
@@ -38,14 +38,14 @@ How conversations are stored, listed, deleted and kept. What it does: [spec](../
       - `open()` removes empty conversations other than the current one (not while the move runs).
     - conversation-retention: `deleteMany(ids)` (every conversation leaves the list at once, their sessions join the pending list once each, one file removal per conversation, then one list write; debug "Conversation deleted" with `reason: 'retention'` per id) and `isWritable(id)`.
   - `retention.ts` (conversation-retention):
-    - the `conversationHistory` settings section (`conversationRetentionDays`; 0 = Never, 30, 90, 180, 365; default 90) and its tab section info (`Conversations`, order 225)
+    - the `conversationHistory` settings section (`conversationRetentionDays`; 0 = Never, 30, 90, 180, 365; default 90) and its tab section info (`Conversations`)
     - the pure `lastActivity()` (the later of `updated` and the newest message) and `dueConversations()` (strictly older than the limit; protected, read-only and future-dated conversations are never due)
     - `ConversationRetention` (`dueCount(days)` for the dialog, `run('load' | 'setting')`: `beforeDelete` lets the views close their sessions, `store.deleteMany()`, `afterDelete`, and one info line "Old conversations deleted" (with the newly queued sessions) once the writes have settled; `afterDelete` runs `SessionCleanup`; never rejects, errors log "Could not delete old conversations").
     - `main.ts` builds it in `loadSettings()` and runs it at load right after the stores open and the log level applies (`startDiagnostics()`; before any chat view exists; the saved current conversation is protected), skipped with debug "Old conversations not checked" when the move held or failed or the settings have an issue
     - `applyRetention()` runs it after the setting changes, with the saved current conversation and every view's `heldConversationIds()` (shown and running conversations) protected.
     - No timer.
   - `session-cleanup.ts` (conversation-delete, [ADR 0027](../adr/0027-a-deleted-conversations-sessions-are-deleted-now-or-at-the-next-start.md)):
-    - `SessionCleanup.run()` deletes the sessions still to delete through `RuntimeManager.deleteSession()` (port `CopilotRuntime.deleteSession`, `'deleted'` or `'gone'` for the CLI's "Session file not found"), one run at a time; at most three failed attempts per session; "not running" waits for the next start.
+    - `SessionCleanup.run()` deletes the sessions still to delete through `RuntimeManager.deleteSession()` (port `CopilotRuntime.deleteSession`, `'deleted'` or `'gone'`).
     - main.ts runs it after each delete and whenever Copilot becomes ready.
     - Logs ids, counts, sizes and durations, never content.
   - `move.ts` and `open.ts`:
@@ -61,6 +61,5 @@ How conversations are stored, listed, deleted and kept. What it does: [spec](../
 ### `src/adapters/obsidian/conversation-storage.ts`
 
 - `ObsidianConversationStorage`: the `ConversationStorage` port in `<plugin folder>/conversations/` (one `<id>.json` per conversation and `index.json`) on `app.vault.adapter`.
-- Obsidian Sync does not copy the folder, so conversations stay on the device.
 - Each file is replaced through `<file>.tmp` (write, remove, rename; remove and rename retried once after 50 ms), and reading settles a cut-off replace first (warn "Interrupted conversation write resolved").
 - `InMemoryConversationStorage` is the fallback without a plugin folder.

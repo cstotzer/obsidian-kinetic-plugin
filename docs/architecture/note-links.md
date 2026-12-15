@@ -7,16 +7,15 @@ How notes are named, linked and picked, in the chat and towards the agent. Sever
 ### `src/core/notes/note-identity.ts`
 
 - note-link-display ([ADR 0032](../adr/0032-a-note-has-one-canonical-link-and-is-shown-by-its-shortest-unique-label.md)), pure:
-  - `NoteIdentity` (`link`: the full vault path without `.md`, plus `#subpath`; `label`: the shortest unique name, `Note > Heading` with a subpath)
+  - `NoteIdentity` (`link`, the canonical link, and `label`, what the user reads)
   - `isNotePath()`
-  - `noteLink(path, subpath?)` (note-link-guidance: the agent-facing form `[[Folder/Sub/Note]]` or `[[Folder/Sub/Note#Heading]]`, one place strips `.md` and joins the subpath, shared with `identity()`; a path holding `[`, `]`, `|`, `#` or `^` stays its vault path in backticks)
+  - `noteLink(path, subpath?)` (note-link-guidance, [ADR 0034](../adr/0034-the-agent-sees-notes-only-as-full-folder-links.md): the link the agent reads, shared with `identity()`; a path a wikilink cannot carry stays its vault path, in backticks)
   - `NoteNameIndex`:
     - `identity()`
     - `has()`
     - `notes()` (every note's real-case path with `.md`, as of the last rebuild: the list the note picker offers)
     - `pathsIgnoringCase()` (the real-case paths of the notes that match a path without regard to case, from a second map `realPathsByLower` that `build()` fills next to the others)
     - `invalidate()`: a map from the lower-cased file name to the notes with that name, built lazily from a list source, one debug line `Note name index rebuilt` per rebuild.
-- Every surface that shows a note takes its link and label from here, never from Obsidian's "New link format".
 
 ### `src/core/notes/note-picker.ts`
 
@@ -61,7 +60,7 @@ How notes are named, linked and picked, in the chat and towards the agent. Sever
   - `missingNote` gives the `.md` vault path a path argument names that does not exist, with whether the vault tools' scope allows it, `null` without the vault tools service
 - It has one click and hover handler on the messages: `linkOf` finds an `a.internal-link` (a link inside an embed wins) or an `.internal-embed[src]`
 - `open` opens it with `openLinkText(linktext, '', Keymap.isModEvent(event))`, so a missing note is created as in reading view, and Cmd/Ctrl or a middle click opens a new tab
-- a link with `data-note-path` opens only the note at that vault path (with the `#heading` of its `data-href`), checked at click time, else a "Note not found: <label>" notice and nothing is created, except a missing note in agent text (reasoning, todo items), marked `data-note-create` by `appendPlainWithNoteLinks` alone (cards, notices, rows, chips and labels never carry it), which goes to `openLinkText(<path without .md>, '', newTab)` and creates the note where a reply's link would
+- a link with `data-note-path` opens only the note at that vault path (with the `#heading` of its `data-href`), checked at click time, else a "Note not found: <label>" notice and nothing is created, except a missing note in agent text (reasoning, todo items), marked `data-note-create` by `appendPlainWithNoteLinks` alone ([ADR 0035](../adr/0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md)), which goes to `openLinkText(<path without .md>, '', newTab)` and creates the note where a reply's link would
 - a tool-row path to a file that is not a note (`data-tool-path`) opens only an existing file, else a "File not found" notice
 - `preview` triggers `hover-link` with source path `''`
 - `insert` writes a reply into the document.
@@ -81,17 +80,17 @@ How notes are named, linked and picked, in the chat and towards the agent. Sever
 ### `src/core/chat/note-paths.ts`
 
 - note-link-replies ([ADR 0033](../adr/0033-replies-show-vault-paths-as-note-links.md)), pure:
-  - `linkNotePaths(markdown, lookup, { open })` rewrites a reply's Markdown so vault paths of notes (prose `.md` paths by the longest start that names a note, tokens without `.md`, code spans holding only a path, absolute paths inside the vault, each with `#heading` or `#^block`; missing notes where the path is unambiguous), unlabelled wikilinks to existing notes and Markdown links labelled with their own path become `[[<full path>|<shortest label>]]` (the bar escaped in a table row)
+  - `linkNotePaths(markdown, lookup, { open })` rewrites a reply's Markdown by the ADR's rule (a prose `.md` path by the longest start that names a note; the bar of a label escaped in a table row)
   - `notePathSegments(text, lookup)` is the same scan for plain text (text and note segments).
 - A block pass leaves fenced code (the fence rule of `core/chat/transcript/markdown-blocks.ts`), `$$` math, HTML blocks and indented code whole; an inline pass masks other Markdown links and images, autolinks and tags, inline math, URLs, a `[[` or (in an open block) a backtick run that is not closed.
 - `NoteLookup` (`notePath`, `resolveLink`, `identity`) is the core port the UI implements; `open: true` leaves what may still grow at the very end of a streaming block.
 - Callers: `TextView` through `MarkdownStream`'s `prepare` hook (each closed block once, the open block with `open`, the final text), `ReasoningView` and `TodoList` through `appendPlainWithNoteLinks`, `MessageView` for Copy and Insert at click time and for the debug line `Reply note paths shown as links` (counts only).
-- Saved text, the user's message, tool rows and what the agent is sent are never converted.
 
 ### `src/adapters/sdk/prompt-hook.ts`
 
 - `createPromptContextHook({ reminder, perTurn }, log)` (note-link-guidance, [ADR 0034](../adr/0034-the-agent-sees-notes-only-as-full-folder-links.md); turn-review): the `onUserPromptSubmitted` handler of a chat session.
-- A root prompt (no `agentId`) gets `{ additionalContext }`: the link reminder, then the per-turn block (the declined notes).
+- It gets the reminder from `SessionOptions.linkReminder` (`CHAT_NOTE_LINKS_REMINDER`, one fixed line) and the per-turn block (the declined notes, [ADR 0036](../adr/0036-agent-note-writes-are-reviewed-per-note-after-they-are-written.md)) from `SessionOptions.promptContext`; `ChatSessionManager` passes both on every chat create and resume, never for an editor action.
+- A root prompt (no `agentId`) gets `{ additionalContext }`: the link reminder, then the per-turn block; never `modifiedPrompt` or `decision`.
 - It logs the debug line `Prompt context added` with the session id, whether there was a reminder, and the block's length.
 - A sub-agent's prompt gets nothing and does not take the per-turn block; with neither part there is no context and no log line.
 - Anything that throws ends in the warn line `Prompt context not added` and no context, never in a failed turn.

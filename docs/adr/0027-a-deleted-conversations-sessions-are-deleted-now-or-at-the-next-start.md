@@ -1,6 +1,6 @@
 # 0027. A deleted conversation's Copilot sessions are deleted, now or at the next start
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-02
 - Capabilities: conversation-history, chat-session, runtime-connection
 

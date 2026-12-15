@@ -2,6 +2,7 @@
 
 - Status: Accepted (Christoph, 2026-12-04, gate P of note-link-create: "All as recommended")
 - Amends: [0031](0031-note-tools-take-a-path-or-a-note-link.md) point 1, [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md) point 3; settles the open click question in [0033](0033-replies-show-vault-paths-as-note-links.md) Consequences
+- Amended by [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md): a create shows no approval card, so no card names the folder before the write (point 4)
 - Date: 2026-12-05
 - Capabilities: vault-tools, chat-session; constrains every later tool that creates a note and every surface that shows agent text
 

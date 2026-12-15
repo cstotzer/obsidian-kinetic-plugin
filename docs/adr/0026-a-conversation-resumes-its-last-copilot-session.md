@@ -1,6 +1,6 @@
 # 0026. A conversation resumes its last Copilot session
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-02
 - Capabilities: chat-session, conversation-history; later conversation tabs and editor-actions
 

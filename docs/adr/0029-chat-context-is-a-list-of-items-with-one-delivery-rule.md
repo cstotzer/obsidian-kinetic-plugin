@@ -1,6 +1,7 @@
 # 0029. Chat context is a list of items with one delivery rule
 
 - Status: Accepted
+- Amended by [0034](0034-the-agent-sees-notes-only-as-full-folder-links.md): the prompt names a note by its full-folder link, not by name and path (point 2)
 - Date: 2026-12-03
 - Capabilities: vault-context, chat-session, conversation-history; constrains semantic-context
 

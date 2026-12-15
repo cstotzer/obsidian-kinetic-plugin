@@ -4,6 +4,8 @@ How Kinetic finds, starts, watches and stops the Copilot CLI. What it does: [spe
 
 ## Runtime lifecycle
 
+The plugin runs the Copilot CLI the user installed ([ADR 0006](../adr/0006-use-user-installed-copilot-cli.md)) and relies on that CLI's own sign-in ([ADR 0007](../adr/0007-sign-in-via-copilot-cli-login.md)).
+
 In `src/core/runtime/manager.ts`:
 
 - **One owner.**
@@ -37,9 +39,8 @@ In `src/core/runtime/manager.ts`:
   - Requests wait while a restart is scheduled.
   - Reconnect, `stop()` and the unload cancel it; Reconnect starts the count again.
 - **CLI stderr and left-behind CLIs** (runtime-crash-recovery, [ADR 0018](../adr/0018-end-only-processes-the-plugin-can-prove-it-started.md)).
-  - The SDK adapter finds the spawned child while `start()` runs, logs each stderr line at debug (cut at 2 KB, redacted), keeps the last 50 per process, and records the process in a PID file next to the default log file (`<vault>-<id>.cli-pids.json`, outside the vault), removing it at the exit.
-  - Before the first start after load, the launcher's sweep ends each recorded process that still runs only when its image and its start time (±2 s) match the record (`leftovers.ts`); otherwise it is kept and logged.
-  - Every entry is then removed.
+  - The SDK adapter finds the spawned child while `start()` runs, logs each stderr line at debug (cut at 2 KB, redacted), keeps the last 50 per process, and records the process in the PID file (`pidFilePath()`: `<vault>-<id>.cli-pids.json` next to the default log file).
+  - Before the first start after load, the launcher's sweep asks `leftoverAction()` (`leftovers.ts`) about each recorded process, ends or keeps it, and removes every entry.
 - **Unload.**
   - `shutdown()` ends every waiting session request (`RuntimeNotRunning`), cancels chat turns, closes chat sessions, then stops the CLI and ends it after 5 s.
   - The SDK adapter's stop waits for the CLI process's exit event, so the exit is logged before the log file closes afterwards.
@@ -51,28 +52,26 @@ In `src/adapters/node/cli-launch.ts` ([ADR 0017](../adr/0017-cli-environment-pol
 Read once per CLI start, including Reconnect and settings restarts:
 
 - **Environment source:**
-  - on macOS and Linux the user's login shell (`$SHELL -i -l -c`, `env -0` between random markers, 10 s limit with a process-group kill; `src/adapters/node/login-shell-env.ts`), unless "Use login shell environment" is off.
-  - On Windows Obsidian's environment with `Path` rebuilt from the registry (machine, user, then Obsidian-only entries) through `reg.exe` (`src/adapters/node/windows-registry-path.ts`).
-  - On failure, or with the login shell off, Obsidian's environment with the known install folders first on `PATH`; Status names the source and the reason.
+  - macOS and Linux: `src/adapters/node/login-shell-env.ts` (`$SHELL -i -l -c`, `env -0` between random markers, a process-group kill at the time limit), unless "Use login shell environment" is off.
+  - Windows: `src/adapters/node/windows-registry-path.ts` (`reg.exe`; machine, user, then Obsidian-only entries).
+  - The fallback also applies with the login shell off; Status names the source and the reason.
 - **Merge** (`src/core/runtime/environment.ts`):
-  - everything passes except a denylist of Electron, Chromium and Node controls (`ELECTRON_*`, `CHROME_*`, `NODE_OPTIONS`, `NODE_DEBUG`, Node's IPC variables) and the plugin's marker; then "Extra PATH entries" first on `PATH`, then "Environment variables" (secret storage) last.
+  - the denylist is the ADR's plus Node's IPC variables; then "Extra PATH entries" first on `PATH`, then "Environment variables" (secret storage) last.
   - Obsidian's own `process.env` is never changed.
-  - The log has variable names, never values.
 - **Discovery order** (`src/core/runtime/discovery.ts`):
   - the path override
   - `copilot` on the resolved `PATH` (on Windows each `PATHEXT` extension, never `.ps1`)
   - the known folders: macOS `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`
   - Linux `~/.local/bin`, `/usr/local/bin`, Linuxbrew, `/usr/bin`
   - Windows `%LOCALAPPDATA%\GitHubCopilotCLI`, WinGet `Links`, the npm prefix (`npm_config_prefix`, `.npmrc`, `%APPDATA%\npm`), scoop.
-  - Not found names Flatpak and Snap Obsidian as unsupported.
 - **Native binary first:**
   - when the hit (or the override) is the npm loader or a Windows `.cmd`/`.bat`/`.ps1` shim, the native `copilot-<os>-<arch>` binary of the same install is started (nested, then hoisted; `linuxmusl` first on musl).
   - Without one, a `.cmd` shim is started through `cmd.exe` ([Build](build-and-tests.md#build)), a POSIX loader symlink is started as is, and a `.js` path or a `.ps1` is reported as `failed`.
 
 ## Working directory
 
-- The CLI process and every session run in an empty, plugin-owned directory outside the vault, created before the CLI starts (macOS `~/Library/Application Support/kinetic/workspace`, Windows `%LOCALAPPDATA%\kinetic\workspace`, Linux `$XDG_STATE_HOME/kinetic/workspace`).
-- If it cannot be created, the CLI is not started.
+- The CLI process and every session run in the plugin's own directory ([ADR 0009](../adr/0009-deny-tools-and-own-working-directory.md)), which `getWorkspaceDirectory()` names and `NodeCliLauncher.prepare()` creates before the CLI starts.
+- Paths: macOS `~/Library/Application Support/kinetic/workspace`, Windows `%LOCALAPPDATA%\kinetic\workspace`, Linux `$XDG_STATE_HOME/kinetic/workspace`.
 
 ## Source files
 
@@ -145,7 +144,7 @@ Read once per CLI start, including Reconnect and settings restarts:
 - A session the CLI refuses over a managed rule is logged under `tool-permissions` and the original error rethrown.
 - Runtime options `permissionLog` (the `tool-permissions` log), `toolRules` (default: an empty registry) and `pluginToolLog` (the `vault-tools` log of the plugin tools' handler guard).
 - Chat sessions get `SessionOptions.tools` as `tools.definitions` (`plugin-tools.ts`, ADR 0022), and `SessionOptions.agents` and `hiddenBuiltinAgents` as `agents.definitions` and `agents.excludedBuiltinAgents` (`agentsConfig`, ADR 0024; action sessions get no `agents`).
-- Chat sessions get `SessionOptions.skills` as `skills.provider` (`listSkills`, `readSkill`, never a `directory`) with the CLI's built-in skills turned off by name (`skills.disabledSkills: CLI_BUILTIN_SKILL_NAMES`, `permissions.ts`; not `includedBuiltinSkills: []`, which leaves the CLI hanging after a session closed without a turn), on create and resume (ADR 0047).
+- Chat sessions get `SessionOptions.skills` as `skills.provider` (`listSkills`, `readSkill`) with the CLI's built-in skills turned off by name (`skills.disabledSkills: CLI_BUILTIN_SKILL_NAMES`, `permissions.ts`; not `includedBuiltinSkills: []`, which leaves the CLI hanging after a session closed without a turn), on create and resume (ADR 0047).
 - It logs each spawned CLI process (pid, transport, path), its exit (code, signal, lifetime) and the live count across the factory's runtimes; the pid is read from the SDK's private `CopilotClient.cliProcess` (`CLI_PROCESS_FIELD`), guarded by `tests/build-patches.test.cjs`, every 25 ms while `start()` runs and once after it.
 - It also logs the CLI's stderr lines, keeps the last 50, records the process in the PID file, and fires `onExit` for an exit it did not cause.
 
