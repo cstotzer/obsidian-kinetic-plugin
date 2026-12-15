@@ -84,12 +84,12 @@ An agent note's frontmatter SHALL give `name` (default: its title), `description
 - **THEN** the agent is valid and no warning names its model
 
 ### Requirement: Copilot tool names map to tools the chat can run
-An agent's `tools` SHALL be mapped by Copilot's aliases: `read` and `view` to the read and list tools, `search` to the search and related-notes tools, `edit` to the create, edit and append tools, `web` and `fetch` to `web_fetch`, `agent` and `custom-agent` to the sub-agent tools, `todo` to the CLI's todo tool. Vault tool names and names the chat filter offers SHALL be kept, every other name dropped with a warning. An agent SHALL never get a tool its session does not offer.
+An agent's `tools` SHALL be mapped by Copilot's aliases: `read` and `view` to the read and list tools, `search` to the search and related-notes tools, `edit` to the create, edit, append and move tools, `web` and `fetch` to `web_fetch`, `agent` and `custom-agent` to the sub-agent tools, `todo` to the CLI's todo tool. Vault tool names and names the chat filter offers SHALL be kept, every other name dropped with a warning. An agent SHALL never get a tool its session does not offer.
 
 #### Scenario: Mapped, kept and dropped names
 - **GIVEN** a note with `tools: [read, edit, web_fetch, execute, github/*]`
 - **WHEN** the agents are read
-- **THEN** the agent's tools are `vault_read_note`, `vault_list_folder`, `vault_create_note`, `vault_edit_note`, `vault_append_note` and `web_fetch`
+- **THEN** the agent's tools are `vault_read_note`, `vault_list_folder`, `vault_create_note`, `vault_edit_note`, `vault_append_note`, `vault_move_note` and `web_fetch`
 - **AND** one warning per dropped name names the note and `execute`, then `github/*`
 
 #### Scenario: `search` maps to the search and related-notes tools
@@ -130,6 +130,11 @@ An agent's `tools` SHALL be mapped by Copilot's aliases: `read` and `view` to th
 - **GIVEN** a note with `tools: [view, bash, shell]`
 - **WHEN** the agent is started and asked to run a shell command
 - **THEN** no shell or file built-in starts
+
+#### Scenario: The move tool by name
+- **GIVEN** a note with `tools: [read, vault_move_note]`
+- **WHEN** the agents are read
+- **THEN** the agent's tools are `vault_read_note`, `vault_list_folder` and `vault_move_note`, and no warning names it
 
 ### Requirement: An invalid agent note is never passed to Copilot
 An agent note SHALL be invalid, and never passed to Copilot, when its frontmatter and its flat lines cannot be read, it has no `tools` list, every listed tool was dropped, its body is empty, it has no usable name, a Kinetic field has a value of the wrong type, or its name is `chat`, is taken by `notes-explorer`, a Copilot CLI built-in sub-agent, or a note earlier in code-point path order. `tools: []` SHALL be valid. Each invalid note SHALL keep its reason.
