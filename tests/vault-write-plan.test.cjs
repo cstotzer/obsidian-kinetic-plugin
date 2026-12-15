@@ -667,3 +667,102 @@ test('name: a refusal in placement logs the link, once, at warn', () => {
   P.checkCreate(ctx, { path: '[[C#]]', content: 'secret text' });
   assert.deepEqual(entries.filter((e) => e.level === 'warn' || e.level === 'error').map((e) => [e.level, e.text]), [['warn', 'Write refused (invalid name): vault_create_note [[C]]']]);
 });
+
+// ── Move (vault-move-note 2.3) ──
+
+const moveNotes = { 'Inbox/Plan.md': '# Plan', 'Projects/Plan.md': 'taken', 'Projects/Topic [draft].md': 'user note', 'Archive/Roadmap.md': 'r' };
+const moveSetup = (opts) => setup(moveNotes, opts);
+const move = (t, path, new_path) => P.checkMove(t.ctx, { path, new_path });
+
+test('move: the checks give both places, the link, the placement; nothing is read', () => {
+  const t = moveSetup();
+  const result = move(t, '[[Inbox/Plan]]', '[[Projects/Roadmap]]');
+  assert.equal(result.ok, true);
+  assert.deepEqual([result.check.tool, result.check.from, result.check.to, result.check.placement, result.check.link.written], ['vault_move_note', 'Inbox/Plan.md', 'Projects/Roadmap.md', 'link folder', '[[Inbox/Plan]]']);
+  assert.equal(t.vault.readCount + t.vault.freshReads, 0);
+  assert.equal(move(t, 'Inbox/Plan.md', 'Plan Two.md').check.to, 'Plan Two.md');
+});
+
+test('move: a link without a folder renames in the note\'s folder, not where new notes go', () => {
+  const t = moveSetup();
+  assert.equal(move(t, '[[Projects/Plan]]', '[[Roadmap]]').check.to, 'Projects/Roadmap.md');
+  assert.equal(move(t, '[[Archive/Roadmap]]', '[[Roadmap2|Two]]').check.droppedDisplay, 'Two');
+});
+
+test('move: the new place is taken by a note, a folder, or another case: "note exists", the existing spelling, nothing read', () => {
+  const t = moveSetup();
+  const taken = move(t, '[[Inbox/Plan]]', '[[Projects/Plan]]');
+  assert.equal(taken.reason, 'note exists');
+  assert.equal(taken.feedback, `${PREFIX}[[Projects/Plan]] exists, so nothing was moved. Give another name or folder.`);
+  assert.match(move(t, '[[Inbox/Plan]]', 'projects/plan.md').feedback, /\[\[Projects\/Plan\]\] exists/);
+  assert.equal(move(t, '[[Inbox/Plan]]', 'Archive.md').ok, true);
+  const folder = vaultToolContext({ vault: fakeVault({ notes: moveNotes, folders: ['Inbox/Plan2.md'] }) });
+  assert.equal(move(folder, '[[Inbox/Plan]]', 'Inbox/Plan2.md').reason, 'note exists');
+  assert.equal(lines(t, 'warn')[0], 'Write refused (note exists): vault_move_note Inbox/Plan.md → Projects/Plan.md');
+});
+
+test('move: a missing note, a folder, the same place, a block or heading, a bad name, wrong types', () => {
+  const t = moveSetup();
+  const missing = move(t, '[[Missing]]', '[[X]]');
+  assert.deepEqual([missing.reason, missing.feedback], ['note missing', `${PREFIX}no note found for [[Missing]]. Use vault_search_notes to find it.`]);
+  assert.equal(move(t, 'Inbox/Nope.md', 'X.md').reason, 'note missing');
+  assert.equal(move(t, 'Inbox', 'X.md').reason, 'refused: markdown', 'a folder given as a note path is not a note');
+  assert.equal(move(t, '[[Projects/Plan]]', '[[Plan]]').reason, 'nothing to change');
+  assert.equal(move(t, '[[Inbox/Plan]]', 'Inbox/Plan.md').reason, 'nothing to change');
+  assert.equal(move(t, '[[Inbox/Plan]]', '[[Roadmap#Goals]]').reason, 'link with heading');
+  assert.equal(move(t, '[[Inbox/Plan]]', '[[Plan: v2?]]').reason, 'invalid name');
+  assert.equal(P.checkMove(t.ctx, { path: '[[Inbox/Plan]]', new_path: 5 }).reason, 'invalid arguments');
+  assert.equal(P.checkMove(t.ctx, { path: 5, new_path: 'X.md' }).reason, 'invalid arguments');
+  assert.equal(move(t, '[[Inbox/Plan]]', 'Projects').reason, 'is a folder');
+});
+
+test('move: a bad name names the characters and suggests the link; a kept name is not checked', () => {
+  const t = moveSetup();
+  const bad = move(t, '[[Inbox/Plan]]', '[[Projects/Plan: v2?]]');
+  assert.equal(bad.feedback, `${PREFIX}the note name \`Plan: v2?\` holds \`:\` and \`?\`, which a note name cannot contain. Use [[Projects/Plan v2]] instead.`);
+  assert.equal(move(t, 'Projects/Topic [draft].md', 'Archive/Topic [draft].md').ok, true);
+  assert.equal(move(t, 'Projects/Topic [draft].md', 'Archive/Other [x].md').reason, 'invalid name');
+});
+
+test('move: a case-only change is allowed, another folder\'s case or a note as a folder is refused as for a create', () => {
+  const t = moveSetup();
+  assert.equal(move(t, 'Projects/Plan.md', 'Projects/plan.md').ok, true);
+  assert.equal(move(t, '[[Inbox/Plan]]', 'archive/New.md').reason, 'folder exists with other case');
+  assert.equal(move(t, '[[Inbox/Plan]]', 'Projects/Plan.md/Deep.md').reason, 'parent is not a folder');
+});
+
+test('move: checked at both places, read scope then write scope; the taken place is not given away outside the read scope', () => {
+  const t = moveSetup({ folders: ['Inbox', 'Projects'], writable: ['Inbox'] });
+  assert.equal(move(t, '[[Projects/Plan]]', '[[Inbox/X]]').reason, 'refused: writable', 'the note\'s own place');
+  assert.match(move(t, '[[Projects/Plan]]', '[[Inbox/X]]').feedback, /\[\[Projects\/Plan\]\]/);
+  const into = move(t, '[[Inbox/Plan]]', '[[Projects/X]]');
+  assert.equal(into.reason, 'refused: writable');
+  assert.match(into.feedback, /\[\[Projects\/X\]\].*`Inbox`.*ask/s);
+  const out = move(t, '[[Inbox/Plan]]', '[[Archive/Roadmap]]');
+  assert.equal(out.reason, 'refused: allowed');
+  assert.ok(!/exists/.test(out.feedback), out.feedback);
+  assert.match(out.feedback, /ask/i);
+  assert.equal(lines(t, 'warn').at(-1), 'Path refused (allowed): vault_move_note Archive/Roadmap.md');
+});
+
+test('move: the Kinetic folder as the new place is refused', () => {
+  const t = moveSetup();
+  assert.equal(move(t, '[[Inbox/Plan]]', '[[Kinetic/agents/Helper]]').reason, 'refused: kinetic folder');
+  assert.equal(move(t, 'Kinetic/agents/H.md', 'X.md').reason, 'refused: kinetic folder');
+});
+
+test('move: the selected agent\'s folders at both places', () => {
+  const t = moveSetup();
+  t.ctx.agent = { name: 'curator', read: ['Inbox', 'Projects'], write: ['Inbox'] };
+  assert.equal(move(t, '[[Inbox/Plan]]', '[[Projects/Z]]').reason, 'refused: agent write');
+  assert.equal(move(t, '[[Projects/Plan]]', '[[Inbox/Z]]').reason, 'refused: agent write');
+  assert.equal(move(t, '[[Inbox/Plan]]', '[[Archive/Z]]').reason, 'refused: agent read');
+  assert.equal(move(t, '[[Inbox/Plan]]', '[[Inbox/Z]]').ok, true);
+});
+
+test('move: every refusal logs a warn line with the tool and the places, never a heading or note text', () => {
+  const t = moveSetup();
+  move(t, '[[Inbox/Plan]]', '[[Roadmap#Goals]]');
+  move(t, '[[Missing#Heading]]', 'X.md');
+  assert.deepEqual(lines(t, 'warn'), ['Write refused (link with heading): vault_move_note Inbox/Plan.md → [[Roadmap#…]]', 'Write refused (note missing): vault_move_note [[Missing#…]]']);
+});

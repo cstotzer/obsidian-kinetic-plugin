@@ -82,11 +82,12 @@ interface Checked {
  * existing folder left alone. `suggestion` is the whole path with every failing
  * name cleaned, or `null` when one of them cannot be.
  */
-function checkSegments(segments: readonly string[], folderExists: (path: string) => boolean): { failed: Checked[]; suggestion: string | null } {
+function checkSegments(segments: readonly string[], folderExists: (path: string) => boolean, keptName?: string): { failed: Checked[]; suggestion: string | null } {
   const last = segments.length - 1;
   const checked: Checked[] = segments.map((segment, i) => {
     const kind: NameKind = i === last ? 'note' : 'folder';
-    const exists = i < last && folderExists(segments.slice(0, i + 1).join('/'));
+    // A folder that exists, and the name a moved note keeps, are the user's: not checked.
+    const exists = i < last ? folderExists(segments.slice(0, i + 1).join('/')) : segment === keptName;
     return { segment, kind, problem: exists ? null : checkNoteName(segment, kind) };
   });
   // The note name first, then the folders from the root down.
@@ -96,17 +97,20 @@ function checkSegments(segments: readonly string[], folderExists: (path: string)
 }
 
 /** The link a refusal offers for a new note's path, or `null`. */
-export function suggestLink(segments: readonly string[], folderExists: (path: string) => boolean): string | null {
-  const { suggestion } = checkSegments(segments, folderExists);
+export function suggestLink(segments: readonly string[], folderExists: (path: string) => boolean, keptName?: string): string | null {
+  const { suggestion } = checkSegments(segments, folderExists, keptName);
   return suggestion === null ? null : noteLink(`${suggestion}.md`);
 }
 
-/** Why a new note's path is refused for a name, for the model, or `null` when every new name is fine. */
-export function nameRefusal(segments: readonly string[], folderExists: (path: string) => boolean): string | null {
-  const { failed } = checkSegments(segments, folderExists);
+/**
+ * Why a new note's path is refused for a name, for the model, or `null` when every new name is fine. `keptName`: the
+ * note name a moved note keeps, which is not checked (vault-move-note, design.md D12).
+ */
+export function nameRefusal(segments: readonly string[], folderExists: (path: string) => boolean, keptName?: string): string | null {
+  const { failed } = checkSegments(segments, folderExists, keptName);
   const first = failed[0];
   if (!first) return null;
   const message = describeProblem(first.segment, first.kind, first.problem as NameProblem);
-  const link = suggestLink(segments, folderExists);
+  const link = suggestLink(segments, folderExists, keptName);
   return link === null ? message : `${message}. Use ${link} instead`;
 }
