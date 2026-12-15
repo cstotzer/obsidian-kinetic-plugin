@@ -90,7 +90,7 @@ export class MarkdownStream {
         if (text === this.renderedOpen) continue;
         // Render into a new element and swap, so the old text stays until the new one is there.
         const next = this.el.createDiv({ cls: 'kinetic-md-block kinetic-md-open' });
-        await this.render(text, next, true);
+        await this.render(text, next, true, false);
         if (this.destroyed || this.finalText !== null) {
           next.remove();
           return;
@@ -109,7 +109,7 @@ export class MarkdownStream {
     this.finalText = markdown;
     this.cancelTimer();
     const fresh = this.el.createDiv({ cls: 'kinetic-md-final' });
-    void this.render(markdown, fresh).then(() => {
+    void this.render(markdown, fresh, false, true).then(() => {
       if (this.finalText !== markdown || this.destroyed) {
         fresh.remove();
         return;
@@ -135,9 +135,10 @@ export class MarkdownStream {
     }
   }
 
-  private async render(markdown: string, target: HTMLElement, open = false): Promise<void> {
+  /** `final`: the whole text, not a block of a text that is still streaming (the guard logs only those). */
+  private async render(markdown: string, target: HTMLElement, open = false, final = false): Promise<void> {
     try {
-      await this.ctx.renderMarkdown(this.prepared(markdown, open), target);
+      await this.ctx.renderMarkdown(this.prepared(markdown, open), target, { id: this.id, final });
     } catch (error) {
       target.empty();
       target.textContent = markdown;

@@ -10,6 +10,7 @@ const { FakeElement, createEl, createSpan, fakeDocument } = require('./helpers/f
 const { fakeObsidian } = require('./helpers/fake-obsidian-render.cjs');
 const { fakeNotes } = require('./helpers/fake-notes.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
+const { fakeTimers } = require('./helpers/fake-timers.cjs');
 
 globalThis.createEl = createEl;
 globalThis.createSpan = createSpan;
@@ -20,6 +21,7 @@ Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText
 const fo = fakeObsidian();
 const { SafeMarkdown } = loadSource('ui/chat/safe-render.ts', { obsidian: fo.obsidian });
 const { markUnresolved } = loadSource('ui/chat/note-links.ts');
+const { MarkdownStream, OPEN_BLOCK_MS } = loadSource('ui/chat/markdown-stream.ts');
 
 const VAULT = ['Plan.md', 'Projects/Plan.md', 'Files/chart.png', 'Files/clip.mp4', 'Files/note.pdf', 'Files/My Chart.png'];
 
@@ -385,4 +387,56 @@ test('a final text with nothing to say logs nothing', async () => {
   const { render, entries } = setup();
   await render('plain **text** with `code` and [[Plan]] and a < b');
   assert.equal(entries.length, 0);
+});
+
+// ── Through the stream, as a reply arrives ───────────────────────────────────
+
+test('a streamed image or tag in pieces never reaches the renderer as an image or a tag, at any time', async () => {
+  const { guard, entries } = setup();
+  const timers = fakeTimers();
+  const ctx = {
+    renderMarkdown: (markdown, el, info) => guard.render({ app: {}, component: {}, markdown, el, info, log: { debug() {}, warn() {}, error() {}, info() {} } }),
+    setIcon() {},
+    log: { debug() {}, warn() {}, error() {}, info() {} },
+    timers,
+    now: () => 0,
+    verbose: false,
+  };
+  const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => setImmediate(resolve)); };
+  const target = new FakeElement('div');
+  const stream = new MarkdownStream(target, ctx, 'reply-1');
+  const full = 'First paragraph.\n\nLook ![chart](https://example.com/c.png) and <img src="https://example.com/t.png"> here.\n\n```js\nlet a = "![x](https://example.com/x.png)";\n```\n\nEnd.';
+  for (let cut = 1; cut <= full.length; cut += 3) {
+    stream.update(full.slice(0, cut), true);
+    timers.advance(OPEN_BLOCK_MS);
+    await flush();
+  }
+  stream.update(full, false);
+  await flush();
+  assert.ok(fo.renders.length > 5, 'many renders happened');
+  for (const { markdown } of fo.renders) {
+    assert.ok(!markdown.includes('!['), `image syntax reached the renderer: ${markdown}`);
+    assert.ok(!markdown.includes('<'), `HTML reached the renderer: ${markdown}`);
+  }
+  const final = target.find('kinetic-md-final');
+  assert.ok(final, 'the final render replaced the blocks');
+  // The bare address inside the tag's text is an ordinary link, as Obsidian makes of any address; nothing loads from it.
+  assert.deepEqual(links(final).map((a) => a.textContent), ['chart (example.com)', 'https://example.com/t.png"']);
+  assert.equal(final.querySelectorAll('img').length, 0);
+  assert.ok(final.textContent.includes('<img src="https://example.com/t.png'));
+  assert.equal(final.querySelector('code').textContent, 'let a = "![x](https://example.com/x.png)";');
+  assert.equal(entries.filter((e) => e.level === 'warn').length, 0);
+});
+
+test('the order with the note-path converter: a path in prose still becomes a link, an image\'s address is not changed into one', async () => {
+  const { render, notes } = setup();
+  const { linkNotePaths } = loadSource('core/chat/note-paths.ts');
+  const lookup = { notePath: (w) => notes.notePathOf(w), resolveLink: (l) => { const p = notes.resolveNote(l); return p && /\.md$/.test(p) ? p : null; }, identity: (p, sub) => notes.noteIdentity(p, sub) };
+  const prepared = linkNotePaths('see Projects/Plan.md and ![chart](Files/chart.png) and ![other](https://cdn.example.com/c.png?p=Projects/Plan.md)', lookup).markdown;
+  assert.ok(prepared.includes('![chart](Files/chart.png)'));
+  assert.ok(prepared.includes('![other](https://cdn.example.com/c.png?p=Projects/Plan.md)'));
+  const el = await render(prepared);
+  assert.deepEqual(links(el).map((a) => a.textContent), ['Projects/Plan', 'other (cdn.example.com)']);
+  assert.equal(links(el)[0].getAttribute('data-href'), 'Projects/Plan');
+  assert.equal(el.querySelectorAll('.internal-embed').length, 1);
 });

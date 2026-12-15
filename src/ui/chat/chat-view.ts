@@ -1,4 +1,4 @@
-import { ButtonComponent, ItemView, Keymap, Notice, WorkspaceLeaf, MarkdownRenderer, setIcon } from 'obsidian';
+import { ButtonComponent, ItemView, Keymap, Notice, WorkspaceLeaf, setIcon } from 'obsidian';
 import type { ChatViewHost } from './chat-view-host';
 import { CHAT_SYSTEM_MESSAGE, ChatSessionManager, chatSystemMessage } from '../../core/chat-session/session-manager';
 import { instructionsLeftOutNoticeParts } from '../../core/chat-session/instruction-notes';
@@ -321,7 +321,8 @@ export class CopilotChatView extends ItemView {
   private renderContext(): RenderContext {
     if (!this.renderCtx) {
       this.renderCtx = {
-        renderMarkdown: (markdown, el) => MarkdownRenderer.render(this.app, markdown, el, '', this),
+        renderMarkdown: (markdown, el, info) =>
+          this.host.safeMarkdown().render({ app: this.app, component: this, markdown, el, info, log: this.log, notes: this.notes.resolver() }),
         setIcon,
         log: this.log,
         timers: browserTimers,

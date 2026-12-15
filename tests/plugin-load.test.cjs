@@ -98,7 +98,7 @@ function createPlugin() {
   useRecordingLogger(plugin);
   // Field initializers do not run without the constructor.
   Object.defineProperty(plugin, 'toolRules', { value: new ToolRuleRegistry() });
-  const registered = { extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], hoverSources: [], ribbon: 0, order: [], vaultEvents: [], layoutReady: [], localStorage: {}, activeFile: null };
+  const registered = { postProcessors: [], extensions: [], commands: [], commandObjects: [], tabs: 0, views: [], hoverSources: [], ribbon: 0, order: [], vaultEvents: [], layoutReady: [], localStorage: {}, activeFile: null };
   plugin.manifest = require('../manifest.json');
   plugin.app = {
     vault: { getName: () => 'Vault', configDir: '.obsidian', adapter: {}, on: (name, callback) => { registered.vaultEvents.push([name, callback]); return {}; } },
@@ -109,6 +109,7 @@ function createPlugin() {
   plugin.loadSettings = async function () { this.settingsStore = storeWith({}); };
   plugin.addSettingTab = () => { registered.tabs++; registered.order.push('settings tab'); };
   plugin.registerEditorExtension = (extension) => { registered.extensions.push(extension); };
+  plugin.registerMarkdownPostProcessor = (processor, sortOrder) => { registered.postProcessors.push({ processor, sortOrder }); };
   plugin.registerView = (type) => { registered.views.push(type); registered.order.push('view'); };
   plugin.registerHoverLinkSource = (type, info) => { registered.hoverSources.push([type, info.display]); };
   plugin.addRibbonIcon = () => { registered.ribbon++; };
@@ -1357,4 +1358,13 @@ test('with Latent ready a search through the plugin runs by meaning', async () =
   const [first, ...hits] = result.text.split('\n');
   assert.match(first, /^Search by meaning \(Latent\)\. These are candidates/);
   assert.ok(hits.some((line) => line.startsWith('[[Wiki/Page]]')), result.text);
+});
+
+test('onload registers the guard of the chat\'s Markdown as the first post processor, and it acts on a note\'s element not at all (safe-reply-rendering)', async () => {
+  const { plugin, registered } = createPlugin();
+  await plugin.onload();
+  assert.equal(registered.postProcessors.length, 1);
+  assert.equal(registered.postProcessors[0].sortOrder, Number.MIN_SAFE_INTEGER);
+  assert.doesNotThrow(() => registered.postProcessors[0].processor({}));
+  assert.equal(typeof plugin.chatViewHost().safeMarkdown().render, 'function');
 });

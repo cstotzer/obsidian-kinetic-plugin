@@ -16,6 +16,7 @@ const FIXTURES = path.join(__dirname, 'fixtures/architecture');
 const ARCHITECTURE_RULES = new Set([
   'architecture/folder-boundaries',
   '@typescript-eslint/no-restricted-imports',
+  'no-restricted-imports',
   'no-restricted-syntax',
   'no-console',
 ]);
@@ -85,6 +86,7 @@ const FORBIDDEN = {
   'src/ui/chat/forbidden.ts': [
     "import type { SessionEvent } from '@microsoft/copilot-sdk';",
     "import { SdkSession } from '../../adapters/sdk/allowed';",
+    "import { MarkdownRenderer } from 'obsidian';",
   ],
   // A nested ui folder (flat-modules: src/ui/editor/): the same rules reach it.
   'src/ui/editor/forbidden.ts': [
@@ -121,6 +123,8 @@ const ALLOWED = [
   // May import obsidian-latent and its testing entry.
   'src/adapters/latent/allowed.ts',
   'src/ui/allowed.ts',
+  // The one module that may import MarkdownRenderer (safe-reply-rendering, ADR 0051).
+  'src/ui/chat/safe-render.ts',
   'src/main.ts',
 ];
 
@@ -200,6 +204,13 @@ test('src: console.* is reported by no-console', () => {
   const r = results['src/core/forbidden.ts'];
   const line = r.lines.indexOf("console.log('not through the logger');") + 1;
   assert.ok(r.errors.some((e) => e.line === line && e.ruleId === 'no-console'));
+});
+
+test('MarkdownRenderer: only the guard may import it, and the message names ADR 0051', () => {
+  const r = results['src/ui/chat/forbidden.ts'];
+  const line = r.lines.indexOf("import { MarkdownRenderer } from 'obsidian';") + 1;
+  assert.ok(r.errors.some((e) => e.line === line && e.ruleId === 'no-restricted-imports' && /ADR 0051/.test(e.message)));
+  assert.deepEqual(results['src/ui/chat/safe-render.ts'].errors, []);
 });
 
 test('obsidian-latent: the message names ADR 0048', () => {

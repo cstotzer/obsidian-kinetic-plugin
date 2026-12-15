@@ -9,7 +9,7 @@ import { appendPlainWithLinks, markUnresolved } from './note-links';
 /** Renders `text` into `el`; never rejects. */
 export async function renderUserMessage(el: HTMLElement, text: string, ctx: RenderContext, messageId: string): Promise<void> {
   try {
-    await ctx.renderMarkdown(text, el);
+    await ctx.renderMarkdown(text, el, { id: messageId, final: true });
   } catch (error) {
     el.empty();
     appendPlainWithLinks(el, text, ctx, messageId);

@@ -14,15 +14,8 @@ import type { App, Component } from 'obsidian';
 import { classifyAddress, findUnmasked, maskMarkdown, remoteImageLabel, unmask, type MaskMarks } from '../../core/chat/safe-markdown';
 import type { Log } from '../../core/diagnostics/logger';
 import { isNotePath } from '../../core/notes/note-identity';
-import type { NoteResolver } from './context';
+import type { NoteResolver, RenderInfo } from './context';
 import { noteIdentityLinkEl, noteLinkEl } from './note-links';
-
-/** What a caller says about a text it renders: the item for the log, and whether this is the whole text. */
-export interface RenderInfo {
-  id: string;
-  /** True for a whole text, false for a block of a text that is still streaming. */
-  final: boolean;
-}
 
 export interface SafeRenderArgs {
   app: App;

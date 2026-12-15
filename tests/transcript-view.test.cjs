@@ -816,7 +816,7 @@ test('baseline (safe-reply-rendering): a reply with an image link, HTML and code
   assert.deepEqual(renders, [md]);
 });
 
-test('baseline (safe-reply-rendering): a diff in tool output reaches renderMarkdown as a diff fence, and shows as plain text when the renderer rejects', async () => {
+test('safe-reply-rendering: a diff in tool output shows as plain text when the renderer rejects, with one warning', async () => {
   const diff = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new <img src=x>';
   const { ctx, entries } = context({ renderMarkdown: async () => { throw new Error('renderer gone'); } });
   const container = new FakeElement();
@@ -827,7 +827,11 @@ test('baseline (safe-reply-rendering): a diff in tool output reaches renderMarkd
   assert.ok(pre, 'the plain-text fallback');
   assert.equal(pre.textContent, diff);
   assert.equal(container.find('kinetic-transcript-diff').find('kinetic-transcript-code'), pre);
-  assert.equal(entries.filter((e) => e.level === 'warn' && /diff/i.test(e.text)).length, 0, 'baseline: the diff fallback logs nothing today');
+  // safe-reply-rendering: the fallback names the item in one warning, with none of the output.
+  const warns = entries.filter((e) => e.level === 'warn' && /diff/i.test(e.text));
+  assert.equal(warns.length, 1);
+  assert.ok(warns[0].text.startsWith('Diff could not be rendered, showing plain text'));
+  assert.ok(!warns[0].text.includes('+new'));
 });
 
 test('baseline (note-link-replies): without a resolver expanded reasoning and a todo title show a path as plain text', () => {

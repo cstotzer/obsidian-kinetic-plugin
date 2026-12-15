@@ -327,7 +327,8 @@ export class ToolView implements EntryView<ToolItem> {
     if (looksLikeDiff(preview.text)) {
       const diffEl = outEl.createDiv({ cls: 'kinetic-transcript-diff' });
       const f = fence(preview.text);
-      void this.ctx.renderMarkdown(`${f}diff\n${preview.text}\n${f}`, diffEl).then(() => markUnresolved(diffEl, this.ctx, item.id), () => {
+      void this.ctx.renderMarkdown(`${f}diff\n${preview.text}\n${f}`, diffEl, { id: item.id, final: true }).then(() => markUnresolved(diffEl, this.ctx, item.id), (error) => {
+        this.ctx.log.warn('Diff could not be rendered, showing plain text', { id: item.id }, error);
         diffEl.empty();
         diffEl.createEl('pre', { cls: 'kinetic-transcript-code', text: preview.text });
       });

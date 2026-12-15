@@ -13,6 +13,7 @@ import type { NotePicker } from '../../core/notes/note-picker';
 import type { RuntimeManager } from '../../core/runtime/manager';
 import type { SkillRegistry } from '../../core/skills/registry';
 import type { VaultTools } from '../../core/vault-tools/service';
+import type { SafeMarkdown } from './safe-render';
 
 /** The agent notes as the selection reads them (agent-picker). */
 export type AgentRegistrySnapshot = Pick<AgentSnapshot, 'all' | 'valid' | 'invalid'>;
@@ -49,6 +50,8 @@ export interface ChatViewHost {
   } | null;
   /** The notes changed since each open session started (instruction-notes). */
   instructionChanges(): InstructionChanges;
+  /** The guard every chat text is rendered through (safe-reply-rendering, ADR 0051); one for the plugin. */
+  safeMarkdown(): Pick<SafeMarkdown, 'render'>;
   /** The logger of one source (`logger.forSource(source)`). */
   log(source: string): Log;
   /** The chat session settings, read per call (`settingsStore.get('chatSession')`). */
