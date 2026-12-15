@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Appended text starts and ends its own line
-The appended text SHALL start on its own line: one line break SHALL come before it when the note or section does not end with one. It SHALL end its own line when more of the note follows it or the note ended with a line break; a note without one SHALL stay without one. Before an underlined (setext) heading, one blank line SHALL follow it, so the heading stays a heading. Nothing else SHALL be added: the text, remote content excepted, SHALL be written as given, in the note's line endings.
+The appended text SHALL start on its own line: one line break SHALL be added before it when the note or section does not end with one. It SHALL end its own line when more of the note follows or the note ended with a line break; a note without one SHALL stay without one. Before an underlined heading, one blank line SHALL follow, so the heading stays one. Nothing else SHALL be added: the text, its blank lines included, SHALL be written as given (except remote content), in the note's line endings.
 
 #### Scenario: A note without a final line break
 - **GIVEN** `Wiki/test/log.md` ends with "- A" and no line break
@@ -60,7 +60,7 @@ When a later reply also changed a note, declining an earlier reply's changes in 
 ## ADDED Requirements
 
 ### Requirement: A note the agent writes gains nothing that loads from outside the vault
-After a create, an edit or an append by an agent, Obsidian SHALL load nothing from outside the vault, without a click, that it would not have loaded for the note before the write. This SHALL hold in reading view and in Live Preview and for the whole note, also when the write only completes or uncovers something, or when several writes make it together. When the plugin cannot tell whether something would load, it SHALL treat it as if it did.
+After an agent's create, edit or append, Obsidian SHALL load nothing from outside the vault, without a click, that it did not load for the note before. This SHALL hold in both views and for the whole note, also when a write only completes or uncovers something, or several writes make it together. What might load SHALL be treated as if it did. What an embedded note or canvas loads by itself, and what a base view the user set up loads, SHALL NOT count.
 
 #### Scenario: An edit adds an image from the web
 - **GIVEN** `Projects/Plan.md` contains "Chart: none" once
@@ -82,12 +82,17 @@ After a create, an edit or an append by an agent, Obsidian SHALL load nothing fr
 - **WHEN** it removes the line that opens the code block
 - **THEN** the image is written as a link
 
+#### Scenario: An embedded note with an image of the user
+- **GIVEN** the user's note `Trips/Rome.md` holds an image from the web
+- **WHEN** the agent creates a note with `![[Trips/Rome]]`
+- **THEN** the note holds the embed as given, and the image shows inside it as in `Trips/Rome.md`
+
 #### Scenario: A sub-agent writes
 - **WHEN** a sub-agent creates a note with an image from the web
 - **THEN** the note holds a link instead, as for the agent that started it
 
 ### Requirement: What loads nothing from outside the vault is written as given
-A write SHALL change only content that could load from outside the vault; the rest of the agent's text SHALL be written as given. Addresses on the web, on another computer and outside the vault on this one SHALL count as outside. Vault images and embeds, `data:` images and links, which load only on a click, SHALL stay as the agent wrote them.
+A write SHALL change only content that could load from outside the vault; the rest of the agent's text SHALL be written as given. Addresses on the web, on another computer and outside the vault on this one SHALL count as outside. Vault images, embeds of vault files other than bases, `data:` images, and links, which load only on a click, SHALL stay as the agent wrote them.
 
 #### Scenario: A vault image stays
 - **WHEN** the agent creates a note with `![[chart.png]]`, `![Chart](Assets/chart.png)` and an ordinary link to `https://example.com`
@@ -165,8 +170,8 @@ A formula that an agent's write adds or changes and that holds a command the cha
 - **WHEN** the agent writes "Open C:\Users\Kim" into a paragraph without a dollar sign, in a note without a formula on its own lines
 - **THEN** the note holds it as given
 
-### Requirement: A diagram or base block the agent writes cannot load from the web
-A Mermaid block that an agent's write adds or changes so that it names, or could name, a web address SHALL be written as a plain code block with the same content. Every other Mermaid block SHALL stay and be drawn. A `base` block that an agent's write adds or changes SHALL be written as a plain code block with the same content.
+### Requirement: A diagram, base block or embedded base the agent writes cannot load from the web
+A Mermaid block that an agent's write adds or changes so that it names, or could name, a web address SHALL be written as a plain code block with the same content. Every other Mermaid block SHALL stay and be drawn. A `base` block that an agent's write adds or changes SHALL be written as a plain code block with the same content. An embed of a `.base` file that an agent's write adds SHALL be written as a link to that file, whatever the base shows.
 
 #### Scenario: A diagram without an address
 - **WHEN** the agent writes a Mermaid flowchart of three steps
@@ -179,6 +184,16 @@ A Mermaid block that an agent's write adds or changes so that it names, or could
 #### Scenario: A base block
 - **WHEN** the agent writes a `base` block with a table view
 - **THEN** the note shows the block's source as code, and the result says that one block was written as code
+
+#### Scenario: An embedded base
+- **GIVEN** the vault has `Reading.base`, whose view "Covers" shows a property of each note as its picture
+- **WHEN** the agent creates a note with `![[Reading.base#Covers]]`
+- **THEN** the note holds `[[Reading.base#Covers]]`, showing it makes no request, and the result says that one embed of a base was written as a link
+
+#### Scenario: The user's embedded base
+- **GIVEN** a note holds the user's `![[Reading.base]]`
+- **WHEN** the agent edits another line of the note
+- **THEN** the embed is unchanged and still shows the base
 
 #### Scenario: The user's base block
 - **GIVEN** a note holds a `base` block of the user
@@ -219,7 +234,7 @@ An image, an HTML element, a formula or a block that loads from outside the vaul
 - **THEN** `Trip` shows as a link, and showing the note makes no request
 
 ### Requirement: The agent and the user are told what a write changed
-When a write changed remote content, its result SHALL say how many images, HTML elements, formulas and blocks were written as links, text or code, and that the note's text differs there from the text the agent sent, without naming an address or host. The result SHALL show in the call's tool block. When nothing was changed, the result SHALL be as before.
+When a write changed remote content, its result SHALL say how many images, embedded bases, HTML elements, formulas and blocks were written as links, text or code, and that the note's text differs there from the text the agent sent, without naming an address or host. The result SHALL show in the call's tool block. When nothing was changed, the result SHALL be as before.
 
 #### Scenario: Two images and a formula
 - **WHEN** the agent creates a note with two images from the web and one formula with an unknown command
@@ -238,7 +253,7 @@ When a write changed remote content, its info line from `vault-tools` SHALL also
 - **THEN** the info line of the edit says that 2 pieces were changed, and no log line holds the image's address, its host or its alternative text
 
 ### Requirement: The write tools say what becomes of remote content
-The descriptions of `vault_create_note`, `vault_edit_note` and `vault_append_note` SHALL say that images from the web are written as links, and that other content that would load from the web, and formulas with unusual commands, are written as text or code.
+The descriptions of `vault_create_note`, `vault_edit_note` and `vault_append_note` SHALL say that images from the web and embeds of bases are written as links, and that other content that would load from the web, and formulas with unusual commands, are written as text or code.
 
 #### Scenario: The write tool definitions
 - **WHEN** the vault tools are offered to a chat session
@@ -251,13 +266,26 @@ When the plugin cannot make the text safe, or the note would be too large afterw
 - **WHEN** the check of an agent's text fails for any reason
 - **THEN** the note is unchanged, the row reads "refused: remote content", and the agent is told to leave the remote content out
 
+### Requirement: A write that would only add remote content changes nothing
+When the note's text after the check is the same as before the write, because all the write would have done is make something load, nothing SHALL be written and nothing SHALL be added to the note's review. The agent SHALL be told that the note is unchanged and why, and the block's row SHALL read "refused: remote content".
+
+#### Scenario: Only an exclamation mark
+- **GIVEN** a note holds `[Sales][1]` and `[1]: https://cdn.example.com/sales.png`
+- **WHEN** the agent edits it so that an exclamation mark stands before `[Sales][1]`
+- **THEN** the note is unchanged, no change is listed for review, and the agent is told that the note is unchanged because the edit would only have made it load content from the web
+
 ### Requirement: A decline makes nothing the agent wrote load
-Declining one reply's changes SHALL NOT make text that a later reply wrote load something from outside the vault: such a piece SHALL be written as a link, text or code, as in a write. Text the note held before the declined changes SHALL come back exactly. When the check fails, the decline SHALL fail as a whole and the note SHALL stay as it is.
+Declining one reply's changes SHALL NOT make text that a later reply wrote load something from outside the vault: such a piece SHALL be written as a link, text or code, as in a write. Text the note held before the declined changes SHALL come back exactly. When the check fails, the decline SHALL fail as a whole: the note SHALL stay as it is, and its changes SHALL stay open for review.
 
 #### Scenario: The code block goes, the example stays
 - **GIVEN** the first reply put a paragraph of `Projects/Plan.md` into a code block, and the second reply wrote an image from the web into that code
 - **WHEN** the user declines the first reply
 - **THEN** the image is a link, and showing the note makes no request
+
+#### Scenario: The check fails in a decline
+- **GIVEN** two replies changed `Projects/Plan.md`
+- **WHEN** the user declines the first reply and the check fails for any reason
+- **THEN** the note is unchanged, and both replies' changes are still open
 
 #### Scenario: The user's image comes back
 - **GIVEN** the agent removed the user's image from the web from a note
