@@ -9,7 +9,7 @@
 // the next turn knows only turn 1; the cut holds after a new CLI process and
 // resume; `rewindTo` answers `session-busy` while a turn runs.
 //
-// Re-run after every CLI or SDK update (AGENTS.md).
+// Re-run after every CLI or SDK update (docs/cli-sdk-update-checklist.md).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

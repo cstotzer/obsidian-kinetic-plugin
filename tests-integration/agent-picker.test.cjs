@@ -17,7 +17,7 @@
 //    agent's `model` against `rpc.model.switchTo`, `sql`) stay diagnostics.
 // What the CLI does is printed as diagnostics (and written to AGENT_PICKER_OUT when set).
 //
-// Re-run after every CLI or SDK update (AGENTS.md).
+// Re-run after every CLI or SDK update (docs/cli-sdk-update-checklist.md).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

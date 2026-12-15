@@ -11,7 +11,7 @@
 // What the CLI does is printed as diagnostics (and written to VAULT_AGENTS_OUT when set), so
 // a change of behaviour after a CLI update shows up in the results kept in tasks.md.
 //
-// Re-run after every CLI or SDK update (AGENTS.md).
+// Re-run after every CLI or SDK update (docs/cli-sdk-update-checklist.md).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
