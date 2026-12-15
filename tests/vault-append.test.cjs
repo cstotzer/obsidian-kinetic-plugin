@@ -48,6 +48,8 @@ test('no headings in comment, math and HTML blocks, blockquotes and callouts', (
   assert.deepEqual(names('text %% inline\n## A\n`inline %%` x\n## B\na %% b %%\n## C\n'), ['A', 'B', 'C']);
   assert.deepEqual(names('$$\n## In math\n$$\n## A\n$$ x $$\n## B\n'), ['A', 'B']);
   assert.deepEqual(names('<!--\nx\n\n## Hidden\n-->\n## A\n<!-- one -->\n## B\ntext <!--\n## C\n'), ['A', 'B', 'C']);
+  // a comment also ends at --!> (browsers accept it)
+  assert.deepEqual(names('<!--\n## Hidden\n--!>\n## A\n'), ['A']);
   assert.deepEqual(names('<div>\n## In html\n</div>\n\n## A\n<pre>\n\n## Hidden\n</pre>\n## B\n'), ['A', 'B']);
   assert.deepEqual(names('> [!note]\n> ## Quoted\n\n> ## Plain quoted\n## A\n'), ['A']);
 });

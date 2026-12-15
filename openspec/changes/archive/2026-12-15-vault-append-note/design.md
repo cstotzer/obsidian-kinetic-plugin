@@ -168,3 +168,7 @@ Draft PR 31 `fix/note-name-check` (0.13.2) touches `src/core/vault-tools/write-t
 ## Migration Plan
 
 None: a new tool, no setting, no stored data. Rollback is reverting the change.
+
+## Post-archive note: HTML comment end
+
+CodeQL (`js/bad-tag-filter`) flagged the HTML block that opens with `<!--`: it closed only at `-->`. It now also closes at `--!>`, which browsers accept as a comment end. No spec or behaviour change for CommonMark input; `tests/vault-append.test.cjs` covers the new end.

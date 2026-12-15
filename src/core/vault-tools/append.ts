@@ -49,7 +49,7 @@ const COMMENT_OPEN = /^ {0,3}%%/;
 const MATH_OPEN = /^ {0,3}\$\$/;
 /** HTML blocks that hide their lines: what opens each and the line that closes it. */
 const HTML_BLOCKS: readonly (readonly [open: RegExp, close: RegExp])[] = [
-  [/^ {0,3}<!--/, /-->/],
+  [/^ {0,3}<!--/, /--!?>/],
   [/^ {0,3}<(?:script|pre|style|textarea)(?:[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
   [/^ {0,3}<\/?(?:address|article|aside|base|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:\s|\/?>|$)/i, BLANK],
 ];
