@@ -784,3 +784,40 @@ test('change-sets 4.3: seeded random runs: Overwrite, reply by reply or for the 
     assert.equal(byReply.reviews.openCount, 0, `run ${run}`);
   }
 });
+
+// ── vault-move-note 1.1: the baseline a move builds on (a review follows a rename) ──
+
+test('vault-move-note 1.1: a decline after a renamed note reverts it at the new path, and the old path has no review', async () => {
+  const { reviews, write, vault } = setup({ notes: { 'VT/Roadmap.md': FINAL } });
+  write('VT/Plan.md');
+  reviews.renamed('VT/Plan.md', 'VT/Roadmap.md');
+  assert.equal(reviews.decline('c1', 'VT/Plan.md', 'button'), null);
+  const outcome = await reviews.decline('c1', 'VT/Roadmap.md', 'button');
+  assert.deepEqual([outcome.type, outcome.path, outcome.how], ['declined', 'VT/Roadmap.md', 'reverted']);
+  assert.equal(vault.textOf('VT/Roadmap.md'), DRAFT);
+  assert.equal(reviews.openCount, 0);
+});
+
+test('vault-move-note 1.1: a created note in a renamed folder is declined at its new path', async () => {
+  const { reviews, write, vault } = setup({ notes: { 'VT/Moved/New.md': 'hello' } });
+  write('VT/Sub/New.md', { before: null, after: 'hello', tool: 'vault_create_note' });
+  reviews.renamed('VT/Sub', 'VT/Moved');
+  const outcome = await reviews.decline('c1', 'VT/Moved/New.md', 'button');
+  assert.deepEqual([outcome.type, outcome.how], ['declined', 'trashed']);
+  assert.equal(vault.stat('VT/Moved/New.md'), null);
+  assert.equal(reviews.openCount, 0);
+});
+
+test('vault-move-note 1.1: Accept and Decline of one reply work at the renamed path, with a later reply open', async () => {
+  const MORE = L('# Plan', 'Status: final', 'Goal', 'More', '');
+  const { reviews, write, vault } = setup({ notes: { 'VT/Roadmap.md': MORE } });
+  write('VT/Plan.md', { before: DRAFT, after: FINAL, turn: 't1' });
+  write('VT/Plan.md', { before: FINAL, after: MORE, turn: 't2' });
+  reviews.renamed('VT/Plan.md', 'VT/Roadmap.md');
+  assert.deepEqual(reviews.groups('c1').map((g) => [g.turn, g.notes.map((n) => n.path)]), [['t1', ['VT/Roadmap.md']], ['t2', ['VT/Roadmap.md']]]);
+  assert.deepEqual(reviews.accept('c1', 'VT/Roadmap.md', 'reply', 't1'), { path: 'VT/Roadmap.md', changes: 1 });
+  const outcome = await reviews.decline('c1', 'VT/Roadmap.md', 'button', { turn: 't2' });
+  assert.equal(outcome.type, 'declined');
+  assert.equal(vault.textOf('VT/Roadmap.md'), FINAL);
+  assert.equal(reviews.openCount, 0);
+});
