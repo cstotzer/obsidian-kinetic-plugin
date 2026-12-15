@@ -208,12 +208,16 @@ export class ToolView implements EntryView<ToolItem> {
     // A note shows as its link with its label; any other file keeps its shortened path (note-link-display, Decision 5).
     let link: RowLink | undefined;
     if (target) link = { kind: 'found', target, in: slot, note: isNotePath(target) };
-    else {
+    else if (item.name === MOVE_NOTE && item.mainArg && item.mainArgIsPath) {
+      // A moved note is not at its old place any more: that place as text, folders included, never a link.
+      const old = isWrappedLink(item.mainArg) ? linkTextOfArg(item.mainArg).split('#')[0].trim().replace(/^\/+/, '') : item.mainArg;
+      link = { kind: 'plain', in: slot, text: old.replace(/\.md$/i, '') || undefined };
+    } else {
       // A path to a note that does not exist: the unresolved link, or the text without `.md` when the scope refuses it.
       const missing = this.missingNote(item);
       if (missing) link = missing.inScope ? { kind: 'missing', target: missing.path, in: slot } : { kind: 'plain', in: slot };
       // A create's link refused before any card: its note part as text, not `[[…]]` (Decision 11).
-      else if ((item.name === CREATE_NOTE || item.name === MOVE_NOTE) && item.mainArg && item.mainArgIsPath && isWrappedLink(item.mainArg)) {
+      else if (item.name === CREATE_NOTE && item.mainArg && item.mainArgIsPath && isWrappedLink(item.mainArg)) {
         link = { kind: 'plain', in: slot, text: notePartOfLink(item.mainArg) };
       }
     }
