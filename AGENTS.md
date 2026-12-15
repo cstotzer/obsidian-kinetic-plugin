@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI coding agents (GitHub Copilot, Claude Code, Codex, …) working in this repository. Keep this file short: it is loaded on every task. Rules for one area live in scoped files (see Scoped rules). Architecture details live in `docs/architecture.md`.
+Guidance for AI coding agents (GitHub Copilot, Claude Code, Codex, …) working in this repository. Keep this file short: it is loaded on every task. Rules for one area live in scoped files (see Scoped rules). Architecture details live in `docs/architecture.md` (overview) and `docs/architecture/` (one file per capability or shared area).
 
 ## Project
 
@@ -10,7 +10,8 @@ Kinetic (plugin id `kinetic`) is an Obsidian desktop plugin that runs GitHub Cop
 
 | Document | Answers |
 |---|---|
-| `docs/architecture.md` | How the code is built today |
+| `docs/architecture.md` | How the code is built today: layers, ports, `main.ts`, and an index of the files below |
+| `docs/architecture/<area>.md` | The details of one area. Read only the files of the areas the change touches |
 | `docs/adr/` | Why: decisions that span capabilities or constrain future changes |
 | `openspec/specs/` | What the plugin does, one spec per capability |
 | `openspec/config.yaml` | Rules for OpenSpec artifacts |
@@ -84,7 +85,7 @@ Agents run manual checks themselves. The human only confirms what cannot be chec
 - Agents fix critical issues and warnings themselves (code and tests, or the artifacts via `openspec-update-change` when the spec or design was wrong). Only the human accepts a warning without a fix; record it with its reason in `tasks.md`.
 - A decision in a change's `design.md` that affects more than one capability or constrains future changes becomes an ADR in `docs/adr/`; `design.md` links to it.
 - Place code per the target architecture (`docs/architecture.md`, ADR 0011): `src/core/` imports nothing from Obsidian, the SDK, CodeMirror or Node; outside systems live in `src/adapters/`; Obsidian UI in `src/ui/`; `main.ts` wires them. `npm run lint` enforces these rules (`eslint.config.mjs`). Move existing code into this structure when a change touches it.
-- When a change alters structure, update `docs/architecture.md` in the same change.
+- When a change alters structure, update the area's file in `docs/architecture/` in the same change, and `docs/architecture.md` when layers, ports or `main.ts` change. One sentence or bullet per line.
 - Before refactoring code that baseline requirements cover, add tests for the requirements it touches against the current code, then move the code.
 
 ## Releases
