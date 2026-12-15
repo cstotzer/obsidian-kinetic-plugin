@@ -6,7 +6,7 @@
 // CLI has removes it (a resume then rejects), and deleting an id the CLI does
 // not have is reported as 'gone' by the plugin's SDK adapter.
 //
-// Re-run after every CLI or SDK update (AGENTS.md).
+// Re-run after every CLI or SDK update (docs/cli-sdk-update-checklist.md).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

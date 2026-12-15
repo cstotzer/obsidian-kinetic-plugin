@@ -10,7 +10,7 @@
 // unknown id rejects (the chat then falls back to a new session); and the first
 // turn after a resume does not replay earlier events into the turn.
 //
-// Re-run after every CLI or SDK update (AGENTS.md).
+// Re-run after every CLI or SDK update (docs/cli-sdk-update-checklist.md).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

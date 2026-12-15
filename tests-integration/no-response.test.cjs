@@ -6,7 +6,7 @@
 //   - session.error has errorType "query" and errorCode "empty_turn" (CLI 1.0.122; older CLIs sent none);
 //   - mapSessionEvent carries those fields, and runTurn on an SdkSession gives a result
 //     for which isNoResponse is true.
-// Re-run it after every CLI or SDK update (AGENTS.md, Pitfalls): a changed errorType or
+// Re-run it after every CLI or SDK update (docs/cli-sdk-update-checklist.md): a changed errorType or
 // errorCode or a dropped empty message brings back "Copilot error: …" in the editor actions.
 
 const test = require('node:test');

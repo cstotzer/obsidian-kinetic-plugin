@@ -13,7 +13,7 @@
 // The two-notes and budget cases (instruction-notes) use the plugin's own reader (`readInstructionNotes`).
 // The second test goes through the plugin's own SdkCopilotRuntime (`SessionOptions.instructions`):
 // a chat session follows the word on create and resume, an action session given one does not.
-// Re-run it after every CLI or SDK update (AGENTS.md, Pitfalls): a CLI that drops organizationText
+// Re-run it after every CLI or SDK update (docs/cli-sdk-update-checklist.md): a CLI that drops organizationText
 // silently ignores the user's AGENTS note.
 
 const test = require('node:test');

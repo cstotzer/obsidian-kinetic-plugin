@@ -1,0 +1,1 @@
+../../.github/instructions/latent.instructions.md

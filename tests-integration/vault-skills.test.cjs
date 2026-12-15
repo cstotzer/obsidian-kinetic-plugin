@@ -13,7 +13,7 @@
 //  - which of a skill and a CLI command named `compact` runs on `/compact`.
 // What the CLI does is printed as diagnostics (and written to VAULT_SKILLS_OUT when set).
 //
-// Re-run after every CLI or SDK update (AGENTS.md).
+// Re-run after every CLI or SDK update (docs/cli-sdk-update-checklist.md).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

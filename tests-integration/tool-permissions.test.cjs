@@ -18,7 +18,7 @@
 //
 // The 6-minute check is opt-in: COPILOT_IT_SLOW=1.
 //
-// Re-run after every CLI update (AGENTS.md, ADR 0021 and ADR 0024): the offered
+// Re-run after every CLI update (docs/cli-sdk-update-checklist.md, ADR 0021 and ADR 0024): the offered
 // tools against the allowlist, no shell, the `task` hook and its card, the MCP
 // approve-once, and "an agent's tool list does not widen the chat filter" (a
 // plugin-defined sub-agent that names file and shell built-ins runs none of them), and the same for a
