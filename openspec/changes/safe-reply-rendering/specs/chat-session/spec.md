@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Nothing in the chat loads from outside the vault by itself
-Showing Markdown in the chat (replies, command blocks, the user's message, diffs) SHALL NOT request anything from outside the vault, while it streams, once complete or reopened. Images, audio and video found in the vault, and `data:` images, SHALL show. Every other address SHALL load nothing, also `file:`, `//` and network share addresses. Other plugins SHALL NOT be given the chat's external links, ordinary, made from remote images or inside a formula, while a text is rendered.
+Showing Markdown in the chat (replies, command blocks, the user's message, diffs) SHALL NOT request anything from outside the vault, streaming, complete or reopened. Vault images, audio and video, and `data:` images, SHALL show. Any other address SHALL load nothing. Other plugins SHALL NOT be given the chat's external links, also from remote images or formulas, during a render. A formula SHALL be drawn only if it holds just commands the plugin knows; any other SHALL show as its source.
 
 #### Scenario: A remote image in a reply
 - **WHEN** a reply contains `![chart](https://example.com/c.png?q=text)`
@@ -48,6 +48,15 @@ Showing Markdown in the chat (replies, command blocks, the user's message, diffs
 - **WHEN** a reply contains the formula `$\href{https://example.com/r}{x}$`
 - **THEN** the plugin is given no link and no icon is requested
 - **AND** the formula shows
+
+#### Scenario: A formula that would load an image while it is drawn
+- **WHEN** a reply contains the formula `$\mmlToken{mglyph}[src="https://example.com/a.png"]{}$` between two paragraphs
+- **THEN** no request is sent and the formula shows as its source
+- **AND** the rest of the reply renders
+
+#### Scenario: A formula with a command the plugin does not know
+- **WHEN** a reply contains the formulas `$\frac{a}{b}$` and `$\unknowncommand{x}$`
+- **THEN** the first is drawn and the second shows as its source
 
 #### Scenario: A reopened conversation
 - **GIVEN** a conversation saved by an earlier version holds a reply with a remote image
@@ -136,7 +145,7 @@ When the plugin cannot apply these limits to a text, it SHALL show that text as 
 - **THEN** the text holds both as the agent wrote them
 
 ### Requirement: Content the chat did not load is logged without its address
-When a text holds content the chat did not load, the plugin SHALL log once per shown text, from `chat-session` at debug, how many pieces of each kind. It SHALL log a warning when the check after a render finds something that points outside, and when a text shows as plain text because the guard failed. These lines SHALL NOT hold an address, a host or any of the text.
+When a text holds content the chat did not load, or a formula it did not draw because of an unknown command, the plugin SHALL log once per shown text, from `chat-session` at debug, how many pieces of each kind. It SHALL log a warning when the check after a render finds something that points outside, and when a text shows as plain text because the guard failed. These lines SHALL NOT hold an address, a host or any of the text.
 
 #### Scenario: A reply with two remote images
 - **GIVEN** "Log level" is debug

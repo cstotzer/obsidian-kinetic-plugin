@@ -15,6 +15,7 @@ This was read in the code, not yet seen running. The change therefore starts by 
 - **Code is shown, never run**: fenced, indented and inline code reaches no other plugin's processor, and keeps its highlighting and copy button. This includes Obsidian's own `query` and `base` blocks.
 - **Mermaid blocks show as code.** Pick 2a keeps diagrams only if drawing one can load nothing remote. Obsidian 1.15.1's code says it can: image nodes accept `http` and `https` addresses (design.md, Evidence read in Obsidian's code). Task 1.2 confirms it.
 - **A note embed shows as a link to the note**, named by its shortest unique label.
+- **A formula is drawn only when it holds nothing but commands the plugin knows.** Any other shows as its source, because drawing a formula can itself load an image (found by VERIFY-2). A harmless but rare command may show as source until it is added.
 - **HTML shows as text**, except a short list of formatting tags without attributes (`<br>`, `<sub>`, `<details>` and the like).
 - The rule holds for everything the chat renders as Markdown: replies, command blocks, the user's message and diffs; live, streaming and reopened. Reasoning and todo items are plain text already and need no change.
 - **Fails closed:** when the guard cannot do its work, the text shows as plain text.
@@ -37,7 +38,8 @@ Settings (`plugin-settings`): none added or changed. Log output (`diagnostics-lo
 
 ## Out of scope
 
-- Notes shown by Obsidian itself, also ones the agent wrote, and the page preview the user opens by hovering a link. Remote images in notes the agent writes are covered by a separate change right after this one, before `editor-action-wrong-note` (#89) (Christoph, 2026-12-15).
+- Notes shown by Obsidian itself, also ones the agent wrote, and the page preview the user opens by hovering a link. Remote images in notes the agent writes are covered by a separate change right after this one, before `editor-action-wrong-note` (#89) (Christoph, 2026-12-15). That change, `agent-note-remote-images` (#91), must cover formulas as well as images: drawing a formula in a note can load an image too.
+- Chemistry formulas (`\ce`, `\pu`) drawn in the chat (a feature idea); they show as their source.
 - Settings to allow hosts or plugins; a "Load image" or "Draw diagram" button (feature ideas).
 - The agent rewriting the `AGENTS` note (review S3); the approval scope of subdomains (S4).
 - What a plugin the user installed does with the chat's plain words, or by watching the page after the render: an accepted limit (design.md, Risks).
@@ -49,7 +51,7 @@ Settings (`plugin-settings`): none added or changed. Log output (`diagnostics-lo
 
 ## Impact
 
-- **Code:** new `src/core/chat/safe-markdown.ts` and `src/ui/chat/safe-render.ts`; `src/ui/chat/context.ts`, `chat-view.ts`, `chat-view-host.ts`, `markdown-stream.ts`, `user-markdown.ts`, `renderers/blocks.ts`, `src/main.ts`, `styles.css`, `eslint.config.mjs`.
+- **Code:** new `src/core/chat/safe-markdown.ts`, `src/core/chat/safe-formula.ts` and `src/ui/chat/safe-render.ts`; `src/ui/chat/context.ts`, `chat-view.ts`, `chat-view-host.ts`, `markdown-stream.ts`, `user-markdown.ts`, `renderers/blocks.ts`, `src/main.ts`, `styles.css`, `eslint.config.mjs`.
 - **Docs:** README, `docs/architecture.md`, AGENTS.md (Pitfalls), [ADR 0051](../../../docs/adr/0051-text-in-the-chat-is-untrusted-when-it-is-rendered.md) (Accepted).
 - **Dependencies:** none added.
 - **Release:** release-worthy, a fix: 0.16.1 at ARCHIVE if `main` is still at 0.16.0.
