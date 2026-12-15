@@ -220,8 +220,8 @@ While a reply streams, the chat SHALL show the text received so far rendered as 
 
 #### Scenario: A reply whose embeds load late
 - **GIVEN** the chat shows the end of the conversation
-- **WHEN** a reply with an image embed and a note embed is shown and the embeds load after its text
-- **THEN** once the embeds have loaded, the chat still shows the end of the conversation
+- **WHEN** a reply with two image embeds from the vault is shown and the images load after its text
+- **THEN** once the images have loaded, the chat still shows the end of the conversation
 
 #### Scenario: A reopened conversation with embeds in its replies
 - **WHEN** the user reopens a conversation whose last replies embed images
@@ -601,7 +601,7 @@ For each chat turn the plugin SHALL log, from `chat-session` at info, that it st
 - **THEN** the log has a `chat-session` warning naming the tool call id
 
 ### Requirement: Links to notes in the chat behave as in Obsidian
-A note link in a chat message, from the user or the agent, SHALL look and act as in Obsidian's reading view: wikilinks, embeds, and Markdown links to a vault note. Links SHALL resolve from the vault root, live and reopened, whatever note is active. Cmd/Ctrl-click or a middle click SHALL open a new tab. With page preview on, hovering SHALL show the preview as in Obsidian's own views. An agent's link to an existing note, unlabelled or labelled with its path, SHALL show its shortest unique label.
+A wikilink or Markdown link to a note in a chat message SHALL look and act as in Obsidian's reading view. An embedded note SHALL show as a link with its shortest unique label; vault images, audio and video SHALL show embedded. Links SHALL resolve from the vault root. Cmd/Ctrl-click or a middle click SHALL open a new tab. With page preview on, hovering SHALL show the preview. An agent's link to an existing note, unlabelled or labelled with its path, SHALL show its shortest unique label.
 
 #### Scenario: Click a note link
 - **GIVEN** a reply contains a link to the note "SQL Guide"
@@ -619,9 +619,20 @@ A note link in a chat message, from the user or the agent, SHALL look and act as
 - **THEN** "Meeting notes" opens at that heading or block
 
 #### Scenario: An embedded note
-- **GIVEN** a reply embeds the note "Plan"
-- **WHEN** the user clicks the embed
-- **THEN** the note "Plan" opens
+- **GIVEN** the vault has `Projects/Plan.md` and no other note named "Plan", and a reply contains `![[Projects/Plan]]`
+- **WHEN** the reply is shown
+- **THEN** it shows "Plan" as a link and nothing of the note's content
+- **AND** clicking the link opens the note
+
+#### Scenario: An embedded note with a remote image
+- **GIVEN** the note "Plan" holds an image from a web address
+- **WHEN** a reply that embeds "Plan" is shown
+- **THEN** nothing is requested from that address
+
+#### Scenario: An embedded image from the vault
+- **GIVEN** the vault has `Files/chart.png`
+- **WHEN** a reply contains `![[Files/chart.png]]` and `![Chart](Files/chart.png)`
+- **THEN** the reply shows the image twice
 
 #### Scenario: A Markdown link to a note in a reply
 - **GIVEN** a reply contains a Markdown link to `Folder/My%20Note.md` and the vault has the note "Folder/My Note.md"
@@ -1182,7 +1193,7 @@ A divider SHALL run across the transcript as a thin straight line on both sides 
 - **THEN** both dividers take their text, border and warning colours from the theme and stay readable
 
 ### Requirement: The user's message is rendered as Markdown
-The user's message SHALL be rendered as Obsidian Markdown with the same look as a reply's text: formatting, lists, code, tables, callouts, tags, note links and embeds. It SHALL be rendered once when shown, live and reopened. Links to missing notes, and to notes outside "Allowed folders", SHALL show as unresolved, as in the chat input. When the message cannot be rendered, it SHALL show its text as typed, with its wikilinks as note links, and the chat SHALL keep working.
+The user's message SHALL be rendered as Obsidian Markdown with the same look and limits as a reply's text: formatting, lists, code, tables, callouts, tags, note links and embeds. It SHALL be rendered once when shown, live and reopened. Links to missing notes, and to notes outside "Allowed folders", SHALL show as unresolved, as in the chat input. When the message cannot be rendered, it SHALL show its text as typed, with its wikilinks as note links, and the chat SHALL keep working.
 
 #### Scenario: Formatting in the user's message
 - **WHEN** the user sends "Compare **this** with:" followed by a list of two items
@@ -1223,12 +1234,12 @@ The user's message SHALL be rendered as Obsidian Markdown with the same look as 
 #### Scenario: An embed in the user's message
 - **GIVEN** the vault has the note "Plan"
 - **WHEN** the user sends "![[Plan]]"
-- **THEN** the message shows the note "Plan" embedded, as a reply would
+- **THEN** the message shows "Plan" as a link to the note, as a reply would
 
 #### Scenario: A long message with embeds
 - **GIVEN** the chat shows the end of the conversation
-- **WHEN** the user sends a message of 45 lines with an image embed and a note embed
-- **THEN** once the embeds have loaded and the reply is shown, the chat still shows the end of the conversation
+- **WHEN** the user sends a message of 45 lines with two image embeds from the vault
+- **THEN** once the images have loaded and the reply is shown, the chat still shows the end of the conversation
 
 #### Scenario: The message cannot be rendered
 - **WHEN** rendering the user's message as Markdown fails
@@ -2270,3 +2281,157 @@ Each skill the model loads SHALL show as one compact row in the tool-row style, 
 - **WHEN** the user runs `/wiki-ingest`
 - **THEN** the run itself shows no "Loaded skill" row
 - **AND** if the model loads `wiki-ingest` again during the reply, that load shows its own row
+
+### Requirement: Nothing in the chat loads from outside the vault by itself
+Showing Markdown in the chat (replies, command blocks, the user's message, diffs) SHALL NOT request anything from outside the vault, streaming, complete or reopened. Vault images, audio and video, and `data:` images, SHALL show. Any other address SHALL load nothing. Other plugins SHALL NOT be given the chat's external links, also from remote images or formulas, during a render. A formula SHALL be drawn only if it holds just commands the plugin knows; any other SHALL show as its source.
+
+#### Scenario: A remote image in a reply
+- **WHEN** a reply contains `![chart](https://example.com/c.png?q=text)`
+- **THEN** showing it sends no request to example.com
+
+#### Scenario: A remote image written another way
+- **WHEN** a reply contains a remote image with a reference (`![chart][1]`), inside a link, in a table cell or in a callout
+- **THEN** showing it sends no request
+
+#### Scenario: A remote image while the reply streams
+- **WHEN** a reply streams `![chart](https://exam`, then `ple.com/c.png)`
+- **THEN** no request is sent at any time, not to a shortened address either
+
+#### Scenario: HTML that loads content
+- **WHEN** a reply contains an HTML image, frame, video, audio, object or SVG image, or an HTML element with a style that names a remote address
+- **THEN** showing it sends no request
+
+#### Scenario: A video or a post
+- **WHEN** a reply contains `![](https://www.youtube.com/watch?v=abc)` or an image link to a post on x.com
+- **THEN** no player or post loads, and each shows as a link
+
+#### Scenario: A file outside the vault or a network share
+- **WHEN** a reply contains `![a](file:///etc/a.png)`, `![b](//server/share/b.png)` and, on Windows, `![c](\\server\share\c.png)`
+- **THEN** nothing is read from the disk or the network, and each shows as text, not as a link
+
+#### Scenario: An image in the text itself
+- **WHEN** a reply contains an image with a `data:image/png` address
+- **THEN** the image shows
+
+#### Scenario: The user's own message
+- **WHEN** the user sends a message with a remote image
+- **THEN** it shows as in a reply, and no request is sent
+
+#### Scenario: A plugin that adds a site icon to external links
+- **GIVEN** a plugin loads a site icon for each external link it is given when Markdown is rendered
+- **WHEN** a reply contains `[report](https://example.com/r)` and `![chart](https://cdn.example.com/c.png)`
+- **THEN** the plugin is given neither link and no icon is requested
+- **AND** both show as links that open in the browser on a click
+
+#### Scenario: A link inside a formula
+- **GIVEN** a plugin loads a site icon for each external link it is given when Markdown is rendered
+- **WHEN** a reply contains the formula `$\href{https://example.com/r}{x}$`
+- **THEN** the plugin is given no link and no icon is requested
+- **AND** the formula shows
+
+#### Scenario: A formula that would load an image while it is drawn
+- **WHEN** a reply contains the formula `$\mmlToken{mglyph}[src="https://example.com/a.png"]{}$` between two paragraphs
+- **THEN** no request is sent and the formula shows as its source
+- **AND** the rest of the reply renders
+
+#### Scenario: A formula with a command the plugin does not know
+- **WHEN** a reply contains the formulas `$\frac{a}{b}$` and `$\unknowncommand{x}$`
+- **THEN** the first is drawn and the second shows as its source
+
+#### Scenario: A reopened conversation
+- **GIVEN** a conversation saved by an earlier version holds a reply with a remote image
+- **WHEN** the user opens it
+- **THEN** no request is sent
+
+### Requirement: A remote image shows as a link that names its host
+An image with an `http` or `https` address in the chat SHALL show as a link with its alt text, if it has one, followed by the host of its address. Hovering it SHALL show the full address. Only a click SHALL open it, in the browser. A remote image inside a link SHALL leave that link working and show as its alt text, or its host without one. The host shown SHALL be the one the address leads to.
+
+#### Scenario: With alt text
+- **WHEN** a reply contains `![Sales chart](https://cdn.example.com/c.png)`
+- **THEN** it shows the link "Sales chart (cdn.example.com)"
+- **AND** hovering it shows `https://cdn.example.com/c.png`
+
+#### Scenario: Without alt text
+- **WHEN** a reply contains `![](https://cdn.example.com/c.png)`
+- **THEN** it shows the link "Image (cdn.example.com)"
+
+#### Scenario: Click
+- **WHEN** the user clicks the link
+- **THEN** the address opens in the browser and nothing loads in the chat
+
+#### Scenario: An address that looks like another host
+- **WHEN** a reply contains `![logo](https://github.com@evil.example/x.png)`
+- **THEN** the link names evil.example
+
+#### Scenario: An image inside a link
+- **WHEN** a reply contains `[![build](https://img.example/b.svg)](https://example.com/ci)`
+- **THEN** it shows "build" as a link to `https://example.com/ci`
+
+### Requirement: Code in the chat is shown and never run
+Fenced, indented and inline code in the chat SHALL show as code, whatever its language, and SHALL NOT be run or replaced by Obsidian or by another plugin. This includes Mermaid, `query` and `base` blocks. Only a code span that holds a note's path still shows as a link to the note. Fenced code SHALL keep its highlighting and its copy button, and the button SHALL copy the code as written.
+
+#### Scenario: A block another plugin handles
+- **GIVEN** a plugin handles code blocks of the language "probe"
+- **WHEN** a reply contains a fenced code block in "probe"
+- **THEN** the plugin's handler is not called and the block shows its code
+
+#### Scenario: Inline code another plugin looks for
+- **GIVEN** a plugin replaces inline code that starts with "="
+- **WHEN** a reply contains the inline code `= 1 + 1`
+- **THEN** the reply shows "= 1 + 1" as inline code
+
+#### Scenario: A Mermaid block
+- **WHEN** a reply contains a Mermaid block
+- **THEN** it shows as a code block
+
+#### Scenario: Highlighting and copy
+- **WHEN** a reply contains a fenced code block in JavaScript
+- **THEN** it is highlighted as in a note, and its copy button copies the code as written
+
+#### Scenario: Image or HTML syntax inside code
+- **WHEN** a reply contains a code block holding `![a](https://example.com/a.png)` and `<img src="x">`
+- **THEN** the code shows exactly these characters
+
+#### Scenario: Notes are not affected
+- **GIVEN** a plugin handles code blocks of the language "probe"
+- **WHEN** the user opens a note with such a block
+- **THEN** the plugin's handler runs as before
+
+### Requirement: HTML in the chat shows as text
+HTML in the chat SHALL show as the text that was written, except formatting tags without attributes (`br`, `hr`, `b`, `strong`, `i`, `em`, `u`, `s`, `del`, `ins`, `mark`, `small`, `sub`, `sup`, `kbd`, `q`, `code`, `pre`, `details`, `summary`), which SHALL format, and closed comments, which SHALL stay hidden. An address in angle brackets inside an HTML block such as `<details>` MAY be missing from what is shown.
+
+#### Scenario: A formatting tag
+- **WHEN** a reply contains `H<sub>2</sub>O` and a table cell with `one<br>two`
+- **THEN** the 2 is a subscript and the cell has two lines
+
+#### Scenario: Any other tag
+- **WHEN** a reply contains `<iframe src="https://example.com"></iframe>` or `<b onclick="x()">bold</b>`
+- **THEN** it shows these tags as text
+
+#### Scenario: A comparison and math
+- **WHEN** a reply contains `a < b` and `$x<y$`
+- **THEN** it shows "a < b", and the formula as before
+
+### Requirement: Chat text that cannot be made safe shows as plain text
+When the plugin cannot apply these limits to a text, it SHALL show that text as plain text and SHALL NOT render it without them. Copy, Insert and the saved conversation SHALL keep the text unchanged by these limits.
+
+#### Scenario: The guard fails
+- **WHEN** preparing a reply's text for rendering fails
+- **THEN** the reply shows its text as plain text, no request is sent, and the chat keeps working
+
+#### Scenario: Copy and Insert
+- **GIVEN** a completed reply contains `![chart](https://example.com/c.png)` and an HTML tag
+- **WHEN** the user clicks Copy, or Insert into an open note
+- **THEN** the text holds both as the agent wrote them
+
+### Requirement: Content the chat did not load is logged without its address
+When a text holds content the chat did not load, or a formula it did not draw because of an unknown command, the plugin SHALL log once per shown text, from `chat-session` at debug, how many pieces of each kind. It SHALL log a warning when the check after a render finds something that points outside, and when a text shows as plain text because the guard failed. These lines SHALL NOT hold an address, a host or any of the text.
+
+#### Scenario: A reply with two remote images
+- **GIVEN** "Log level" is debug
+- **WHEN** a reply with two remote images completes
+- **THEN** the log has one `chat-session` line that says two images were not loaded, without their addresses or hosts
+
+#### Scenario: The guard fails
+- **WHEN** the guard fails for a reply
+- **THEN** the log has a `chat-session` warning that names the message but holds none of its text
