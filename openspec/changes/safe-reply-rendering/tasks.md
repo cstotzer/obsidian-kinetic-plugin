@@ -45,7 +45,7 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 
 - [x] 6.1 Formulas are taken out and drawn by the guard (D4, D6, D7) in `src/ui/chat/safe-render.ts`, tests first. `tests/helpers/fake-obsidian-render.cjs` gets block formulas, a math processor that turns `\href` into an `a`, and stubs for `loadMathJax`, `renderMath` and `finishRenderMath`; add the new imports to the `mocks` that need them. Tests in `tests/safe-render.test.cjs`: a later link processor finds no link and no `.math`, for an inline formula, a block and one in a callout; order and place are kept; `display` is right for both kinds, and the outer element keeps its classes and gets `is-loaded`; `$x<y$` reaches `renderMath` unmasked (replaces the test "math is unmasked before it is drawn"); a throwing `renderMath` and a failing `loadMathJax` show the source and the rest of the text renders; a text without a formula does not load MathJax; a remote `src` in a drawn formula is removed with one warning, and a link in it stays; `finishRenderMath` is called once and the render does not wait for it. Verify: `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` pass.
 - [x] 6.2 Docs: `docs/architecture.md` (the render steps: formulas are taken out and drawn by the guard); ADR 0051, Consequences: one line that plugins which act on formulas do not see those in the chat (decision and status stay); AGENTS.md "Chat Markdown" only if its re-check, which names 4.2, does not cover formulas. Verify: `npm test` and `npm run build:release` pass.
-- [ ] 6.3 Manual check, look of formulas (VERIFY runs it), on the new build: inline, as a block, in a callout and in a table, each compared with the same formula in a note; a reply with formulas while it streams; and the first formula after a start of Obsidian. Expected: they look as in the note, at the right size and with their styles, also once the reply is complete, and `browser_console_messages` shows no error from the plugin. Screenshot `.ui-checks/safe-reply-rendering-math.png`. Record under "6.3 record".
+- [x] 6.3 Manual check, look of formulas (VERIFY runs it), on the new build: inline, as a block, in a callout and in a table, each compared with the same formula in a note; a reply with formulas while it streams; and the first formula after a start of Obsidian. Expected: they look as in the note, at the right size and with their styles, also once the reply is complete, and `browser_console_messages` shows no error from the plugin. Screenshot `.ui-checks/safe-reply-rendering-math.png`. Record under "6.3 record".
 
 ## 1.1 record
 
@@ -111,6 +111,16 @@ VERIFY-1, 2026-12-15, Obsidian 1.15.1, dev vault. Every address outside `127.0.0
 - In a note the three processors ran as before.
 - Screenshot `.ui-checks/safe-reply-rendering-links.png`.
 
+**VERIFY-2**, 2026-12-15, build of `94a7ad0`, Obsidian 1.15.1 (MathJax 4.1.3), same setup: addresses outside `127.0.0.1` blocked in the window and checked with a control image, server on `127.0.0.1:8765`, the three processors with `sortOrder` 100 (the link processor also looks for `.math`).
+
+- **4.2 stays open, the plan is wrong about formulas (D7, task 1.2 (e)): drawing a formula can load an image.** `$\mmlToken{mglyph}[src="<server address>"]{}$` made a request inline, as a block and in a callout. MathJax creates an `img` while `renderMath` runs, so the check of D6 removes the element (and logs its warning) after the request has gone. It needs no other plugin and no click. The address can be built by a macro (`\def\zy#1{…}`), `\let` gives the command another name, and a macro defined in one formula still worked in a later one. `MathJax.tex2chtml` called without the guard makes the same request, so this is MathJax's behaviour, not the guard's drawing.
+- Probed for a fix: drawing with MathJax's adaptor pointed at an inert document still made the request. `MathJax.tex2mml` gives the structure without a request, but it is not public Obsidian API, and checking first and drawing second runs the source twice with macros that persist.
+- The formula links of C1 are fixed: `\href` inline, as a block, in a callout and in a table: no link and no `.math` given to the processors, no icon request, the formula shows. 19 more formula forms (`\style` and `\bbox` with `url()`, `image-set()` and an escaped `url`, `\mmlToken` with `style`, `href` and `mathbackground`, `\data`, `\class`, `\unicode`, `\require`, `\includegraphics`, `\text` with HTML): no request except `mglyph`.
+- 59 forms without `mglyph`: every form of 1.1 except the embed of the note Probe, 1.2 (a) and (d), and 33 more, most of them not in the tests (frontmatter, callout title, type and metadata, collapsed and quoted references, entity and backslash addresses, zero-width, fullwidth and private-use characters, nested embeds, footnotes, a tag with a line break, `<img/src`, NUL, an SVG in `data:` that names a remote image, escaped pipes in tables, and others). No request, no processor called, no `iframe`.
+- Live: a message with these forms through the input and the streamed reply (Claude Haiku 5.5): 118 states recorded, no remote element, no undrawn formula, no processor called, no request; the chat stayed at its end. Reopened after a reload: no request from the chat.
+- One click on the image link and one on the ordinary link: one request each, from the browser (plus its touch icon). The tooltip is the full address. In a note the three processors ran.
+- Screenshot `.ui-checks/safe-reply-rendering-v2-live.png`. Cleanup: conversation, probe notes and folder deleted, server and dev instance stopped.
+
 ## 4.3 record
 
 VERIFY-1, same setup, after the fixes of group 5.
@@ -122,3 +132,12 @@ VERIFY-1, same setup, after the fixes of group 5.
 - Screenshots `.ui-checks/safe-reply-rendering-look.png` (before 5.3 and 5.7) and `.ui-checks/safe-reply-rendering-code-after.png`.
 - Not checked live: a command block and a diff (same port, covered by `tests/chat-view-wiring.test.cjs`), and Insert (uses the same text as Copy).
 - Cleanup: the conversation APPLY-1 left and the four of this round deleted through the history list, probe files removed, dev instance and server stopped.
+
+## 6.3 record
+
+VERIFY-2, 2026-12-15, same setup as its 4.2 record.
+
+- The same Markdown in a note and through the guard, side by side: inline, as a block, in a callout (inline and block), in a table, with text and with a broken formula. All 11 formulas have the same classes, markup, width, height, font size and colour.
+- While the reply streamed no formula was seen undrawn. After a reload, with MathJax not yet loaded, the reopened conversation drew all 32 of its formulas with their styles.
+- No console error from the plugin. Smart Connections logged errors and opened its own dialog, because the probe's network block stopped it from loading its model.
+- Screenshot `.ui-checks/safe-reply-rendering-math.png` (below the red line: the guard's drawing).
