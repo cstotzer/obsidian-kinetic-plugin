@@ -14,8 +14,8 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 
 ## 2. Core
 
-- [ ] 2.1 `maskMarkdown` and `unmask` (D2) in new `src/core/chat/safe-markdown.ts`. Tests in new `tests/safe-markdown.test.cjs`: the property (no `![`, no `<` outside the allowed forms) over a list of hostile texts and over generated ones with a fixed seed; unmask gives back the input exactly; each allowed form stays, a tag with an attribute does not, a lone closing tag does not; comments, also `<!-->`; autolinks; `](<a b.png>)`; `data:image/`; marks avoid characters the text uses; a text cut at every position keeps the property (streaming).
-- [ ] 2.2 `classifyAddress` and the link label (D3) in the same file. Tests: `http`, `https` with user name, port, upper case and an international host; `file:`, `//host`, `\\host`, `javascript:`, `data:text/html` and `data:image/png`; a vault path, also percent-encoded; with and without alt text; a long alt text keeps the host; an address that does not parse is text. Verify: `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` pass.
+- [x] 2.1 `maskMarkdown` and `unmask` (D2) in new `src/core/chat/safe-markdown.ts`. Tests in new `tests/safe-markdown.test.cjs`: the property (no `![`, no `<` outside the allowed forms) over a list of hostile texts and over generated ones with a fixed seed; unmask gives back the input exactly; each allowed form stays, a tag with an attribute does not, a lone closing tag does not; comments, also `<!-->`; autolinks; `](<a b.png>)`; `data:image/`; marks avoid characters the text uses; a text cut at every position keeps the property (streaming).
+- [x] 2.2 `classifyAddress` and the link label (D3) in the same file. Tests: `http`, `https` with user name, port, upper case and an international host; `file:`, `//host`, `\\host`, `javascript:`, `data:text/html` and `data:image/png`; a vault path, also percent-encoded; with and without alt text; a long alt text keeps the host; an address that does not parse is text. Verify: `npm test`, `npm run lint`, `npm run typecheck` and `npm run build:release` pass.
 
 ## 3. The guard
 
