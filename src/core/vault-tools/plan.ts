@@ -11,16 +11,29 @@ import { placeNewNote, resolveNoteArg, type NewNotePlacement, type ResolvedLink 
 import { ASK_WHERE, ASK_WHERE_NAMED, agentReadRefusal, checkPath, listedFolders } from './scope';
 import type { PluginToolResult } from '../ports/copilot-runtime';
 import { isNotePath, noteLink } from '../notes/note-identity';
-import { refusal, refused, scopeRefused, type ToolFailure } from './results';
+import { headingList, refusal, refused, scopeRefused, type ToolFailure } from './results';
+import type { Appended } from './append';
 
 export const CREATE_NOTE = 'vault_create_note';
 export const EDIT_NOTE = 'vault_edit_note';
-export type WriteToolName = typeof CREATE_NOTE | typeof EDIT_NOTE;
+export const APPEND_NOTE = 'vault_append_note';
+export type WriteToolName = typeof CREATE_NOTE | typeof EDIT_NOTE | typeof APPEND_NOTE;
 
 export const OLD_TEXT_MAX_CHARS = 50_000;
 export const NEW_TEXT_MAX_CHARS = 200_000;
 export const CONTENT_MAX_CHARS = 200_000;
 export const NOTE_MAX_CHARS = 1_000_000;
+
+/** What an append's handler writes: the note, the section's heading if the link names one, and the text. */
+export interface AppendCheck {
+  tool: typeof APPEND_NOTE;
+  path: string;
+  content: string;
+  /** The link's heading (`A` or `A#B`); null: the end of the note. */
+  heading: string | null;
+  /** Set when the note was given as a link. */
+  link?: ResolvedLink;
+}
 
 /** What an edit's handler writes: the note and the passage, checked but not yet read. */
 export interface EditCheck {
@@ -136,6 +149,25 @@ export function noteMissing(ctx: VaultToolContext, path: string): ToolFailure {
   return refuseWrite(ctx, EDIT_NOTE, path, 'note missing', `no note exists at ${noteLink(path)}. Use vault_create_note for a new note, or vault_search_notes to find it`);
 }
 
+/** The refusal of an append to a note that is not there; `named` is its link as the model may read it. */
+function appendNoteMissing(named: string): string {
+  return `no note found for ${named}. An append never creates a note: use vault_create_note for a new note, or vault_search_notes to find it`;
+}
+
+/** The refusals of an append the note's current text does not take (design.md of vault-append-note, Q3); the log line never holds the heading. */
+export function appendRefusal(ctx: VaultToolContext, path: string, link: ResolvedLink | undefined, outcome: Exclude<Appended, { type: 'appended' }> | { type: 'missing' }): ToolFailure {
+  const tool = APPEND_NOTE;
+  switch (outcome.type) {
+    case 'heading not found':
+      return refuseWrite(ctx, tool, path, 'heading not found',
+        `\`${link?.written}\` is not a heading in ${noteLink(path)} as it is now, so nothing was written. ${headingList(outcome.headings)}`);
+    case 'too-large':
+      return refuseWrite(ctx, tool, path, 'too large', `the note would be larger than ${fmt(NOTE_MAX_CHARS)} characters`);
+    case 'missing':
+      return refuseWrite(ctx, tool, path, 'note missing', appendNoteMissing(noteLink(path)));
+  }
+}
+
 /** The refusal of a create whose note exists (also one that appeared after the check). */
 export function noteExists(ctx: VaultToolContext, path: string): ToolFailure {
   return refuseWrite(ctx, CREATE_NOTE, path, 'note exists', `${noteLink(path)} exists, so nothing was written. Use vault_edit_note to change it`);
@@ -186,6 +218,50 @@ export function checkEdit(ctx: VaultToolContext, rawArgs: unknown): CheckResult<
       `no note exists at ${noteLink(path)}. Use vault_create_note for a new note, or vault_search_notes to find it`);
   }
   const check: EditCheck = { tool, path, oldText: oldArg, newText: newArg };
+  if (checked.link) check.link = checked.link;
+  return { ok: true, check };
+}
+
+/** An append's note argument as a log line may hold it: a link without its heading or display text. */
+const withoutHeading = (raw: unknown): string => (typeof raw === 'string' ? raw.replace(/#[^\]]*/, '#…') : '');
+
+/**
+ * vault_append_note: the text, the note's place and scope, and the kind of link. The place to write at is not
+ * looked for here: the handler does that on the note's current text, inside the one read-and-write step.
+ */
+export function checkAppend(ctx: VaultToolContext, rawArgs: unknown): CheckResult<AppendCheck> {
+  const tool = APPEND_NOTE;
+  const args = argsObject(rawArgs);
+  const { content } = args;
+  const logPath = withoutHeading(args.path);
+
+  if (typeof content !== 'string') return invalid(ctx, tool, logPath, 'content must be the text to add');
+  if (content === '') return refuse(ctx, tool, logPath, 'nothing to append', 'content is empty, so there is nothing to append');
+  if (content.length > NEW_TEXT_MAX_CHARS) {
+    return invalid(ctx, tool, logPath, `content has ${fmt(content.length)} characters; at most ${fmt(NEW_TEXT_MAX_CHARS)} are allowed`);
+  }
+
+  const scope = scopeOf(ctx);
+  const checked = resolveNoteArg(ctx, scope, tool, args.path);
+  if (!checked.ok) {
+    if (checked.kind === 'not-found') return refuse(ctx, tool, checked.logName, 'note missing', appendNoteMissing(checked.written));
+    if (checked.kind === 'invalid') return invalid(ctx, tool, logPath, 'a link needs a note name, e.g. `[[Plan]]`');
+    return fromToolFailure(askBeforeElsewhere(checked.result));
+  }
+  const path = checked.path;
+  // The write scope decides after the read scope and before the note is looked at (ADR 0045).
+  const writable = checkWritableScoped(ctx, scope, tool, path, checked.link ? { link: checked.link.name } : {});
+  if (!writable.ok) return fromToolFailure(writable.result);
+
+  const stat = ctx.port.stat(path);
+  if (stat?.type === 'folder') return refuse(ctx, tool, path, 'is a folder', `\`${path}\` is a folder`);
+  if (stat?.type !== 'note') return refuse(ctx, tool, path, 'note missing', appendNoteMissing(noteLink(path)));
+
+  const subpath = checked.link?.subpath;
+  if (subpath?.type === 'block') {
+    return refuse(ctx, tool, path, 'block link', 'block links (`#^id`) cannot be appended to; give a heading link or the note\'s link to add at its end');
+  }
+  const check: AppendCheck = { tool, path, content, heading: subpath?.text ?? null };
   if (checked.link) check.link = checked.link;
   return { ok: true, check };
 }

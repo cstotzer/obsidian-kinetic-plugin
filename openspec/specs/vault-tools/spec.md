@@ -147,7 +147,7 @@ A vault tool call that cannot be done SHALL fail with a message for the agent th
 - **THEN** the call fails with a message that the tool failed inside the plugin, an error is logged, and the chat keeps accepting messages
 
 ### Requirement: The user turns note changes on and off
-The "Vault tools" section SHALL offer "Agents can change notes" (on or off; default off); its description SHALL say that changes apply at once and are reviewed in the Changed notes block. Every new chat session SHALL get the vault read tools, and only while the setting is on also the tools that create and edit notes. While it is off, a write call in an open session SHALL be refused, telling the agent that changing notes is turned off. The change SHALL apply without a restart.
+The "Vault tools" section SHALL offer "Agents can change notes" (on or off; default off); its description SHALL say that changes apply at once and are reviewed in the Changed notes block. Every new chat session SHALL get the vault read tools, and only while the setting is on also the tools that create, edit and append to notes. While it is off, a write call in an open session SHALL be refused, telling the agent that changing notes is turned off. The change SHALL apply without a restart.
 
 #### Scenario: Off by default
 - **GIVEN** the plugin was just installed
@@ -162,13 +162,13 @@ The "Vault tools" section SHALL offer "Agents can change notes" (on or off; defa
 #### Scenario: Turned off
 - **GIVEN** "Agents can change notes" is off
 - **WHEN** the user starts a new conversation and asks the agent about a note
-- **THEN** the session offers the vault tools that read a note, list a folder and search notes, and the Notes Explorer sub-agent, but no vault tool that creates or edits a note
+- **THEN** the session offers the vault tools that read a note, list a folder and search notes, and the Notes Explorer sub-agent, but no vault tool that creates, edits or appends to a note
 - **AND** the agent reads the note without a card
 
 #### Scenario: Turned on
 - **GIVEN** "Agents can change notes" is on
 - **WHEN** the user starts a new conversation
-- **THEN** the session offers the three vault read tools and the vault tools that create and edit a note
+- **THEN** the session offers the three vault read tools and the vault tools that create, edit and append to a note
 
 #### Scenario: Turned off during a conversation
 - **GIVEN** a conversation whose session has the vault write tools
@@ -305,12 +305,12 @@ An applied write SHALL be logged from `vault-tools` at info with the tool, the p
 - **THEN** the log has a `vault-tools` warn line naming the writable rule, `vault_edit_note` and `Wiki/test/raw/Source.md`, and no log line holds "Status: draft" or the new text
 
 ### Requirement: The write tools describe note text as Obsidian Flavored Markdown
-The tool definitions of `vault_create_note` and `vault_edit_note` SHALL say that the note text is Obsidian Flavored Markdown. Their `content` and `new_text` parameter descriptions SHALL say the same and SHALL say that the text is not wrapped in a code fence, so every caller of the write tools, including sub-agents, sees the note format.
+The tool definitions of `vault_create_note`, `vault_edit_note` and `vault_append_note` SHALL say that the note text is Obsidian Flavored Markdown. The `content` parameter descriptions of the create and append tools and the `new_text` parameter description of the edit tool SHALL say the same and SHALL say that the text is not wrapped in a code fence, so every caller of the write tools, including sub-agents, sees the note format.
 
 #### Scenario: The write tool definitions
 - **WHEN** the vault tools are offered to a chat session
-- **THEN** the description of `vault_create_note` and of `vault_edit_note` says Obsidian Flavored Markdown
-- **AND** the `content` description of `vault_create_note` and the `new_text` description of `vault_edit_note` say Obsidian Flavored Markdown and not in a code fence
+- **THEN** the descriptions of `vault_create_note`, `vault_edit_note` and `vault_append_note` say Obsidian Flavored Markdown
+- **AND** the `content` descriptions of `vault_create_note` and `vault_append_note` and the `new_text` description of `vault_edit_note` say Obsidian Flavored Markdown and not in a code fence
 
 ### Requirement: Every chat session offers the Notes Explorer for note research
 Every chat session SHALL offer a "Notes Explorer" sub-agent, whatever "Agents can change notes" says, with only the vault tools that read, list and search notes (and the related-notes tool when the session offers it), on the conversation's model, linking the notes it used as wikilinks. The agent SHALL be able to pick it unnamed. No session SHALL offer the built-in `explore` sub-agent. Starting it SHALL ask first, like every sub-agent start.
@@ -703,11 +703,11 @@ An agent's write SHALL show in the reply as its tool block, as a read does: the 
 - **THEN** the call's row names "Ideas" as a link to `Inbox/Ideas`
 
 ### Requirement: The write texts say that changes apply at once
-The descriptions of `vault_create_note` and `vault_edit_note`, and the chat's system message while "Agents can change notes" is on, SHALL NOT say that the user approves each change. The system message SHALL say that the user reviews the changes afterwards and may decline them. The edit tool's description SHALL still say that its passage must be copied from the note's current text and occur exactly once, and to call it once per change.
+The descriptions of `vault_create_note`, `vault_edit_note` and `vault_append_note`, and the chat's system message while "Agents can change notes" is on, SHALL NOT say that the user approves each change. The system message SHALL say that the user reviews the changes afterwards and may decline them. The edit tool's description SHALL still say that its passage must be copied from the note's current text and occur exactly once, and to call it once per change.
 
 #### Scenario: The tool descriptions
 - **WHEN** a chat session with the write tools is created
-- **THEN** neither write tool's description says that the user approves or must approve the change
+- **THEN** no write tool's description says that the user approves or must approve the change
 - **AND** the edit tool's description says to call it once per change
 
 #### Scenario: The system message
@@ -920,7 +920,7 @@ Every vault tool SHALL refuse a path in the Kinetic folder, and folder listings 
 - **THEN** the read succeeds
 
 ### Requirement: The user limits note changes to writable folders
-The "Vault tools" section SHALL offer "Writable folders": folders, one per line (default empty: same as "Allowed folders"), each with all below it. It SHALL narrow only where write tools create and edit notes, never reads. An entry "Allowed folders" would ignore, or one outside the allowed folders, SHALL be ignored and listed with the reason. If every entry is ignored, nothing SHALL be writable. A change SHALL apply from the next tool call.
+The "Vault tools" section SHALL offer "Writable folders": folders, one per line (default empty: same as "Allowed folders"), each with all below it. It SHALL narrow only where write tools create, edit and append to notes, never reads. An entry "Allowed folders" would ignore, or one outside the allowed folders, SHALL be ignored and listed with the reason. If every entry is ignored, nothing SHALL be writable. A change SHALL apply from the next tool call.
 
 #### Scenario: Empty keeps today's behaviour
 - **GIVEN** "Allowed folders" holds `Projects`, "Writable folders" is empty and "Agents can change notes" is on
@@ -973,7 +973,7 @@ The "Vault tools" section SHALL offer "Writable folders": folders, one per line 
 - **THEN** the edit is refused
 
 ### Requirement: A write outside the writable folders is refused and names them
-A create or edit on a note inside the allowed folders but outside the writable folders SHALL be refused before anything is written, as a plugin refusal whose block row reads "refused: writable". The message SHALL name the note by its link, say that it stays readable, list the writable folders, and tell the agent not to write elsewhere instead but to ask the user. For a create from a link without a folder, it SHALL also say where such notes go and suggest a link inside a writable folder.
+A create, edit or append on a note inside the allowed folders but outside the writable folders SHALL be refused before anything is written, as a plugin refusal whose block row reads "refused: writable". The message SHALL name the note by its link, say that it stays readable, list the writable folders, and tell the agent not to write elsewhere instead but to ask the user. For a create from a link without a folder, it SHALL also say where such notes go and suggest a link inside a writable folder.
 
 #### Scenario: An edit of a raw source
 - **GIVEN** "Allowed folders" holds `Wiki/test` and "Writable folders" holds `Wiki/test/pages` and `Wiki/test/meta`
@@ -982,6 +982,11 @@ A create or edit on a note inside the allowed folders but outside the writable f
 - **AND** the message starts with "Not a user decision: the plugin refused this call because", names `[[Wiki/test/raw/Source]]`, says the agent may still read it, and lists `Wiki/test/pages` and `Wiki/test/meta`
 - **AND** it tells the agent not to create or change another note instead, but to tell the user and ask where the change should go
 - **AND** it does not contain `.md`, and the block's row reads "refused: writable"
+
+#### Scenario: An append to a raw source
+- **GIVEN** "Allowed folders" holds `Wiki/test` and "Writable folders" holds `Wiki/test/pages` and `Wiki/test/meta`
+- **WHEN** the agent appends a line to `[[Wiki/test/raw/Source]]`
+- **THEN** nothing is written, the block's row reads "refused: writable", and the message lists `Wiki/test/pages` and `Wiki/test/meta` and tells the agent to ask the user
 
 #### Scenario: A create from a link without a folder
 - **GIVEN** "Allowed folders" is empty, "Writable folders" holds `Wiki/test/pages`, and "Default location for new notes" is the vault root
@@ -1001,7 +1006,7 @@ A create or edit on a note inside the allowed folders but outside the writable f
 - **THEN** the call is refused with "refused: allowed", as outside the folders the user allows
 
 ### Requirement: A write refused for its folder tells the agent to ask the user
-When a create or edit is refused because the note is outside "Allowed folders" or in the Kinetic folder, the message SHALL also tell the agent not to write elsewhere instead but to ask the user. A read refused for the same reasons SHALL keep its message unchanged.
+When a create, edit or append is refused because the note is outside "Allowed folders" or in the Kinetic folder, the message SHALL also tell the agent not to write elsewhere instead but to ask the user. A read refused for the same reasons SHALL keep its message unchanged.
 
 #### Scenario: An edit outside the allowed folders
 - **GIVEN** "Allowed folders" holds `Wiki` and "Agents can change notes" is on
@@ -1013,6 +1018,11 @@ When a create or edit is refused because the note is outside "Allowed folders" o
 - **GIVEN** "Kinetic folder" is `Kinetic`, "Allowed folders" does not open it, and "Agents can change notes" is on
 - **WHEN** the agent creates `Kinetic/agents/Helper.md`
 - **THEN** the call is refused with "refused: kinetic folder", nothing is written, and the message tells the agent not to write elsewhere instead but to ask the user
+
+#### Scenario: An append outside the allowed folders
+- **GIVEN** "Allowed folders" holds `Wiki` and "Agents can change notes" is on
+- **WHEN** the agent appends to `[[Archive/Log]]`
+- **THEN** the call is refused with "refused: allowed", nothing is written, and the message tells the agent to ask the user where the change should go
 
 #### Scenario: A read outside the allowed folders is unchanged
 - **GIVEN** "Allowed folders" holds `Wiki`
@@ -1520,3 +1530,139 @@ Each related-notes call SHALL be logged from `vault-tools` at debug with the tar
 - **GIVEN** Latent is ready but its related lookup fails inside Latent
 - **WHEN** the agent asks for related notes
 - **THEN** the agent gets one line saying Latent's lookup failed and to use the search tool, and the log has a `vault-tools` warn line naming the kind of failure
+
+### Requirement: The agent appends text at the end of a note or a section
+While "Agents can change notes" is on, a chat agent SHALL be able to add text at the end of a Markdown note, or at the end of a section named by a heading link, without a card. A section SHALL include its subsections and end before the next heading of the same or a higher level; its trailing blank lines SHALL stay after the added text. The section SHALL be found in the note's text as it is when the write runs. The result SHALL name the note by its link.
+
+#### Scenario: Append to the end of a note
+- **GIVEN** `Wiki/test/log.md` ends with the line "- 2026-12-13 ingest A"
+- **WHEN** the agent appends "- 2026-12-14 ingest B" to `[[Wiki/test/log]]`
+- **THEN** no card opens, the note's last two lines are "- 2026-12-13 ingest A" and "- 2026-12-14 ingest B", nothing else changed, and the agent is told it appended 1 line to `[[Wiki/test/log]]`
+
+#### Scenario: Append to a section with a subsection
+- **GIVEN** `Wiki/test/meta/index.md` has "## Concepts" with two entries, a subsection "### Older" with one entry, a blank line, then "## Sources"
+- **WHEN** the agent appends "- [[Wiki/test/pages/New]]" to `[[Wiki/test/meta/index#Concepts]]`
+- **THEN** the new line comes right after the entry under "### Older", the blank line stays before "## Sources", and nothing else changed
+
+#### Scenario: Two entries end alike
+- **GIVEN** `Wiki/test/log.md` holds two entries that both end with the line "Status: done"
+- **WHEN** the agent appends an entry to `[[Wiki/test/log]]`
+- **THEN** the entry is written at the end of the note, without reading the note first
+
+#### Scenario: The first of two headings with the same text
+- **GIVEN** `Projects/Plan.md` has two headings "## Notes"
+- **WHEN** the agent appends a line to `[[Projects/Plan#Notes]]`
+- **THEN** the line ends the first "## Notes" section
+
+#### Scenario: Headings in code blocks and frontmatter do not count
+- **GIVEN** `Projects/Plan.md` has a frontmatter field and a fenced code block holding a line "# Notes", and one heading "## Notes" after them
+- **WHEN** the agent appends a line to `[[Projects/Plan#Notes]]`
+- **THEN** the line ends the section under the heading "## Notes"
+
+#### Scenario: A heading the agent added a moment ago
+- **GIVEN** the agent appended "## Today" to `Wiki/test/log.md`
+- **WHEN** it appends a line to `[[Wiki/test/log#Today]]` right after, in the same step
+- **THEN** the line is written under "## Today", although Obsidian has not yet re-read the note
+
+### Requirement: Appended text starts and ends its own line
+The appended text SHALL start on its own line: one line break SHALL be added before it when the note or section does not end with one. It SHALL end its own line when more of the note follows it or the note ended with a line break; a note without one SHALL stay without one. Before an underlined (setext) heading, one blank line SHALL follow it, so the heading stays a heading. Nothing else SHALL be added: the text, its blank lines included, SHALL be written as given, in the note's line endings.
+
+#### Scenario: A note without a final line break
+- **GIVEN** `Wiki/test/log.md` ends with "- A" and no line break
+- **WHEN** the agent appends "- B"
+- **THEN** the note ends with "- A", a line break and "- B", and no line break after "- B"
+
+#### Scenario: A note that ends with a line break keeps it
+- **GIVEN** `Wiki/test/log.md` ends with "- A" and a line break
+- **WHEN** the agent appends "- B", without a final line break
+- **THEN** the note ends with "- A", a line break, "- B" and a line break
+
+#### Scenario: Blank lines the agent asks for
+- **WHEN** the agent appends a text that starts with a blank line to the end of a note that ends with a line break
+- **THEN** exactly one blank line separates the old last line from the new text
+
+#### Scenario: A section followed by a heading
+- **GIVEN** in `Projects/Plan.md` the line "- old" is directly followed by "## Next"
+- **WHEN** the agent appends "- new", without a final line break, to `[[Projects/Plan#Goals]]`, the section that ends with "- old"
+- **THEN** "- new" is on its own line between "- old" and "## Next"
+
+#### Scenario: A section followed by an underlined heading
+- **GIVEN** in `Projects/Plan.md` the heading "## Goals" has an empty section and is directly followed by the line "Next" and the line "----"
+- **WHEN** the agent appends "- new" to `[[Projects/Plan#Goals]]`
+- **THEN** "- new" is on its own line after "## Goals", one blank line separates it from "Next", and "Next" is still a heading of the note
+
+#### Scenario: Windows line endings
+- **GIVEN** a note whose lines end in carriage return and line feed
+- **WHEN** the agent appends two lines written with plain line feeds
+- **THEN** the note keeps carriage return and line feed on every line
+
+### Requirement: An append that cannot be done is refused and writes nothing
+An append SHALL be refused as a plugin refusal, writing nothing, when the section is not in the note's current text (listing the note's headings), the note does not exist (pointing to the create tool; an append never creates a note or a section), the link names a block (`#^id`), the text is empty, or the note would grow past the size the edit tool allows.
+
+#### Scenario: A missing section
+- **GIVEN** `Projects/Plan.md` has the headings "## Goals" and "## Risks"
+- **WHEN** the agent appends to `[[Projects/Plan#Budget]]`
+- **THEN** nothing is written, the block's row reads "refused: heading not found", and the message starts with "Not a user decision: the plugin refused this call because", names `[[Projects/Plan]]` and lists "## Goals" and "## Risks"
+
+#### Scenario: A missing note
+- **WHEN** the agent appends to `[[Wiki/test/New log]]`, and no note resolves from it
+- **THEN** nothing is created, the block's row reads "refused: note missing", and the agent is told to use `vault_create_note` for a new note
+
+#### Scenario: A block link
+- **WHEN** the agent appends to `[[Projects/Plan#^abc123]]`
+- **THEN** nothing is written, the block's row reads "refused: block link", and the agent is told to name a heading or the whole note
+
+#### Scenario: Empty text
+- **WHEN** the agent appends an empty text to `[[Projects/Plan]]`
+- **THEN** nothing is written and the block's row reads "refused: nothing to append"
+
+### Requirement: Several appends to one note in one step all apply
+When the agent sends several appends to the same note in one step, each SHALL apply to the note's text as the writes before it left it, in the order the calls arrive, so that none is lost and each lands at the end of its note or section at that moment. Each applied append SHALL join the note's open review in the conversation.
+
+#### Scenario: Two log entries in one step
+- **GIVEN** "Agents can change notes" is on
+- **WHEN** the agent appends two entries to `[[Wiki/test/log]]` in one step
+- **THEN** both calls succeed, the note ends with both entries in the order the calls arrived, and the Changed notes block lists the note once
+
+### Requirement: An append is checked and reviewed like an edit
+An append SHALL be refused while "Agents can change notes" is off, then checked against the read scope, then the write scope and the selected agent's folders, as an edit is, before the note is read. An applied append SHALL join the conversation's review of the note: its added lines are marked in the editor, and Decline takes it back while keeping the user's own edits. A sub-agent's append SHALL do the same.
+
+#### Scenario: Decline one of two appends
+- **GIVEN** `Wiki/test/log.md` ends with a line break, and the agent appended an entry to `[[Wiki/test/log]]` in one reply and another in the next reply
+- **WHEN** the user declines the first reply's changes in the note
+- **THEN** the first entry is gone, the second stays, and no blank line is left where the first entry was
+
+#### Scenario: The added lines are marked
+- **GIVEN** `Wiki/test/log.md` is open in Live Preview
+- **WHEN** the agent appends two lines to it
+- **THEN** the two new lines have a bar in the gutter and no other line has one
+
+#### Scenario: Note changes off
+- **GIVEN** a conversation whose session has the write tools, and the user turned "Agents can change notes" off
+- **WHEN** the agent appends to a note
+- **THEN** the call is refused with "refused: note changes off" and nothing is written
+
+#### Scenario: A sub-agent appends
+- **GIVEN** the user allowed a sub-agent start, and "Agents can change notes" is on
+- **WHEN** the sub-agent appends a line to `[[Wiki/test/log]]`
+- **THEN** no card opens, the append's block shows inside the sub-agent's block, and the Changed notes block lists `log`
+
+### Requirement: The append tool's description says when to use it
+The description of `vault_append_note` SHALL say to use it for logs and lists that grow at the end, that a heading link names a section and no heading the end of the note, and that it does not create a note or a section. The description of `vault_edit_note` SHALL point to `vault_append_note` for adding text at the end of a note or a section.
+
+#### Scenario: The descriptions
+- **WHEN** a chat session with the write tools is created
+- **THEN** the description of `vault_append_note` names logs and lists, a heading link for a section and the end of the note without one
+- **AND** the description of `vault_edit_note` names `vault_append_note` for adding at the end
+
+### Requirement: Appends are logged without note content
+An applied append SHALL be logged from `vault-tools` at info with the tool, the path, whether it went to a section or the end of the note, the number of lines added and the note's size before and after. A refused append SHALL be logged at warn with the tool, the path and the reason. No log line SHALL contain note text, the appended text or the heading of the link.
+
+#### Scenario: An applied append to a section
+- **WHEN** the agent appends two lines to `[[Wiki/test/meta/index#Concepts]]` and they are written
+- **THEN** the log has a `vault-tools` info line naming `vault_append_note`, `Wiki/test/meta/index.md`, "section", 2 lines and both sizes
+- **AND** no log line holds "Concepts" or the appended text
+
+#### Scenario: A refused append
+- **WHEN** an append to `[[Projects/Plan#Budget]]` is refused because the section is missing
+- **THEN** the log has a `vault-tools` warn line naming `vault_append_note`, `Projects/Plan.md` and "heading not found", and no line holds "Budget" or the headings of the note

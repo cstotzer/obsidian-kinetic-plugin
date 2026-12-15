@@ -3,13 +3,13 @@
 // chat filter's built-ins are kept, everything else is dropped with its name reported. A mapped name is
 // always one the pre-tool hook knows (ADR 0041), so no list can bring in a tool the hook would deny.
 
-import { CREATE_NOTE, EDIT_NOTE } from './plan';
+import { APPEND_NOTE, CREATE_NOTE, EDIT_NOTE } from './plan';
 import { LIST_FOLDER, READ_NOTE } from './read-tools';
 import { RELATED_NOTES } from './related';
 import { SEARCH_NOTES } from './search';
 
 /** The vault tools an agent may list by name. */
-export const VAULT_TOOL_NAMES: readonly string[] = Object.freeze([READ_NOTE, LIST_FOLDER, SEARCH_NOTES, RELATED_NOTES, CREATE_NOTE, EDIT_NOTE]);
+export const VAULT_TOOL_NAMES: readonly string[] = Object.freeze([READ_NOTE, LIST_FOLDER, SEARCH_NOTES, RELATED_NOTES, CREATE_NOTE, EDIT_NOTE, APPEND_NOTE]);
 
 /** The CLI's sub-agent tools, as Copilot's `agent` alias stands for them. */
 const SUBAGENT_TOOLS: readonly string[] = Object.freeze(['task', 'list_agents', 'read_agent', 'write_agent']);
@@ -19,7 +19,7 @@ export const COPILOT_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> =
   read: Object.freeze([READ_NOTE, LIST_FOLDER]),
   view: Object.freeze([READ_NOTE, LIST_FOLDER]),
   search: Object.freeze([SEARCH_NOTES, RELATED_NOTES]),
-  edit: Object.freeze([CREATE_NOTE, EDIT_NOTE]),
+  edit: Object.freeze([CREATE_NOTE, EDIT_NOTE, APPEND_NOTE]),
   web: Object.freeze(['web_fetch']),
   fetch: Object.freeze(['web_fetch']),
   agent: SUBAGENT_TOOLS,

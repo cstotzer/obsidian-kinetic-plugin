@@ -591,9 +591,9 @@ test('system message: on names the write tools and says the user approves every 
   assert.equal(state.messageCalls, 3, 'called per new session, so a toggle applies to the next conversation');
   const on = created[0].systemMessage;
   assert.equal(on, CHAT_SYSTEM_MESSAGE_READ_WRITE);
-  for (const name of ['vault_create_note', 'vault_edit_note']) assert.ok(on.includes(name), name);
+  for (const name of ['vault_create_note', 'vault_edit_note', 'vault_append_note']) assert.ok(on.includes(name), name);
   assert.match(on, /read, list and search the user's Markdown notes with the vault tools/);
-  assert.match(on, /You may change notes only with vault_create_note and vault_edit_note\./);
+  assert.match(on, /You may change notes only with vault_create_note, vault_edit_note and vault_append_note\./);
   assert.match(on, /Each change applies at once; the user reviews the changed notes afterwards and may decline them\./);
   assert.ok(!/approves or denies|sees each change as a diff/.test(on), 'the user does not approve each change');
   assert.match(on, /If a change is refused, do not repeat it unchanged: read the note again, or tell the user what happened\./);
@@ -610,7 +610,7 @@ test('system message: on names the write tools and says the user approves every 
 const { CHAT_OBSIDIAN_MARKDOWN_INSTRUCTION: MD, CHAT_NOTE_LINKS_INSTRUCTION: LINKS, CHAT_NOTE_LINKS_REMINDER, systemMessageKind } = loadSource('core/chat-session/session-manager.ts');
 
 const TODAYS_READ_WRITE_MESSAGE = 'You are a helpful AI assistant integrated into Obsidian. You can read, list and search the user\'s Markdown notes with the vault tools. '
-  + 'You may change notes only with vault_create_note and vault_edit_note. Each change applies at once; the user reviews the changed notes afterwards and may decline them. '
+  + 'You may change notes only with vault_create_note, vault_edit_note and vault_append_note. Each change applies at once; the user reviews the changed notes afterwards and may decline them. '
   + 'Never claim a change was made unless the tool reported success. Do not create, modify or save files any other way. '
   + 'Read a note before you edit it and copy old_text exactly from it. If a change is refused, do not repeat it unchanged: '
   + 'read the note again, or tell the user what happened. When the user wants content rather than a change to a note, give it in your reply. '
@@ -628,7 +628,7 @@ test('chatSystemMessage(false) is the read-only message: the three read tools, n
   assert.equal(chatSystemMessage(false), CHAT_SYSTEM_MESSAGE_READ_ONLY);
   assert.equal(CHAT_SYSTEM_MESSAGE_READ_ONLY, READ_ONLY_MESSAGE);
   for (const name of ['vault_read_note', 'vault_list_folder', 'vault_search_notes']) assert.ok(CHAT_SYSTEM_MESSAGE_READ_ONLY.includes(name), name);
-  for (const name of ['vault_create_note', 'vault_edit_note']) assert.ok(!CHAT_SYSTEM_MESSAGE_READ_ONLY.includes(name), name);
+  for (const name of ['vault_create_note', 'vault_edit_note', 'vault_append_note']) assert.ok(!CHAT_SYSTEM_MESSAGE_READ_ONLY.includes(name), name);
   assert.ok(CHAT_SYSTEM_MESSAGE_READ_ONLY.endsWith(`${MD} ${LINKS}`));
 });
 
@@ -750,6 +750,40 @@ function notesSetup() {
   };
   return { declined, bound, ...setup({ turnNotes }) };
 }
+/** The real write tools, bound to a conversation through the manager's events as `main.ts` wires them. */
+async function subAgentWrite(tool, args) {
+  const { VaultTools } = loadSource('core/vault-tools/service.ts');
+  const { fakeVault } = require('./helpers/fake-vault.cjs');
+  const vault = fakeVault({ notes: { 'Wiki/test/log.md': 'A\n' } });
+  const { logger } = recordingLogger();
+  const settings = { vaultWriteToolsEnabled: true, vaultToolsFolders: [], vaultWritableFolders: [] };
+  const vaultTools = new VaultTools({ port: vault, log: logger.forSource('vault-tools'), settings: () => settings, now: () => 0, yieldNow: async () => {} });
+  const { manager, sessions, runtime } = setup({ turnNotes: { bind: (...a) => vaultTools.reviews.bind(...a), take: () => null, putBack: () => {} } });
+  let written;
+  const t = thread('t1');
+  const turn = manager.sendMessage(t, 'go', () => {});
+  await flush();
+  const session = sessions[sessions.length - 1];
+  session.emitEvent({ type: 'tool-start', toolCallId: 'sub1', toolName: tool, arguments: args, agentId: 'child', at: 0 });
+  written = await vaultTools.tools().find((x) => x.name === tool).handler(args, { toolCallId: 'sub1' });
+  session.emit('session.idle');
+  await turn;
+  return { written, reviews: vaultTools.reviews.list('t1'), vault, runtime };
+}
+
+test('turn notes: a sub-agent\'s append joins the conversation\'s review (vault-append-note 3.1)', async () => {
+  const { written, reviews, vault } = await subAgentWrite('vault_append_note', { path: '[[Wiki/test/log]]', content: 'B' });
+  assert.equal(written.ok, true);
+  assert.deepEqual(reviews.map((r) => r.path), ['Wiki/test/log.md']);
+  assert.equal(vault.textOf('Wiki/test/log.md'), 'A\nB\n');
+});
+
+test('turn notes: a sub-agent\'s edit joins the conversation\'s review (vault-append-note 1.1)', async () => {
+  const { written, reviews } = await subAgentWrite('vault_edit_note', { path: 'Wiki/test/log.md', old_text: 'A', new_text: 'B' });
+  assert.equal(written.ok, true);
+  assert.deepEqual(reviews.map((r) => r.path), ['Wiki/test/log.md']);
+});
+
 const reverted = (path) => ({ path, how: 'reverted', kept: 0 });
 async function turnWith(manager, sessions, runtime, t, prompt, during = () => {}) {
   const turn = manager.sendMessage(t, prompt, () => {});
@@ -842,7 +876,7 @@ test('log: a created chat session logs one debug "Session created" line with its
   const { logger, entries } = recordingLogger();
   const runtime = { beginActivity: () => () => {}, createSession: async () => fakeSession() };
   const read = ['vault_read_note', 'vault_list_folder', 'vault_search_notes'].map((name) => ({ name, description: 'd', parameters: {}, access: 'read', handler: async () => ({ ok: true, text: '' }) }));
-  const write = ['vault_create_note', 'vault_edit_note'].map((name) => ({ name, description: 'd', parameters: {}, access: 'write', handler: async () => ({ ok: true, text: '' }) }));
+  const write = ['vault_create_note', 'vault_edit_note', 'vault_append_note'].map((name) => ({ name, description: 'd', parameters: {}, access: 'write', handler: async () => ({ ok: true, text: '' }) }));
   const state = { on: true };
   const manager = new ChatSessionManager(() => runtime, logger.forSource('chat-session'), {
     timers: fakeTimers(),
@@ -856,7 +890,7 @@ test('log: a created chat session logs one debug "Session created" line with its
   assert.equal(lines.length, 2);
   assert.equal(lines[0].level, 'debug');
   assert.match(lines[0].text, /read-write/);
-  assert.match(lines[0].text, /tools\W+5\b/);
+  assert.match(lines[0].text, /tools\W+6\b/);
   assert.ok(lines[0].text.includes(String(CHAT_SYSTEM_MESSAGE_READ_WRITE.length)), 'the length');
   assert.match(lines[1].text, /read-only/);
   assert.match(lines[1].text, /tools\W+3\b/);
@@ -1944,18 +1978,19 @@ test('note agents: a failing settle is logged at warn and the session opens with
 });
 
 test('note agents: "Agents can change notes" off removes the write tools from a note agent and the line names them', async () => {
-  const writer = noteAgent('writer', ['vault_read_note', 'vault_create_note', 'vault_edit_note', 'web_fetch']);
+  const { mapAgentTools } = loadSource('core/vault-tools/agent-tool-map.ts');
+  const writer = noteAgent('writer', mapAgentTools(['read', 'edit', 'web'], new Set(['web_fetch'])).tools);
   const { manager, runtime, entries } = setup({ agents: () => [explorerAgent, writer], tools: () => [readTool('vault_read_note'), readTool('vault_list_folder'), readTool('vault_search_notes')], agentBuiltinTools: BUILTINS, agentsSettled: async () => ({ invalid: 1 }) });
   await manager.getOrCreateSession(thread('off'));
   const [, passed] = runtime.created[0].agents;
-  assert.deepEqual(passed.tools, ['vault_read_note', 'web_fetch']);
+  assert.deepEqual(passed.tools, ['vault_read_note', 'vault_list_folder', 'web_fetch']);
   assert.deepEqual(runtime.created[0].agents[0].tools, explorerAgent.tools, 'the Notes Explorer keeps its read tools');
-  assert.equal(writer.tools.length, 4, 'the provider\'s definition is not changed');
+  assert.equal(writer.tools.length, 6, 'the provider\'s definition is not changed');
   const [line] = sessionLines(entries);
   assert.equal(line.level, 'debug');
   assert.match(line.text, /"agents":\["notes-explorer","writer"\]/);
   assert.match(line.text, /"invalidAgents":1/);
-  assert.match(line.text, /"agentToolsRemoved":\{"writer":\["vault_create_note","vault_edit_note"\]\}/);
+  assert.match(line.text, /"agentToolsRemoved":\{"writer":\["vault_create_note","vault_edit_note","vault_append_note"\]\}/);
 });
 
 test('note agents: with the write tools on nothing is removed and the line has no agentToolsRemoved', async () => {

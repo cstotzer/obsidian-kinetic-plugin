@@ -451,3 +451,83 @@ test('agent write: checkEdit and checkCreate refuse outside the write folders be
   assert.equal(create.reason, 'refused: agent write');
   assert.equal(vault.readCount, 0);
 });
+
+// ── Append (vault-append-note 2.3) ──
+
+const appendNotes = { 'VT/Plan.md': '## Goals\n## Risks\n', 'VT/Folder/Sub.md': 'x' };
+const appendSetup = (opts) => setup(appendNotes, opts);
+const lines = (t, level) => t.entries.filter((e) => e.level === level).map((e) => e.text);
+const check = (t, path, content = '- new') => P.checkAppend(t.ctx, { path, content });
+
+test('append: the checks give the note, the heading of the link and the text; nothing is read', () => {
+  const ctx = appendSetup();
+  assert.deepEqual(check(ctx, 'VT/Plan.md').check, { tool: 'vault_append_note', path: 'VT/Plan.md', content: '- new', heading: null });
+  const linked = check(ctx, '[[VT/Plan#Goals|the goals]]').check;
+  assert.deepEqual([linked.path, linked.heading, linked.link.written], ['VT/Plan.md', 'Goals', '[[VT/Plan#Goals]]']);
+  assert.equal(ctx.vault.freshReads, 0);
+});
+
+test('append: empty text, a wrong type and a too long text are refused, the log naming no heading', () => {
+  const ctx = appendSetup();
+  const empty = check(ctx, '[[VT/Plan#Budget]]', '');
+  refused(empty, /content is empty, so there is nothing to append/);
+  assert.equal(empty.reason, 'nothing to append');
+  assert.equal(check(ctx, '[[VT/Plan#Budget]]', 5).reason, 'invalid arguments');
+  refused(check(ctx, '[[VT/Plan#Budget]]', 'x'.repeat(200_001)), /content has 200,001 characters; at most 200,000/);
+  assert.equal(check(ctx, '[[]]').reason, 'invalid arguments');
+  assert.equal(lines(ctx, 'warn')[0], 'Write refused (nothing to append): vault_append_note [[VT/Plan#…]]');
+  assert.ok(!ctx.entries.some((e) => e.text.includes('Budget')), 'no heading in any line');
+});
+
+test('append: a link to nothing and a missing path are "note missing", naming the link and no .md; append never creates', () => {
+  const ctx = appendSetup();
+  const link = check(ctx, '[[VT/New log#Budget]]');
+  assert.equal(link.reason, 'note missing');
+  assert.equal(link.feedback, `${PREFIX}no note found for [[VT/New log#Budget]]. An append never creates a note: use vault_create_note for a new note, or vault_search_notes to find it.`);
+  const path = check(ctx, 'VT/Nope.md');
+  assert.equal(path.reason, 'note missing');
+  refused(path, /no note found for \[\[VT\/Nope\]\]\. An append never creates/);
+  assert.ok(!path.feedback.includes('.md'));
+  assert.ok(!ctx.entries.some((e) => e.text.includes('Budget')));
+});
+
+test('append: a folder is refused; a block link is refused after the scope checks', () => {
+  const dir = setup({ 'Dir.md/x.md': 'x' });
+  assert.equal(check(dir, 'Dir.md').reason, 'is a folder');
+  const ctx = appendSetup();
+  const block = check(ctx, '[[VT/Plan#^abc123]]');
+  assert.equal(block.reason, 'block link');
+  refused(block, /cannot be appended to; give a heading link or the note's link/);
+  assert.deepEqual(lines(ctx, 'warn').at(-1), 'Write refused (block link): vault_append_note VT/Plan.md');
+  const outside = appendSetup({ folders: ['Projects'] });
+  assert.equal(check(outside, '[[VT/Plan#^abc123]]').reason, 'refused: allowed', 'a refused folder is never hinted at');
+});
+
+test('append: note changes off is the handler\'s; the read scope then the write scope refuse, with the ask for a folder', () => {
+  const outside = appendSetup({ folders: ['Projects'], writable: ['Projects/x'] });
+  const read = check(outside, '[[VT/Plan#Goals]]');
+  assert.equal(read.reason, 'refused: allowed');
+  assert.match(read.feedback, /ask (the user )?where/i);
+  const raw = appendSetup({ writable: ['VT/Folder'] });
+  const write = check(raw, '[[VT/Plan#Goals]]');
+  assert.equal(write.reason, 'refused: writable');
+  refused(write, /\[\[VT\/Plan\]\]/);
+  assert.equal(lines(raw, 'warn').at(-1), 'Path refused (writable): vault_append_note [[VT/Plan]] → VT/Plan.md');
+  assert.ok(!raw.entries.some((e) => e.text.includes('Goals')));
+});
+
+test('append: the refusals of the write step: a missing heading lists the headings, none says so, too large, vanished', () => {
+  const ctx = appendSetup();
+  const link = { written: '[[VT/Plan#Budget]]' };
+  const headings = [{ level: 2, text: 'Goals' }, { level: 2, text: 'Risks' }];
+  const missing = P.appendRefusal(ctx.ctx, 'VT/Plan.md', link, { type: 'heading not found', headings });
+  assert.equal(missing.reason, 'refused: heading not found');
+  assert.equal(missing.forModel, `${PREFIX}\`[[VT/Plan#Budget]]\` is not a heading in [[VT/Plan]] as it is now, so nothing was written. Its headings: ## Goals, ## Risks.`);
+  assert.match(P.appendRefusal(ctx.ctx, 'VT/Plan.md', link, { type: 'heading not found', headings: [] }).forModel, /so nothing was written\. It has no headings\.$/);
+  const many = Array.from({ length: 60 }, (_, i) => ({ level: 1, text: `H${i}` }));
+  assert.match(P.appendRefusal(ctx.ctx, 'VT/Plan.md', link, { type: 'heading not found', headings: many }).forModel, / and 10 more\.$/);
+  assert.equal(P.appendRefusal(ctx.ctx, 'VT/Plan.md', link, { type: 'too-large' }).reason, 'refused: too large');
+  assert.equal(P.appendRefusal(ctx.ctx, 'VT/Plan.md', undefined, { type: 'missing' }).reason, 'refused: note missing');
+  assert.ok(!ctx.entries.some((e) => /Budget|Goals|Risks/.test(e.text)), 'no heading in the log');
+  assert.equal(lines(ctx, 'warn')[0], 'Write refused (heading not found): vault_append_note VT/Plan.md');
+});

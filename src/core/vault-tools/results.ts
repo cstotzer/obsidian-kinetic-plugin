@@ -61,10 +61,16 @@ export function linkOtherRule(rule: ScopeRule, written: string): ToolFailure {
 
 /** The heading of a link is not in the note; lists its headings, at most 50 (note-link-tools, Decision 5). */
 export function headingNotFound(path: string, written: string, headings: readonly { text: string; level: number }[]): ToolFailure {
+  const list = headings.length === 0 ? `${headingList(headings)}.` : headingList(headings);
+  return { ok: false, forModel: `Heading not found in ${noteLink(path)}: ${written}. ${list}`, reason: 'heading not found' };
+}
+
+/** A note's headings for a message, without a closing full stop: at most 50, "and N more" (read and append). */
+export function headingList(headings: readonly { text: string; level: number }[]): string {
+  if (headings.length === 0) return 'It has no headings';
   const shown = headings.slice(0, HEADINGS_MAX).map((h) => `${'#'.repeat(h.level)} ${h.text}`);
   const more = headings.length - shown.length;
-  const list = headings.length === 0 ? 'It has no headings.' : `Its headings: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
-  return { ok: false, forModel: `Heading not found in ${noteLink(path)}: ${written}. ${list}`, reason: 'heading not found' };
+  return `Its headings: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
 }
 
 /** A block link (`#^id`) is not read (note-link-tools, Decision 5); `name` is `[[Plan]]`. */
