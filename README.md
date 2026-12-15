@@ -91,7 +91,7 @@ Kinetic 0.1.0 continues Copilot Agents 1.5.0-dev.9, developed in [cstotzer/obsid
 3. Run `npm install`.
 4. Run `npm run build` to build the plugin and copy it into the vault, or `npm run dev` to watch for changes.
 
-See [AGENTS.md](AGENTS.md) for the commands and rules, and [docs/ui-checks.md](docs/ui-checks.md) for checks in Obsidian. How the code is built: [docs/architecture.md](docs/architecture.md).
+See [AGENTS.md](AGENTS.md) for the commands and rules, and [docs/ui-checks.md](docs/ui-checks.md) for checks in Obsidian. How the code is built: [docs/architecture.md](docs/architecture.md), with the details per area in [docs/architecture/](docs/architecture/).
 
 ## Credits
 
