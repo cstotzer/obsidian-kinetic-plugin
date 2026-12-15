@@ -16,7 +16,7 @@ import { detailLabel, endingClass, shortReason } from '../../../core/chat/transc
 import { foldedCalls, type FoldedItem } from '../../../core/chat/transcript/fold';
 import { isSkillLoad } from '../../../core/chat/transcript/skill-row';
 import { isWrappedLink } from '../../../core/chat/transcript/summary';
-import { CREATE_NOTE } from '../../../core/vault-tools/plan';
+import { CREATE_NOTE, MOVE_NOTE } from '../../../core/vault-tools/plan';
 import type { RenderContext } from '../context';
 import type { EntryView } from '../keyed-list';
 import { formatDuration, formatTime } from '../format';
@@ -213,7 +213,7 @@ export class ToolView implements EntryView<ToolItem> {
       const missing = this.missingNote(item);
       if (missing) link = missing.inScope ? { kind: 'missing', target: missing.path, in: slot } : { kind: 'plain', in: slot };
       // A create's link refused before any card: its note part as text, not `[[…]]` (Decision 11).
-      else if (item.name === CREATE_NOTE && item.mainArg && item.mainArgIsPath && isWrappedLink(item.mainArg)) {
+      else if ((item.name === CREATE_NOTE || item.name === MOVE_NOTE) && item.mainArg && item.mainArgIsPath && isWrappedLink(item.mainArg)) {
         link = { kind: 'plain', in: slot, text: notePartOfLink(item.mainArg) };
       }
     }

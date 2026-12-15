@@ -991,3 +991,12 @@ test('skill row: expanding shows no arguments or output, only why it failed; ver
   rows(failed)[0].click();
   assert.equal(failed.find('kinetic-transcript-body').textContent, 'ERRORwhy not');
 });
+
+test('tool row: a move by full link shows the note part as text, no [[ ]], once the old place is gone (vault-move-note 4.1)', () => {
+  const { ctx } = context({ notes: fakeNotes(['Projects/Plan.md']) });
+  const container = new FakeElement();
+  new TranscriptView(container, ctx).render([tool('n', { name: 'vault_move_note', title: undefined, summary: '[[Inbox/Plan]]', mainArg: '[[Inbox/Plan]]', mainArgIsPath: true })]);
+  const row = rows(container)[0];
+  assert.ok(!row.textContent.includes('[['), row.textContent);
+  assert.ok(row.textContent.includes('Plan'), row.textContent);
+});

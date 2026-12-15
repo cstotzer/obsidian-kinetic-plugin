@@ -104,9 +104,10 @@ export function reviewHostFor(reviews: Pick<ReviewSet, ReviewCalls>, deps: Revie
       } else {
         const count = group.notes.length;
         const trash = group.notes.some((n) => n.created) ? ' Notes this reply created go to the trash.' : '';
+        const back = group.notes.some((n) => n.movedFrom) ? ' Notes this reply moved go back.' : '';
         const confirmed = await deps.confirm({
           title: "Decline this reply's changes?",
-          message: `Reverts the agent's changes from this reply in ${count === 1 ? '1 note' : `${count} notes`}. Your own edits stay.${trash}`,
+          message: `Reverts the agent's changes from this reply in ${count === 1 ? '1 note' : `${count} notes`}. Your own edits stay.${trash}${back}`,
           confirmText: 'Decline reply',
         });
         if (!confirmed) return;
@@ -125,9 +126,10 @@ export function reviewHostFor(reviews: Pick<ReviewSet, ReviewCalls>, deps: Revie
         if (choice === 'cancel') return;
         overwrite = choice === 'overwrite';
       } else {
+        const back = reviews.groups(id).some((g) => g.notes.some((n) => n.movedFrom)) ? ' Notes the agent moved go back.' : '';
         const confirmed = await deps.confirm({
           title: 'Decline all agent changes?',
-          message: `Reverts the agent's changes in ${rows.length === 1 ? '1 note' : `${rows.length} notes`}. Your own edits stay. Notes the agent created go to the trash.`,
+          message: `Reverts the agent's changes in ${rows.length === 1 ? '1 note' : `${rows.length} notes`}. Your own edits stay. Notes the agent created go to the trash.${back}`,
           confirmText: 'Decline all',
         });
         if (!confirmed) return;

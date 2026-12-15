@@ -438,3 +438,45 @@ test('replyLabel takes the first non-empty line, collapses whitespace, cuts at 4
   const yesterday = new Date(2026, 11, 11, 14, 32).getTime();
   assert.equal(replyLabel('Hi', yesterday, now), `Hi · ${new Date(yesterday).toLocaleDateString()} ${new Date(yesterday).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`);
 });
+
+// ── vault-move-note 4.1: a move in the rows and the dialogs (design.md D12) ──
+
+function moveWorld() {
+  const t = setup({ notes: { 'Projects/Plan.md': FINAL, 'VT/Other.md': FINAL } });
+  const move = (from, to, { turn = 't1' } = {}) => {
+    const call = `mv${from}`;
+    t.reviews.bind(call, 'c1', turn);
+    t.reviews.renamed(from, to);
+    t.reviews.add({ kind: 'move', id: call, tool: 'vault_move_note', from, to, at: 50 });
+  };
+  return { ...t, move };
+}
+
+test('a moved note\'s row says where it was moved from, in muted text, without .md; a created or unmoved note has none', () => {
+  const t = moveWorld();
+  t.move('Inbox/Plan.md', 'Projects/Plan.md');
+  t.write('VT/Other.md');
+  const byLabel = (label) => t.rows().find((r) => r.find('kinetic-changed-notes-label').textContent === label);
+  const [plan, other] = [byLabel('Plan'), byLabel('Other')];
+  assert.equal(plan.find('kinetic-changed-notes-moved').textContent, 'moved from Inbox/Plan');
+  assert.equal(other.find('kinetic-changed-notes-moved'), null);
+});
+
+test('the dialogs of a reply and of all say that moved notes go back, only when a note was moved', async () => {
+  const moved = moveWorld();
+  moved.move('Inbox/Plan.md', 'Projects/Plan.md');
+  await moved.host.declineReply('c1', 't1');
+  assert.equal(moved.confirms[0].message, "Reverts the agent's changes from this reply in 1 note. Your own edits stay. Notes this reply moved go back.");
+
+  const all = moveWorld();
+  all.move('Inbox/Plan.md', 'Projects/Plan.md');
+  all.write('VT/Other.md');
+  all.view.el.find('kinetic-changed-notes-footer').children[1].click();
+  await settle();
+  assert.equal(all.confirms[0].message, "Reverts the agent's changes in 2 notes. Your own edits stay. Notes the agent created go to the trash. Notes the agent moved go back.");
+
+  const plain = moveWorld();
+  plain.write('VT/Other.md');
+  await plain.host.declineReply('c1', 't1');
+  assert.ok(!plain.confirms[0].message.includes('moved go back'));
+});
