@@ -32,6 +32,7 @@ The permission policy (ADR 0021, ADR 0041) decides what the agent's tools may do
 
 - Dataview, Tasks and similar blocks, and Mermaid diagrams, show as code in the chat. They work as before in notes.
 - Plugins that decorate external links (site icons, previews) do not do so in the chat.
+- Formulas in the chat are drawn by the guard, not by Obsidian's processor. A plugin that acts on formulas, or on the link `\href` makes in one, does not see those in the chat.
 - Accepted limit: a plugin can still act on the chat's plain words, or watch the page after the render. That is the behaviour of a plugin the user installed, and this rule does not cover it.
 - A later surface that renders agent text uses the guard, or plain text.
 - The guard depends on the order in which Obsidian calls post processors. It checks on every render that it ran, and the dev-vault probe is repeated after an Obsidian update.
