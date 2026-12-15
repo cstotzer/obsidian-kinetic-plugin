@@ -375,7 +375,8 @@ export class ObsidianVault implements VaultPort {
         if (link === before[i]) return true;
         const linkpath = linkPathOf(link);
         const opened = linkpath === null || linkpath === '' ? null : metadataCache.getFirstLinkpathDest(linkpath, snap.file.path);
-        return opened === snap.targets[i];
+        // Obsidian rewrites only links that opened a file: a changed link that opened none is someone's edit.
+        return opened !== null && opened === snap.targets[i];
       });
       if (!sound) {
         unclear++;
@@ -398,6 +399,8 @@ export class ObsidianVault implements VaultPort {
       broken.set(reference.source, [...(broken.get(reference.source) ?? []), reference]);
     }
     if (broken.size === 0) return { state: 'intact', notes: sources.length };
+    // A reference the cache could not name cannot be looked up in its note.
+    if ([...broken.values()].some((refs) => refs.some((r) => r.original === ''))) return { state: 'unknown' };
     const notes = broken.size;
     const read = [...broken].slice(0, BROKEN_READ_MAX);
     let updated = 0;
@@ -409,7 +412,7 @@ export class ObsidianVault implements VaultPort {
       } catch {
         return { state: 'unknown' };
       }
-      const still = refs.filter((r) => r.original !== '').some((r) => text.includes(r.original));
+      const still = refs.some((r) => text.includes(r.original));
       if (still) kept++;
       else updated++;
     }

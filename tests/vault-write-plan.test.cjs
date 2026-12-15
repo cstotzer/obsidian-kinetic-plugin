@@ -766,3 +766,14 @@ test('move: every refusal logs a warn line with the tool and the places, never a
   move(t, '[[Missing#Heading]]', 'X.md');
   assert.deepEqual(lines(t, 'warn'), ['Write refused (link with heading): vault_move_note Inbox/Plan.md → [[Roadmap#…]]', 'Write refused (note missing): vault_move_note [[Missing#…]]']);
 });
+
+test('move: a folder as the new place outside the read or write scope is refused for the scope, not said to be there (vault-move-note 6.2)', () => {
+  const t = moveSetup({ folders: ['Inbox', 'Projects'], writable: ['Inbox'] });
+  const out = move(t, '[[Inbox/Plan]]', 'Archive');
+  assert.equal(out.reason, 'refused: allowed');
+  assert.ok(!/is a folder/.test(out.feedback), out.feedback);
+  assert.match(out.feedback, /ask/i);
+  assert.equal(move(t, '[[Inbox/Plan]]', 'Projects/').reason, 'refused: writable');
+  assert.equal(move(t, '[[Inbox/Plan]]', 'Inbox').reason, 'is a folder');
+  assert.equal(move(moveSetup(), '[[Inbox/Plan]]', 'Kinetic/').reason, 'refused: kinetic folder');
+});

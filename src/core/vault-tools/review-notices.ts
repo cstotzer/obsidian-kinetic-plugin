@@ -125,12 +125,14 @@ export function declineReplyNoticeParts(outcomes: readonly DeclineOutcome[]): No
   const overwritten: string[] = [];
   const movedBack: string[] = [];
   const notMoved: string[] = [];
+  const moveFailed: string[] = [];
   let stayed = 0;
   for (const o of outcomes) {
     if (o.type === 'declined') {
       if (!movesOnly(o)) declined++;
       if (o.moves?.back) movedBack.push(o.moves.back.to);
-      if (o.moves?.taken !== undefined || o.moves?.failed) notMoved.push(o.path);
+      if (o.moves?.taken !== undefined) notMoved.push(o.path);
+      if (o.moves?.failed) moveFailed.push(o.path);
       if (o.moves?.since || o.moves?.later) stayed++;
       keptLater += o.keptLater;
       if (o.how === 'trashed') trashed.push(o.path);
@@ -151,6 +153,7 @@ export function declineReplyNoticeParts(outcomes: readonly DeclineOutcome[]): No
     const one = notMoved.length === 1;
     sentences.push([...noteList(notMoved), one ? ' was' : ' were', ' not moved back: ', one ? 'its old place is taken' : 'their old places are taken', '; see Changed notes.']);
   }
+  if (moveFailed.length > 0) sentences.push([...noteList(moveFailed), ' could not be moved back. See the log.']);
   if (stayed > 0) sentences.push([`${notes(stayed)} ${stayed === 1 ? 'was' : 'were'} moved again since, so ${stayed === 1 ? 'it stays' : 'they stay'} where ${stayed === 1 ? 'it is' : 'they are'}.`]);
   if (left > 0) sentences.push([`${notes(left)} ${left === 1 ? 'was' : 'were'} not declined; see Changed notes.`]);
   if (sentences.length === 0) return ['No agent changes to decline.'];

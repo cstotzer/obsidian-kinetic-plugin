@@ -126,3 +126,8 @@ test('a reply\'s and the all notice say the moves, notes as links', () => {
   assert.match(all, /1 note was not moved back; see Changed notes\./);
   assert.match(all, /1 note was moved again since, so it stays where it is\./);
 });
+
+test('a reply\'s notice does not say a place is taken when the move back failed (vault-move-note 6.4)', () => {
+  const reply = declineReplyNoticeParts([declined('B.md', { reverted: 0, moves: { ...noMoves, failed: true } })]);
+  assert.equal(text(reply), 'B.md could not be moved back. See the log.');
+});

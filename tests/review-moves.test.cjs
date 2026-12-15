@@ -462,3 +462,49 @@ test('Decline of a moved note: the rewrite of its own relative links follows ins
   // Hub's stored texts held the links to the new place; the move back rewrote them to the old one.
   assert.deepEqual(partsOf(reviews), [[OLD, OLD_DONE, 1]]);
 });
+
+// ── VERIFY-1 (vault-move-note 6.3) ──
+
+/** Lets the steps up to the held move run. */
+const ticks = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+test('Decline while the move back still waits for Obsidian\'s dialog joins the running one: no "moved again since"', async () => {
+  const { reviews, move, vault, declined, lines } = setup();
+  move('Inbox/Plan.md', 'Projects/Plan.md');
+  let release;
+  vault.holdMove = new Promise((resolve) => (release = resolve));
+  const first = reviews.decline('c1', 'Projects/Plan.md', 'button', { turn: 't1' });
+  await ticks();
+  assert.deepEqual(vault.moves, [['Projects/Plan.md', 'Inbox/Plan.md']], 'the note is back, the dialog is open');
+  const second = reviews.decline('c1', 'Inbox/Plan.md', 'button', { turn: 't1' });
+  const other = reviews.decline('c1', 'Inbox/Plan.md', 'command');
+  release();
+  assert.equal(await second, await first);
+  assert.equal(await other, null, 'a different decline runs after it and finds nothing left');
+  assert.equal(declined.length, 1);
+  assert.equal(reviews.openCount, 0);
+  assert.ok(!lines().some((l) => l.includes('moved again since')));
+});
+
+test('a later reply\'s move accepted while the move back waits stays accepted, and a move that joins is kept', async () => {
+  const { reviews, move, vault } = setup({ notes: { 'Archive/Plan.md': FINAL } });
+  move('Inbox/Plan.md', 'Projects/Plan.md', { turn: 't1' });
+  move('Projects/Plan.md', 'Archive/Plan.md', { turn: 't2' });
+  let release;
+  vault.holdMove = new Promise((resolve) => (release = resolve));
+  const running = reviews.decline('c1', 'Archive/Plan.md', 'button', { turn: 't2' });
+  await ticks();
+  reviews.accept('c1', 'Projects/Plan.md', 'button', 't1');
+  move('Projects/Plan.md', 'Work/Plan.md', { turn: 't3' });
+  release();
+  await running;
+  assert.deepEqual(reviews.groups('c1').map((g) => [g.turn, g.notes.map((n) => [n.path, n.movedFrom])]), [['t3', [['Work/Plan.md', 'Projects/Plan.md']]]]);
+});
+
+test('a note gone when it should move back: the outcome says failed, not that the old place is taken', async () => {
+  const { reviews, move, vault } = setup();
+  move('Inbox/Plan.md', 'Projects/Plan.md');
+  vault.moveNote = async () => ({ type: 'missing' });
+  const outcome = await reviews.decline('c1', 'Projects/Plan.md', 'button');
+  assert.deepEqual([outcome.moves.failed, outcome.moves.taken], [true, undefined]);
+});

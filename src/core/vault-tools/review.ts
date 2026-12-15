@@ -139,6 +139,11 @@ const key = (conversationId: string, path: string): string => `${conversationId}
 
 const noteCount = (n: number): string => (n === 1 ? '1 note' : `${n} notes`);
 
+/** Removes `value` under every key it has: a note renamed during its decline adds the new one. */
+function forget<T>(map: Map<string, T>, value: T): void {
+  for (const [k, v] of map) if (v === value) map.delete(k);
+}
+
 const sumChanges = (parts: readonly ReviewPart[]): number => parts.reduce((sum, p) => sum + p.changes, 0);
 
 /** The changes of text parts and moves; a move counts as one. */
@@ -305,9 +310,7 @@ export class ReviewSet {
         const step = before.then(apply, apply);
         const settled = step.then(() => undefined, () => undefined);
         this.tails.set(noteKey, settled);
-        void settled.finally(() => {
-          if (this.tails.get(noteKey) === settled) this.tails.delete(noteKey);
-        });
+        void settled.finally(() => forget(this.tails, settled));
       }
       for (const entry of this.unbound.values()) {
         if (entry.kind === 'text' && entry.path === note.path) {
@@ -524,6 +527,7 @@ export class ReviewSet {
       this.reviews.delete(key(review.conversationId, review.path));
       const path = newPath + review.path.slice(oldPath.length);
       this.options.log.debug(`Review moved: ${review.path} -> ${path}`);
+      this.followDeclines(key(review.conversationId, review.path), key(review.conversationId, path));
       review.path = path;
       const clash = this.reviews.get(key(review.conversationId, path));
       if (clash) {
@@ -536,6 +540,15 @@ export class ReviewSet {
       }
     }
     for (const id of new Set([...moved.map((r) => r.conversationId), ...touched])) this.events.emit('changed', id);
+  }
+
+  /** A note renamed while its decline runs (a move back waiting for Obsidian's dialog): a decline at the new place still joins or follows it. */
+  private followDeclines(oldKey: string, newKey: string): void {
+    const tail = this.tails.get(oldKey);
+    if (tail && !this.tails.has(newKey)) this.tails.set(newKey, tail);
+    for (const [k, started] of [...this.running]) {
+      if (k.startsWith(`${oldKey}\u0000`)) this.running.set(newKey + k.slice(oldKey.length), started);
+    }
   }
 
   /** The vault deleted a note or a folder: the open reviews at or under it close without a notice. */
@@ -684,8 +697,8 @@ export class ReviewSet {
     const started = { ran, outcome };
     this.running.set(declineKey, started);
     void ran.finally(() => {
-      this.running.delete(declineKey);
-      if (this.tails.get(noteKey) === ran) this.tails.delete(noteKey);
+      forget(this.running, started);
+      forget(this.tails, ran);
     });
     return started;
   }
@@ -745,10 +758,14 @@ export class ReviewSet {
     const { port } = this.options;
     const path = review.path;
     const plan = planMoveBack(review.moves, declined, path);
+    const planned = new Set(review.moves.map((m) => m.toolCallId));
     const result: MovesOutcome = { since: plan.keptSince, later: plan.keptLater > 0, failed: false };
     const settle = (): void => {
       // The declined moves close, the later ones start where the note now is (a move left without a change is gone).
-      review.moves = plan.remaining;
+      // Read again: while Obsidian's dialog was open, a move may have been accepted or have joined.
+      const left = new Map(plan.remaining.map((m) => [m.toolCallId, m]));
+      review.moves = review.moves.flatMap((m) => (planned.has(m.toolCallId) ? left.get(m.toolCallId) ?? [] : [m]));
+      if (this.reviews.get(key(review.conversationId, review.path)) !== review) return;
       if (review.parts.length === 0 && review.moves.length === 0) this.close(review);
       else this.changed(review.conversationId);
     };
@@ -767,7 +784,13 @@ export class ReviewSet {
           onMoved: () => this.renamed(path, target),
           reviewed: () => this.reviewedPaths(),
         });
-        if (moved.type !== 'moved') {
+        if (moved.type === 'missing') {
+          log.warn(`Move back refused by ${trigger} (note missing): ${path} → ${target}`);
+          result.failed = true;
+          this.changed(review.conversationId);
+          return result;
+        }
+        if (moved.type === 'exists') {
           log.warn(`Move back refused by ${trigger} (place taken): ${path} → ${target}`);
           result.taken = target;
           this.changed(review.conversationId);

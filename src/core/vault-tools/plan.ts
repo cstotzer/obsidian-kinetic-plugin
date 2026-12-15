@@ -425,7 +425,16 @@ export function checkMove(ctx: VaultToolContext, rawArgs: unknown): CheckResult<
   if (stat?.type !== 'note') return refuse(ctx, tool, from, 'note missing', `no note found for ${noteLink(from)}. Use vault_search_notes to find it`);
 
   const placed = placeMovedNote(ctx.port, from, args.new_path);
-  if (!placed.ok) return refuse(ctx, tool, `${from} → ${placed.logName}`, placed.reason, placed.message);
+  if (!placed.ok) {
+    if (placed.kind === 'folder') {
+      // The scope first: a folder the agent may not see or change is not said to be there.
+      const inside = checkScoped(ctx, scope, tool, placed.raw, 'note');
+      if (!inside.ok) return fromToolFailure(askBeforeElsewhere(inside.result));
+      const writableInside = checkWritableScoped(ctx, scope, tool, inside.path);
+      if (!writableInside.ok) return fromToolFailure(writableInside.result);
+    }
+    return refuse(ctx, tool, `${from} → ${placed.logName}`, placed.reason, placed.message);
+  }
   ctx.log.debug(`Placed moved note: ${tool} ${from} → ${placed.raw} (${placed.placement})`);
   const scopedTo = checkScoped(ctx, scope, tool, placed.raw, 'note');
   if (!scopedTo.ok) return fromToolFailure(askBeforeElsewhere(scopedTo.result));

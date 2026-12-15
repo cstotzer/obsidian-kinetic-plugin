@@ -429,3 +429,16 @@ test('moveNote: the port\'s moves run one after another, and a failing one does 
   await Promise.all([first, second]);
   assert.deepEqual(order, ['first moved', 'second moved']);
 });
+
+test('moveNote rewritten: a changed link that opened no file is someone\'s edit, not Obsidian\'s (vault-move-note 6.1)', async () => {
+  const t = moveApp({ notes: { 'VT/A.md': 'see [[Plan]] and [[Nowhere]]\n' } });
+  t.stub.afterRename = () => t.texts.set('VT/A.md', 'see [[Roadmap]] and [[Nothing]]\n');
+  const out = await new ObsidianVault(t.app).moveNote('VT/Plan.md', 'VT/Roadmap.md', { onMoved: () => {}, reviewed: () => ['VT/A.md'] });
+  assert.deepEqual([out.rewritten, out.unclear], [[], 1]);
+});
+
+test('moveNote links: unknown when the cache cannot name a linking note\'s references (vault-move-note 6.4)', async () => {
+  const t = moveApp(refs());
+  t.app.metadataCache.getFileCache = () => null;
+  assert.deepEqual((await new ObsidianVault(t.app).moveNote('VT/Plan.md', 'VT/Roadmap.md', noop)).links, { state: 'unknown' });
+});

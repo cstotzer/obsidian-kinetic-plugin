@@ -290,7 +290,9 @@ export type MovedNoteArg =
   /** `raw`: the path to check against the scope; `logName`: the link's note part, for a log line. */
   | { ok: true; raw: string; placement: MovedNotePlacement; logName?: string; droppedDisplay?: string }
   /** `message`: the clause for the model; `reason`: the log's and the row's short reason; `logName`: what the warn line names. */
-  | { ok: false; kind: 'invalid' | 'heading' | 'name' | 'folder'; reason: string; message: string; logName: string };
+  | { ok: false; kind: 'invalid' | 'heading' | 'name'; reason: string; message: string; logName: string }
+  /** `raw`: the note's path inside that folder, to check against the scope before the refusal says the folder is there. */
+  | { ok: false; kind: 'folder'; reason: string; message: string; logName: string; raw: string };
 
 /**
  * Where `new_path` puts the note now at `from`: a wrapped link with a folder is taken from the vault root, one
@@ -310,7 +312,7 @@ export function placeMovedNote(port: VaultPort, from: string, raw: unknown): Mov
     const folder = text.replace(/\/+$/, '');
     if (text.endsWith('/') || port.stat(port.normalize(text))?.type === 'folder') {
       return {
-        ok: false, kind: 'folder', reason: 'is a folder', logName: text,
+        ok: false, kind: 'folder', reason: 'is a folder', logName: text, raw: `${folder === '' ? '' : `${folder}/`}${noteName}.md`,
         message: `\`${folder}\` is a folder; to move the note there, give [[${folder}/${noteName}]]`,
       };
     }
