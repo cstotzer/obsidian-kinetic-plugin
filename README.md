@@ -42,6 +42,8 @@ Kinetic will come to the community plugin directory later.
 - MCP servers set up in the CLI, including the CLI's built-in GitHub server, may contact other services. Every MCP tool asks first, unless you allowed it for this session.
 - The agent can also fetch web pages. Each fetch asks first, unless you allowed that site for this session.
 - The plugin itself makes no network request and sends no telemetry.
+- The chat loads nothing from outside your vault by itself. A reply, the command results, your own messages and a diff show an image from a web address as a link that names its host (hover shows the full address); the browser opens it only when you click. Images, audio and video from your vault and `data:` images still show. Notes embedded in a reply show as a link to the note. HTML in a reply shows as text, except a few formatting tags such as `<br>` and `<sub>`.
+- Code in the chat is shown, never run. Code blocks of other plugins, Dataview and Tasks queries, `query` and `base` blocks, and Mermaid diagrams show as code (they work as before in your notes). Other plugins are not given the chat's external links, so a plugin that adds a site icon or a preview to links does not do so in the chat.
 
 ### Account
 
