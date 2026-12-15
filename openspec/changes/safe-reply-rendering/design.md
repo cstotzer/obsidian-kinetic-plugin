@@ -15,6 +15,8 @@ Read on 2026-12-15 in Obsidian 1.15.1's `app.js` and `lib/pele.min.js`, not run.
 | A plugin's code block processor looks for `code.language-<name>` in the rendered element | No `code` element there, no call |
 | The sanitizer allows `iframe` and unknown schemes; it forbids the `style` element, not the attribute | HTML must not reach it |
 | `![[x]]` and `![](x)` without a scheme become `span.internal-embed`; other images become `img`, and YouTube and tweet addresses an `iframe` afterwards | Without an `img` there is no player |
+| Its math processor draws every `.math:not(.is-loaded)` with the same call as the public `renderMath`, and adds `is-loaded`. MathJax's `\href` makes an `a`; Obsidian lets `http`, `https` and `file` addresses through | Processors that run later are given that link (seen live by VERIFY-1), so formulas are taken out too (D4) and look the same when the guard draws them (D7) |
+| `finishRenderMath` writes MathJax's styles 100 ms after its last call | Not waited for (D7) |
 | Mermaid is drawn by Obsidian's own library. Its image nodes accept `http` and `https` unless images are turned off, and Obsidian does not turn them off | A diagram can load a remote image: pick 2a's condition is not met |
 
 ## Goals / Non-Goals
@@ -55,8 +57,8 @@ New `src/ui/chat/safe-render.ts`, the only module that imports `MarkdownRenderer
 
 1. **Mask** (core): the text gets no image and no HTML syntax (D2).
 2. **Render**: the target element goes into a `WeakSet`, then `MarkdownRenderer.render` runs.
-3. **First post processor**: for a target in the set only, it settles former images and embeds, takes external links and code out, and unmasks math (D3 to D5). For every other element in Obsidian it returns at once, so notes are untouched.
-4. **After the render**: check (D6), unmask the text, put the links and the code back.
+3. **First post processor**: for a target in the set only, it settles former images and embeds, and takes external links, code and formulas out (D3 to D5). For every other element in Obsidian it returns at once, so notes are untouched.
+4. **After the render**: check (D6), unmask the text, put the links and the code back, and draw the formulas in their places (D7).
 
 *Why not the brief's default of cutting code out of the text:* a text scanner must agree with Obsidian's parser about what is code, for fences in lists and quotes, indented code and inline code. Where they differ, code would run. Here Obsidian's parser has already decided, and the first processor takes what it calls `code`.
 
@@ -68,6 +70,8 @@ New `src/core/chat/safe-markdown.ts`, pure. `maskMarkdown(text)` replaces single
 - every `<`, except: a formatting tag of the spec's list written exactly `<name>`, `<name/>` or `</name>` (a closing tag only when an allowed opening tag of that name is open); `<!--` that has a `-->`; an autolink `<http…>`, `<https…>` or `<mailto:…>` without spaces or brackets;
 - in `](<…>)`, the brackets and the spaces, so that a vault path with spaces still parses as an address;
 - the `data:` of `data:image/`, because the sanitizer drops such an address from a link.
+
+The `!` of an escaped `\![` and the `<` of an escaped `\<` get a mark each of their own (built by VERIFY-1, task 5.6). In prose the backslash before them goes, as in Obsidian; in code and formulas it stays. So an escaped `![` shows as a `!` and an ordinary link, not as an image.
 
 **The property that makes it safe, tested over generated input:** the masked text holds no `![`, and no `<` that does not start one of the allowed forms. It holds without knowing what is code, so a wrong guess cannot exist. Code shows correctly because the characters are put back afterwards. The same masking runs on whole text, finished blocks and the streaming open block, so a half-written image is never an image.
 
@@ -84,19 +88,23 @@ After masking, an image is a link right after the image mark. The first post pro
 | A wikilink target that does not exist | A link, unresolved as today |
 | `http`, `https` | `a.external-link` "alt (host)" or "Image (host)"; the full address as tooltip; `rel="noopener nofollow"`. Taken out at once like every external link (D4) |
 | `data:image/…` | `img` |
-| Anything else (`file:`, `//host`, `\\host`, unknown schemes) | The text as written; the alt text alone where Obsidian's sanitizer already dropped the address (`javascript:`) |
+| Anything else (`file:`, `//host`, `\\host`, `\host`, unknown schemes) | The text as written; the alt text alone where Obsidian's sanitizer already dropped the address (`javascript:`) |
+
+An address is judged as written and again after percent-decoding, and one backslash at its start is enough (Markdown reads `\\server` as `\server`). So `%2F%2Fhost`, `http%3A//host` and `\server` are text, not vault paths (built by VERIFY-1, task 5.2).
 
 The host comes from `new URL(address).host`, so a user name before `@` does not count and an international name shows in its encoded form. The alt text is cut at 80 characters, so the host stays in view. An image inside a link stays text in Obsidian's parse, which reads no link inside a link (read in the code; task 1.2 (c) confirms it with the mark in place); that text becomes the alt text, or "Image (host)".
 
-Text stays masked while the other post processors run, and any `![` or `<` in it that came from an entity (`&#33;[`) is masked too. So a plugin that renders a piece of the chat's text again finds no image or HTML syntax in it. Math is unmasked before Obsidian's math processor needs it.
+Text stays masked while the other post processors run, and any `![` or `<` in it that came from an entity (`&#33;[`) is masked too. So a plugin that renders a piece of the chat's text again finds no image or HTML syntax in it. Formulas are not in the text at that moment (D4).
 
-### D4. Code and external links come back after all processors (Proposed; brief question 3, gate P finding 1)
+### D4. Code, external links and formulas come back after all processors (Proposed; brief question 3, gate P finding 1, VERIFY-1 C1)
 
 The first post processor takes each `pre` and each inline `code` out and leaves an empty `span.kinetic-code-slot`. When `MarkdownRenderer.render` has resolved, the original elements go back, unmasked. Fenced code is highlighted with Obsidian's public `loadPrism()` and gets a copy button with Obsidian's class `copy-code-button`, since Obsidian's own button is added by a processor that no longer sees the code. If Prism fails to load, the code shows without colours.
 
-The same processor takes every external link out, after D3 has settled the former images, and leaves an empty `span.kinetic-link-slot`. External is every `a` that is not a note link, a tag or a place in the same text (`#…`): ordinary links, bare addresses Obsidian made into links, and links made from remote images. The whole element goes, with its text and any inline code in it, since the text can hold the address too. The links go back with the code, unmasked.
+The same processor takes every external link out, after D3 has settled the former images, and leaves an empty `span.kinetic-link-slot`. External is every `a` that is not a note link, a tag or a place in the same text (`#…`): ordinary links, bare addresses Obsidian made into links, links made from remote images, and a note link whose address is outside (`[[https://host/x]]`; built by VERIFY-1, task 5.1). The whole element goes, with its text and any inline code in it, since the text can hold the address too. The links go back with the code, unmasked.
 
-*Why:* a plugin that fetches something per link (a site icon, a link preview) would contact a host the model chose, and the host name itself can carry text from the notes. The check in D6 would come too late for that request.
+Last it takes every `.math` element out and leaves an empty `span.kinetic-math-slot`, inline, as a block, in a callout, in a table and in the text of a note link alike. Obsidian's math processor then finds no formula, and no other plugin sees one or a link made by its `\href`. The guard draws it after all processors (D7). A formula in the text of an external link is already out with that link; it is not drawn and shows as its source (accepted at gate P, round 2).
+
+*Why:* a plugin that fetches something per link (a site icon, a link preview) would contact a host the model chose, and the host name itself can carry text from the notes. The check in D6 would come too late for that request. Formulas get no filter for `\href` instead: that would be a block list, which ADR 0051 point 6 excludes.
 
 ### D5. Mermaid, `query` and `base` are code (Accepted, Christoph, 2026-12-15)
 
@@ -105,11 +113,20 @@ Pick 2a gives the rule; the code read gives the answer (table above). Checking t
 ### D6. Check after the render, and failing closed (Proposed; brief question 4)
 
 - **Check:** before the links and the code go back, every element below the target with `src`, `srcset`, `poster`, `data`, an SVG `href` or a `url(` in `style` must point into the vault (`Platform.resourcePathPrefix`), to a `data:image/` address or into the document (`#…`). Anything else is removed and logged. It is a second line: it cannot undo a request.
+- **Formulas:** they are drawn after this check, so each drawn formula gets the same check before it goes into the chat. What it removes counts in the same warning, still once per message. Links in a formula stay: a link is not loaded.
 - **Fail closed:** if masking or the first processor throws, or the target is still in the `WeakSet` after the render (the processor did not run), the target is emptied and the port rejects. The callers then show plain text, as they do today. After a render in which the processor did not run, the guard rejects every later render before it starts, until the plugin reloads.
 
-### D7. Math and callouts stay (Proposed; brief question 5)
+### D7. The guard draws formulas; callouts stay (Proposed; brief question 5, VERIFY-1 C1)
 
-Both are drawn by Obsidian as today. Task 1.2 checks that math loads nothing (`\href`, `\style`, `\unicode`, `\require`). If it does, stop and report.
+Callouts are drawn by Obsidian as today. Formulas are drawn by the guard after the render, with Obsidian's public `loadMathJax`, `renderMath(source, display)` and `finishRenderMath`. These are what Obsidian's own processor uses, so a formula looks as before:
+
+- The source is the element's text, unmasked (a backslash stays). `display` is true when the element has the class `math-block`.
+- The outer element and its classes stay; the drawn formula becomes its content, and it gets `is-loaded`, as Obsidian does. It then replaces its slot.
+- **Loading:** `renderMath` works only after `loadMathJax` has resolved, so the guard waits for it, and only when a formula was taken out. A text without one does not load MathJax.
+- **Failure:** a formula that `renderMath` cannot draw shows its source, and so does every formula when `loadMathJax` fails. The rest of the text renders; this is not a failure of the guard (D6), since the source is plain text.
+- **Styles:** `finishRenderMath` is called once per render, after the last formula, and not waited for. Obsidian delays it by 100 ms on purpose, and a streaming reply renders every 100 ms, so waiting would hold back each step. A rejection of its promise is caught.
+
+Task 1.2 (e) confirmed that drawing a formula loads nothing (`\href`, `\style`, `\unicode`, `\require`). If `renderMath` does not give the look of today, stop and report.
 
 ### D8. Port signature (Proposed)
 
@@ -159,18 +176,20 @@ Source `chat-session`. Never an address, a host, alt text or any of the text. Th
 | Copy and Insert use only the reply's own text | `src/core/chat/transcript/reply-text.ts` | `tests/message-view.test.cjs:396`, `:408`, `:424` |
 | A command's result shows as a block… | `src/ui/chat/renderers/command-block.ts:29` | `tests/message-view.test.cjs:469`, `:494` |
 | A diff in tool output | `src/ui/chat/renderers/blocks.ts:324` | `tests/transcript-view.test.cjs:124` |
-| New: nothing loads; images as links; code; HTML; plain text; log | none | tasks 2.1 to 3.5, each with tests; live in 4.2 and 4.3 |
+| New: nothing loads; images as links; code; HTML; plain text; log | none on `main` | tasks 2.1 to 3.5 and group 5, each with tests; live in 4.2 and 4.3 |
+| New: no external link from a formula reaches another plugin | `src/ui/chat/safe-render.ts` (`unmaskMath`) leaves formulas to Obsidian's processor; replaced by 6.1 | task 6.1; live in 4.2 and 6.3 |
 
 ## Risks / Trade-offs
 
 - **Obsidian changes the order or the timing of post processors** → every render checks that the guard ran, and plain text follows if not (D6). AGENTS.md gets the re-check after an Obsidian update; PR 33 (the `obsidian` types, 1.16.0) is open today.
 - **Obsidian's parser treats the private-use marks unexpectedly** (as part of a link, or in an address) → task 1.2 checks them before any code is built on them. If they do not survive, stop and report: the brief's placeholder scanner is the alternative and needs an UPDATE.
 - **Another plugin's processor also registers a very low order** → it could run first and see the code and the links. Accepted: the order is chosen by the plugin's author, not by the model's text.
-- **Accepted limit: other plugins still see the chat's plain words**, and one that watches the page after the render sees the finished message, links included. What it then does, a request included, is the behaviour of a plugin the user installed, as everywhere else in Obsidian. The guard gives their post processors no code, external link, remote image or HTML; D6 removes remote content they add, but cannot undo a request.
-- **Plugins that decorate external links do not do so in the chat**, and a formula inside the text of an external link shows as its source, since Obsidian's math processor does not see it either. Both follow from D4.
+- **Accepted limit: other plugins still see the chat's plain words**, and one that watches the page after the render sees the finished message, links included. What it then does, a request included, is the behaviour of a plugin the user installed, as everywhere else in Obsidian. The guard gives their post processors no code, external link, formula, remote image or HTML; D6 removes remote content they add, but cannot undo a request.
+- **Plugins that decorate external links do not do so in the chat**, plugins that act on formulas do not see those in the chat, and a formula inside the text of an external link shows as its source, since it goes out with the link and is not drawn. All follow from D4.
+- **Accepted limit: an address in angle brackets inside an HTML block disappears.** In a raw block such as `<details>`, `<https://example.com>` is not shown, because Obsidian's sanitizer drops it as an unknown tag. Read in the code at gate P, not seen live, and not a regression: masking leaves such a text as written, so Obsidian gets the same input as on `main`. Nothing loads, and Copy has the address. Masking the bracket instead would break such addresses in ordinary text.
 - **A browser may look up the host names of links in advance.** From general knowledge Chromium does so only for pages served over `http`, and Obsidian's are not. Not checked here: the local server cannot see it. Ordinary links in replies have the same property today.
 - **Less to see:** no Mermaid, Dataview or note content in replies. Accepted with picks 2a and 3a.
-- **Cost while streaming:** masking is one pass over the open block, at most every 100 ms.
+- **Cost while streaming:** masking is one pass over the open block, at most every 100 ms. A formula in the open block is drawn again with it, as today.
 
 ## Migration Plan
 

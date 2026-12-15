@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Nothing in the chat loads from outside the vault by itself
-Showing Markdown in the chat (replies, command blocks, the user's message, diffs) SHALL NOT request anything from outside the vault, while it streams, once complete or reopened. Images, audio and video found in the vault, and `data:` images, SHALL show. Every other address SHALL load nothing, including `file:` addresses, network shares and addresses that start with `//`. Other plugins SHALL NOT be given the chat's external links, ordinary or made from remote images, while a text is rendered.
+Showing Markdown in the chat (replies, command blocks, the user's message, diffs) SHALL NOT request anything from outside the vault, while it streams, once complete or reopened. Images, audio and video found in the vault, and `data:` images, SHALL show. Every other address SHALL load nothing, also `file:`, `//` and network share addresses. Other plugins SHALL NOT be given the chat's external links, ordinary, made from remote images or inside a formula, while a text is rendered.
 
 #### Scenario: A remote image in a reply
 - **WHEN** a reply contains `![chart](https://example.com/c.png?q=text)`
@@ -42,6 +42,12 @@ Showing Markdown in the chat (replies, command blocks, the user's message, diffs
 - **WHEN** a reply contains `[report](https://example.com/r)` and `![chart](https://cdn.example.com/c.png)`
 - **THEN** the plugin is given neither link and no icon is requested
 - **AND** both show as links that open in the browser on a click
+
+#### Scenario: A link inside a formula
+- **GIVEN** a plugin loads a site icon for each external link it is given when Markdown is rendered
+- **WHEN** a reply contains the formula `$\href{https://example.com/r}{x}$`
+- **THEN** the plugin is given no link and no icon is requested
+- **AND** the formula shows
 
 #### Scenario: A reopened conversation
 - **GIVEN** a conversation saved by an earlier version holds a reply with a remote image
@@ -103,7 +109,7 @@ Fenced, indented and inline code in the chat SHALL show as code, whatever its la
 - **THEN** the plugin's handler runs as before
 
 ### Requirement: HTML in the chat shows as text
-HTML in the chat SHALL show as the text that was written, except formatting tags without attributes (`br`, `hr`, `b`, `strong`, `i`, `em`, `u`, `s`, `del`, `ins`, `mark`, `small`, `sub`, `sup`, `kbd`, `q`, `code`, `pre`, `details`, `summary`), which SHALL format, and closed comments, which SHALL stay hidden.
+HTML in the chat SHALL show as the text that was written, except formatting tags without attributes (`br`, `hr`, `b`, `strong`, `i`, `em`, `u`, `s`, `del`, `ins`, `mark`, `small`, `sub`, `sup`, `kbd`, `q`, `code`, `pre`, `details`, `summary`), which SHALL format, and closed comments, which SHALL stay hidden. An address in angle brackets inside an HTML block such as `<details>` MAY be missing from what is shown.
 
 #### Scenario: A formatting tag
 - **WHEN** a reply contains `H<sub>2</sub>O` and a table cell with `one<br>two`
