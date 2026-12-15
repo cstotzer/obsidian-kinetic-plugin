@@ -1018,3 +1018,31 @@ test('append: every refusal has one warn line with the tool, path and reason, an
   ]);
   assert.doesNotMatch(t.logText(), /hidden words|Secret heading/);
 });
+
+// ── note-name-check 2.3, 2.4 ─────────────────────────────────────────────────
+
+test('create: a bracketed link with display text says it was dropped; other creates say nothing', async () => {
+  const t = setup();
+  const result = await create(t, { path: '[[Plan2|v2]]', content: 'abc' });
+  assert.equal(result.text, 'Created [[Plan2]] (3 characters). The display text `v2` was dropped.');
+  assert.equal(t.vault.textOf('Plan2.md'), 'abc');
+  const plain = await create(t, { path: '[[Plain]]', content: 'abc' }, 'c2');
+  assert.equal(plain.text, 'Created [[Plain]] (3 characters).');
+});
+
+test('create: a refused name writes nothing, shows "refused: invalid name" and journals nothing', async () => {
+  const t = setup();
+  const result = await create(t, { path: 'Scratch/Plan: v2?.md', content: 'hello' });
+  assert.equal(result.reason, 'refused: invalid name');
+  assert.equal(result.refused, true);
+  assert.equal(t.vault.writes.length, 0);
+  assert.equal(t.tools.journal.size, 0);
+});
+
+test('create: a write that throws is still a failure, logged at error', async () => {
+  const t = setup();
+  t.vault.failWrite = new Error('disk full');
+  const result = await create(t, { path: 'VT/Fine.md', content: 'x' });
+  assert.equal(result.reason, 'write failed');
+  assert.match(t.logText(), /error Writing VT\/Fine\.md failed/);
+});

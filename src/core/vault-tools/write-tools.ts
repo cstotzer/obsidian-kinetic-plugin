@@ -159,7 +159,7 @@ async function createNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal:
   if (off) return off;
   const checked = checkCreate(ctx, args);
   if (!checked.ok) return failureOf(checked);
-  const { path, content, placement } = checked.check;
+  const { path, content, placement, droppedDisplay } = checked.check;
 
   return queue.run(path, async (): Promise<WriteToolResult> => {
     let outcome: 'created' | 'exists';
@@ -174,7 +174,8 @@ async function createNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal:
     const applied = { path, before: null, after: content };
     journal.record({ id: call.toolCallId, tool, ...applied });
     ctx.log.info(`Write applied: ${tool} ${path} (new, ${fmt(content.length)} characters, placed by ${placement})`);
-    return { ok: true, text: `Created ${noteLink(path)} (${fmt(content.length)} characters).`, applied };
+    const dropped = droppedDisplay === undefined ? '' : ` The display text \`${droppedDisplay}\` was dropped.`;
+    return { ok: true, text: `Created ${noteLink(path)} (${fmt(content.length)} characters).${dropped}`, applied };
   });
 }
 

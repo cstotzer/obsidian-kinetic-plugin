@@ -323,7 +323,7 @@ test('create by link: a link that names a file that is not a note is refused by 
 test('create by link: a heading or block part is refused with the warn line, no note text or heading in any line', async () => {
   const { ctx, entries, logText } = createSetup();
   const result = await P.checkCreate(ctx, { path: '[[Ideas#Secret goals]]', content: 'secret text' });
-  refused(result, /a new note's link takes no heading or block; give \[\[Ideas\]\] and write the heading into the content\.$/);
+  refused(result, /a new note's link takes no heading or block; give \[\[Ideas\]\] and write the heading into the content\. `#` cannot be part of a note name; if it was meant as part of the name, give \[\[Ideas Secret goals\]\]\.$/);
   assert.equal(result.reason, 'link with heading');
   assert.match(logText(), /Write refused \(link with heading\): vault_create_note \[\[Ideas#…\]\]/);
   const display = await P.checkCreate(ctx, { path: '[[Ideas|Display name]]', content: 'secret text' });
@@ -530,4 +530,140 @@ test('append: the refusals of the write step: a missing heading lists the headin
   assert.equal(P.appendRefusal(ctx.ctx, 'VT/Plan.md', undefined, { type: 'missing' }).reason, 'refused: note missing');
   assert.ok(!ctx.entries.some((e) => /Budget|Goals|Risks/.test(e.text)), 'no heading in the log');
   assert.equal(lines(ctx, 'warn')[0], 'Write refused (heading not found): vault_append_note VT/Plan.md');
+});
+
+// ── Baseline before note-name-check (1.2): what a create keeps ───────────────
+
+test('create: a path with a backslash is a path with a folder', () => {
+  const { ctx } = setup();
+  assert.equal(P.checkCreate(ctx, { path: 'VT\\New.md', content: 'x' }).check.path, 'VT/New.md');
+});
+
+test('create: the scope refusals keep their text', () => {
+  const { ctx } = setup(undefined, { folders: ['Projects'] });
+  assert.equal(
+    P.checkCreate(ctx, { path: 'VT/A.md', content: 'x' }).feedback,
+    `${PREFIX}[[VT/A]] is outside the folders the user allows: \`Projects\`. Do not create or change another note instead; tell the user and ask where it should go.`,
+  );
+  assert.equal(
+    P.checkCreate(ctx, { path: '.obsidian/A.md', content: 'x' }).reason,
+    'refused: config',
+  );
+});
+
+// ── Name check of a create (note-name-check 2.1, 2.2; spec scenarios) ────────
+
+const START = /^Not a user decision: the plugin refused this call because /;
+
+function refusedName(result, pattern) {
+  refused(result, pattern);
+  assert.match(result.feedback, START);
+  assert.equal(result.reason, 'invalid name');
+}
+
+test('name: refused characters are named once each and a link is suggested; the suggestion is accepted', () => {
+  const { ctx, vault } = setup();
+  const result = P.checkCreate(ctx, { path: '[[Projects/Plan: v2?]]', content: 'x' });
+  refusedName(result, /because the note name `Plan: v2\?` holds `:` and `\?`, which a note name cannot contain\. Use \[\[Projects\/Plan v2\]\] instead\.$/);
+  assert.equal(vault.writes.length, 0);
+  assert.equal(P.checkCreate(ctx, { path: '[[Projects/Plan v2]]', content: 'x' }).check.path, 'Projects/Plan v2.md');
+});
+
+test('name: a link-breaking character in a path', () => {
+  const { ctx } = setup();
+  refusedName(P.checkCreate(ctx, { path: 'Notes/Topic [draft]^1.md', content: 'x' }), /holds `\[`, `\]` and `\^`.*Use \[\[Notes\/Topic draft 1\]\] instead\.$/);
+});
+
+test('name: a new folder with a refused name', () => {
+  const { ctx } = setup();
+  refusedName(P.checkCreate(ctx, { path: 'Q1:Q2/Plan.md', content: 'x' }), /because the folder `Q1:Q2` holds `:`, which a folder name cannot contain\. Use \[\[Q1 Q2\/Plan\]\] instead\.$/);
+});
+
+test('name: an existing folder is not checked', () => {
+  const { ctx } = setup({ 'Ideas [old]/Other.md': 'x' });
+  assert.equal(P.checkCreate(ctx, { path: 'Ideas [old]/Plan.md', content: 'x' }).ok, true);
+});
+
+test('name: a leading dot, a trailing dot and a trailing space', () => {
+  const { ctx } = setup();
+  refusedName(P.checkCreate(ctx, { path: '[[Projects/.secret]]', content: 'x' }), /`\.secret` starts with a dot\. Use \[\[Projects\/secret\]\] instead/);
+  refusedName(P.checkCreate(ctx, { path: '[[Projects/Plan.]]', content: 'x' }), /`Plan\.` ends with a dot\. Use \[\[Projects\/Plan\]\] instead/);
+  refusedName(P.checkCreate(ctx, { path: 'Drafts /Plan.md', content: 'x' }), /the folder `Drafts ` ends with a space\. Use \[\[Drafts\/Plan\]\] instead/);
+});
+
+test('name: a Windows reserved name has no suggestion', () => {
+  const { ctx } = setup();
+  for (const path of ['[[Devices/con]]', '[[Devices/LPT1.backup]]']) {
+    const result = P.checkCreate(ctx, { path, content: 'x' });
+    refusedName(result, /is a name Windows reserves\.$/);
+    assert.ok(!result.feedback.includes('Use '), result.feedback);
+  }
+});
+
+test('name: a name over 255 bytes gives the limit and no suggestion', () => {
+  const { ctx } = setup();
+  const result = P.checkCreate(ctx, { path: `Projects/${'x'.repeat(253)}.md`, content: 'x' });
+  refusedName(result, /the note name is longer than 255 bytes; use a shorter name\.$/);
+});
+
+test('name: a scope refusal and an existing note come before the name check', () => {
+  const scoped = setup(undefined, { folders: ['Projects'] });
+  assert.equal(P.checkCreate(scoped.ctx, { path: 'Other/a?.md', content: 'x' }).reason, 'refused: allowed');
+  const existing = setup({ 'Code/C#.md': 'x' });
+  assert.equal(P.checkCreate(existing.ctx, { path: 'Code/C#.md', content: 'x' }).reason, 'note exists');
+});
+
+test('name: a create under a dot folder, which the vault does not index, is refused for the dot', () => {
+  const { ctx } = setup();
+  refusedName(P.checkCreate(ctx, { path: '.hidden/Plan.md', content: 'x' }), /the folder `\.hidden` starts with a dot/);
+});
+
+test('name: bare link text with a bar is the whole name', () => {
+  const { ctx } = setup();
+  refusedName(P.checkCreate(ctx, { path: 'Plan2|v2', content: 'x' }), /`Plan2\|v2` holds `\|`.*Use \[\[Plan2 v2\]\] instead/);
+});
+
+test('name: an empty heading is refused for the hash, unless the link names a note', () => {
+  const { ctx } = setup();
+  refusedName(P.checkCreate(ctx, { path: '[[C#]]', content: 'x' }), /the note name `C#` holds `#`, which a note name cannot contain\. Use \[\[C\]\] instead\.$/);
+  const named = setup({ 'Projects/C.md': 'x' });
+  const result = P.checkCreate(named.ctx, { path: '[[C#]]', content: 'x' });
+  assert.equal(result.reason, 'link names a note');
+  assert.match(result.feedback, /\[\[C\]\] already names \[\[Projects\/C\]\]\. Use vault_edit_note/);
+  assert.ok(!result.feedback.includes('holds'), result.feedback);
+});
+
+test('name: a heading link also says `#` cannot be in a name, and offers the link without it', () => {
+  const { ctx } = setup();
+  const result = P.checkCreate(ctx, { path: '[[C# notes]]', content: 'x' });
+  assert.equal(result.reason, 'link with heading');
+  assert.match(result.feedback, /takes no heading or block;.*`#` cannot be part of a note name; if it was meant as part of the name, give \[\[C notes\]\]\.$/);
+  const bare = setup();
+  refusedName(P.checkCreate(bare.ctx, { path: 'C# notes', content: 'x' }), /holds `#`.*Use \[\[C notes\]\] instead/);
+});
+
+test('name: a backslash in a bracketed link is refused, in a path it is a separator', () => {
+  const { ctx } = setup();
+  refusedName(P.checkCreate(ctx, { path: '[[A\\B]]', content: 'x' }), /holds `\\`.*Use \[\[A B\]\] instead/);
+  assert.equal(P.checkCreate(ctx, { path: 'A\\B.md', content: 'x' }).check.path, 'A/B.md');
+});
+
+test('name: a backslash in bare link text is refused, not turned into a folder (VERIFY-1)', () => {
+  const { ctx, entries } = setup();
+  refusedName(P.checkCreate(ctx, { path: 'Projects\\Plan', content: 'x' }), /the note name `Projects\\Plan` holds `\\`.*Use \[\[Projects Plan\]\] instead/);
+  assert.deepEqual(entries.filter((e) => e.level === 'warn' || e.level === 'error').map((e) => [e.level, e.text]), [['warn', 'Write refused (invalid name): vault_create_note [[Projects\\Plan]]']]);
+});
+
+test('name: the refusal logs one warn line, no error and no note text', () => {
+  const { ctx, entries, logText } = setup();
+  P.checkCreate(ctx, { path: '[[Projects/Plan: v2?]]', content: 'secret text' });
+  assert.deepEqual(entries.filter((e) => e.level === 'warn').map((e) => [e.source, e.text]), [['vault-tools', 'Write refused (invalid name): vault_create_note Projects/Plan: v2?.md']]);
+  assert.equal(entries.filter((e) => e.level === 'error').length, 0);
+  assert.ok(!logText().includes('secret'), logText());
+});
+
+test('name: a refusal in placement logs the link, once, at warn', () => {
+  const { ctx, entries } = setup();
+  P.checkCreate(ctx, { path: '[[C#]]', content: 'secret text' });
+  assert.deepEqual(entries.filter((e) => e.level === 'warn' || e.level === 'error').map((e) => [e.level, e.text]), [['warn', 'Write refused (invalid name): vault_create_note [[C]]']]);
 });

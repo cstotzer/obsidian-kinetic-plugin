@@ -6,6 +6,7 @@
 import { noteLink } from '../notes/note-identity';
 import type { VaultPort } from '../ports/vault';
 import { agentSuffix, checkScoped, failed, type VaultToolContext } from './context';
+import { nameRefusal, suggestLink } from './note-name';
 import { invalidArguments, linkNotFound, linkOtherRule, linkOutsideScope, scopeRefused, type ToolFailure } from './results';
 import { agentReadRefusal, checkPath, listedFolders, type ScopeContext, type ScopeRule } from './scope';
 
@@ -23,11 +24,17 @@ export type ParsedNoteArg =
 
 const WRAPPED = /^!?\[\[([\s\S]*)\]\]$/;
 
-/** Splits link text: the first `|` ends the target (a `\` before it, from a table, is dropped), the first `#` splits path and subpath. */
-function parseLink(text: string): ParsedNoteArg {
+/** Splits link text at the first `|`: the target (a `\` before the bar, from a table, is dropped) and the display text. */
+function splitDisplay(text: string): { target: string; display: string } {
   const bar = text.indexOf('|');
-  let target = bar === -1 ? text : text.slice(0, bar);
-  if (bar !== -1 && target.endsWith('\\')) target = target.slice(0, -1);
+  if (bar === -1) return { target: text, display: '' };
+  const target = text.slice(0, bar);
+  return { target: target.endsWith('\\') ? target.slice(0, -1) : target, display: text.slice(bar + 1).trim() };
+}
+
+/** Splits link text: the first `|` ends the target, the first `#` splits path and subpath. */
+function parseLink(text: string): ParsedNoteArg {
+  const { target } = splitDisplay(text);
   const hash = target.indexOf('#');
   const linkpath = (hash === -1 ? target : target.slice(0, hash)).trim();
   if (linkpath === '') return { kind: 'invalid' };
@@ -165,38 +172,64 @@ export type NewNotePlacement = 'path' | 'link folder' | 'new-note location';
 
 export type NewNoteArg =
   /** `raw`: the path to check against the scope (`.md` added for a link); `logName`: the link's note part, for a log line. */
-  | { ok: true; raw: unknown; placement: NewNotePlacement; logName?: string }
+  | { ok: true; raw: unknown; placement: NewNotePlacement; logName?: string; droppedDisplay?: string }
   /**
    * `message`: the clause for the model; `reason`: the log's short reason; `logName`: what the warn line names;
    * `rule`: for a link that names a note the scope refuses, the rule that refuses it.
    */
-  | { ok: false; kind: 'invalid' | 'heading' | 'names a note'; reason: string; message: string; logName: string; rule?: ScopeRule }
+  | { ok: false; kind: 'invalid' | 'heading' | 'names a note' | 'name'; reason: string; message: string; logName: string; rule?: ScopeRule }
   /** `newNoteFolder()` threw: a failure of the plugin, not a refusal. */
   | { ok: false; kind: 'folder failed'; error: unknown };
 
+/** The segments of a link's note part, with no leading `/`. */
+const linkSegments = (linkpath: string): string[] => linkpath.replace(/^\/+/, '').split('/');
+
+/** The heading refusal's addition: `#` is not a name character, and the link without it (`#` of the name, not a heading). */
+function hashAdvice(port: VaultPort, linkpath: string, heading: string): string {
+  const segments = linkSegments(linkpath);
+  segments[segments.length - 1] += `#${heading}`;
+  const link = suggestLink(segments, (folder) => port.stat(folder)?.type === 'folder');
+  return `. \`#\` cannot be part of a note name${link === null ? '' : `; if it was meant as part of the name, give ${link}`}`;
+}
+
 /**
  * Where a create argument puts the note: its path before the scope check, or why it cannot be placed. A
- * wrapped `[[…]]`, or text no location rule refuses and not ending in `.md`, is a link. The link is
+ * wrapped `[[…]]` is a link; other text no location rule refuses and not ending in `.md` is the note's
+ * link path taken whole (a `|` or `#` stays in the name, which the name check refuses). The link is
  * resolved as Obsidian would; one that already names a file is refused. A link with a `/` is created at
  * that path from the root, one without in the folder for new notes. No log line, no scope check of the final path.
  */
 export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown): NewNoteArg {
   if (typeof raw !== 'string' || raw.trim() === '') return { ok: true, raw, placement: 'path' };
-  const parsed = parseNoteArg(raw, (text) => {
+  const text = raw.trim();
+  const wrapped = WRAPPED.exec(text);
+  let parsed: ParsedNoteArg;
+  if (wrapped) parsed = parseLink(wrapped[1]);
+  else {
     const checked = checkPath(text, 'note', scope);
-    return !checked.ok && LOCATION_RULES.includes(checked.rule);
-  });
+    if (/\.md$/i.test(text) || (!checked.ok && LOCATION_RULES.includes(checked.rule))) return { ok: true, raw, placement: 'path' };
+    parsed = { kind: 'link', linkpath: text, subpath: null, written: `[[${text}]]` };
+  }
   if (parsed.kind === 'path') return { ok: true, raw, placement: 'path' };
   if (parsed.kind === 'invalid') {
-    return { ok: false, kind: 'invalid', reason: 'invalid arguments', message: 'the arguments are invalid: a link needs a note name, e.g. `[[Plan]]`', logName: raw.trim() };
+    return { ok: false, kind: 'invalid', reason: 'invalid arguments', message: 'the arguments are invalid: a link needs a note name, e.g. `[[Plan]]`', logName: text };
   }
   const name = logName(parsed.linkpath, parsed.subpath);
   if (parsed.subpath) {
+    const advice = parsed.subpath.type === 'heading' ? hashAdvice(port, parsed.linkpath, parsed.subpath.text) : '';
     return {
       ok: false, kind: 'heading', reason: 'link with heading', logName: name,
-      message: `a new note's link takes no heading or block; give [[${parsed.linkpath}]] and write the heading into the content`,
+      message: `a new note's link takes no heading or block; give [[${parsed.linkpath}]] and write the heading into the content${advice}`,
     };
   }
+  const badName = (segments: readonly string[]): NewNoteArg => ({
+    ok: false, kind: 'name', reason: 'invalid name', logName: name,
+    // A folder of the link is taken as there only without a `\`, so the refusal always has a name to give.
+    message: nameRefusal(segments, (folder) => !folder.includes('\\') && port.stat(folder)?.type === 'folder') as string,
+  });
+  const link = wrapped ? splitDisplay(wrapped[1]) : { target: '', display: '' };
+  // In a link, wrapped or bare, `\` is not a folder separator, and placing it would turn it into one.
+  if ((wrapped ? link.target : parsed.linkpath).includes('\\')) return badName(linkSegments(parsed.linkpath));
   const written = `[[${parsed.linkpath}]]`;
   const resolved = port.resolveLink(parsed.linkpath.replace(/^\/+/, ''));
   if (resolved) {
@@ -212,11 +245,17 @@ export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown)
     else message = `${written} names a file the vault tools may not reach`;
     return { ok: false, kind: 'names a note', reason: 'link names a note', message, logName: shown, ...(checked.ok ? {} : { rule: checked.rule }) };
   }
-  const text = parsed.linkpath;
+  // `[[C#]]`: the `#` is not dropped silently. After resolving, so `[[C]]` naming a note is said first.
+  if (link.target.includes('#')) {
+    const segments = linkSegments(parsed.linkpath);
+    segments[segments.length - 1] += '#';
+    return badName(segments);
+  }
+  const { linkpath } = parsed;
   let candidate: string;
   let placement: NewNotePlacement;
-  if (text.includes('/')) {
-    candidate = text.replace(/^\/+/, '');
+  if (linkpath.includes('/')) {
+    candidate = linkpath.replace(/^\/+/, '');
     placement = 'link folder';
   } else {
     let folder: string;
@@ -225,10 +264,12 @@ export function placeNewNote(port: VaultPort, scope: ScopeContext, raw: unknown)
     } catch (error) {
       return { ok: false, kind: 'folder failed', error };
     }
-    candidate = folder === '' ? text : `${folder}/${text}`;
+    candidate = folder === '' ? linkpath : `${folder}/${linkpath}`;
     placement = 'new-note location';
   }
-  return { ok: true, raw: /\.md$/i.test(candidate) ? candidate : `${candidate}.md`, placement, logName: name };
+  const placed: NewNoteArg = { ok: true, raw: /\.md$/i.test(candidate) ? candidate : `${candidate}.md`, placement, logName: name };
+  if (link.display !== '') placed.droppedDisplay = link.display;
+  return placed;
 }
 
 /** The clause for a result when a link fits more than one note inside the scope; empty otherwise. */

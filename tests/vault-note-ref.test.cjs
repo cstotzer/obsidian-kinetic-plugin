@@ -244,7 +244,8 @@ test('placeNewNote: a heading or block part is refused, before anything is place
     assert.equal(r.ok, false);
     assert.equal(r.kind, 'heading');
     assert.equal(r.reason, 'link with heading');
-    assert.match(r.message, /^a new note's link takes no heading or block; give \[\[Ideas\]\] and write the heading into the content$/);
+    const advice = raw === '[[Ideas#Goals]]' ? '. `#` cannot be part of a note name; if it was meant as part of the name, give [[Ideas Goals]]' : '';
+    assert.equal(r.message, `a new note's link takes no heading or block; give [[Ideas]] and write the heading into the content${advice}`);
     assert.equal(r.logName, '[[Ideas#…]]');
   }
 });
@@ -290,4 +291,41 @@ test('placeNewNote: a throwing newNoteFolder is a failure, not a refusal', () =>
   assert.equal(r.ok, false);
   assert.equal(r.kind, 'folder failed');
   assert.equal(r.error.message, 'boom');
+});
+
+// ── Baseline before note-name-check (1.2): what a create keeps ───────────────
+
+test('placeNewNote: display text in a bracketed link creates the note without it', () => {
+  assert.equal(place('[[Plan|v2]]', { notes: {} }).raw, 'Plan.md');
+});
+
+// ── note-name-check 2.2 ──────────────────────────────────────────────────────
+
+test('placeNewNote: bare text reaches resolveLink whole', () => {
+  for (const raw of ['Plan|v2', 'C# notes']) {
+    const vault = fakeVault({ notes: {} });
+    const seen = [];
+    const real = vault.resolveLink;
+    vault.resolveLink = (linkpath) => { seen.push(linkpath); return real(linkpath); };
+    const t = vaultToolContext({ vault });
+    const placed = placeNewNote(vault, scopeOf(t.ctx), raw);
+    assert.deepEqual(seen, [raw], raw);
+    assert.equal(placed.raw, `${raw}.md`);
+  }
+});
+
+test('placeNewNote: a bracketed link carries the dropped display text', () => {
+  assert.equal(place('[[Plan|v2]]', { notes: {} }).droppedDisplay, 'v2');
+  assert.equal(place('[[Plan]]', { notes: {} }).droppedDisplay, undefined);
+  assert.equal(place('[[Plan|]]', { notes: {} }).droppedDisplay, undefined);
+});
+
+test('resolve: reading `Plan|v2` still reads Plan', () => {
+  assert.equal(setup().resolve('Plan|v2').path, 'Projects/Plan.md');
+});
+
+test('placeNewNote: a backslash in a link folder is refused even when a folder has that name', () => {
+  const r = place('[[A\\B/Note]]', { notes: {}, folders: ['A\\B'] });
+  assert.equal(r.kind, 'name');
+  assert.match(r.message, /^the folder `A\\B` holds `\\`, which a folder name cannot contain\. Use \[\[A B\/Note\]\] instead$/);
 });
