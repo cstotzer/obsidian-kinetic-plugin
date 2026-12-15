@@ -184,8 +184,8 @@ Declining a move SHALL first take back the declined text changes, then move the 
 - **WHEN** the user declines the review
 - **THEN** the note is in the trash, and nothing is at `Inbox/Ideas.md`
 
-### Requirement: A move back overwrites nothing and keeps the user's own move
-When the old place is taken, a declined move SHALL NOT be taken back: the note SHALL stay, a notice SHALL say so, and the move SHALL stay open. When the user moved the note since, it SHALL stay where the user put it, a notice SHALL say so, and the move SHALL close; a folder the user renamed SHALL NOT count as such a move. Declined text changes SHALL be taken back in either case. "Overwrite my edits" SHALL change none of this.
+### Requirement: A move back overwrites nothing and keeps a move made since
+When the old place is taken, a declined move SHALL NOT be taken back: the note SHALL stay, a notice SHALL say so, and the move SHALL stay open. When the note was moved again since, by the user or in another conversation, it SHALL stay there, a notice SHALL say that it was moved again, not by whom, and the move SHALL close; a folder the user renamed SHALL NOT count as such a move. Declined text changes SHALL be taken back in either case. "Overwrite my edits" SHALL change none of this.
 
 #### Scenario: The old place is taken
 - **GIVEN** the agent edited `Inbox/Plan.md` and moved it to `Projects/Plan.md`, and the user then created a new `Inbox/Plan.md`
@@ -196,12 +196,40 @@ When the old place is taken, a declined move SHALL NOT be taken back: the note S
 #### Scenario: The user moved the note since
 - **GIVEN** the agent moved `Inbox/Plan.md` to `Projects/Plan.md`, and the user then moved it to `Archive/Plan.md`
 - **WHEN** the user declines the review
-- **THEN** the note stays at `Archive/Plan.md`, a notice says it stays where the user moved it, and no change of it is open
+- **THEN** the note stays at `Archive/Plan.md`, a notice says "Plan" was moved again since and stays where it is, and no change of it is open
+
+#### Scenario: Another conversation's agent moved the note since
+- **GIVEN** the agent moved `Inbox/Plan.md` to `Projects/Plan.md` in one conversation, and then to `Archive/Plan.md` in another
+- **WHEN** the user declines the review in the first conversation
+- **THEN** the note stays at `Archive/Plan.md`, the notice says it was moved again since and does not say that the user moved it, and the other conversation's move is still open
 
 #### Scenario: The user renamed the folder since
 - **GIVEN** the agent moved `Inbox/Plan.md` to `Projects/Plan.md`, and the user then renamed the folder `Projects` to `Work`
 - **WHEN** the user declines the review
 - **THEN** the note is moved back to `Inbox/Plan.md`
+
+### Requirement: Links Obsidian updates do not count as the user's edits
+When Obsidian updates links for an agent's move, or for a Decline that moves a note back, those links SHALL NOT count as the user's edits in any note with an open review, in any conversation, nor in the moved note itself. A Decline SHALL keep the updated links. When such a note changed in another way during the update, the links MAY count as the user's edits, so that Decline asks rather than loses text.
+
+#### Scenario: A created note with an updated link
+- **GIVEN** one reply created `Projects/Ideas.md` with a link `[[Plan]]` and then renamed `Projects/Plan.md` to `Projects/Roadmap.md`, Obsidian updated the link to `[[Roadmap]]`, and the user edited nothing
+- **WHEN** the user declines the reply's changes in `Projects/Ideas.md`
+- **THEN** no dialog asks about edits, and `Projects/Ideas.md` is in the trash
+
+#### Scenario: An edited line with an updated link
+- **GIVEN** the agent changed "Draft, see [[Plan]]" to "Final, see [[Plan]]" in `Projects/Log.md` and then renamed `Projects/Plan.md` to `Projects/Roadmap.md`, and Obsidian updated the link
+- **WHEN** the user declines the agent's changes in `Projects/Log.md` only
+- **THEN** no dialog asks about edits, and the line is "Draft, see [[Roadmap]]"
+
+#### Scenario: An updated link and the user's own edit
+- **GIVEN** the agent changed "Draft, see [[Plan]]" to "Final, see [[Plan]]" in `Projects/Log.md`, renamed `Projects/Plan.md` to `Projects/Roadmap.md`, Obsidian updated the link, and the user then changed the line to "Final (checked), see [[Roadmap]]"
+- **WHEN** the user declines the agent's changes in `Projects/Log.md`
+- **THEN** before anything is reverted, the user is asked to keep or overwrite their edits in `Projects/Log.md`
+
+#### Scenario: Another change during the update
+- **GIVEN** the agent created `Projects/Ideas.md` with a link `[[Plan]]` and renamed that note, and a sync added a line to `Projects/Ideas.md` while Obsidian's dialog was open
+- **WHEN** the user declines the changes in `Projects/Ideas.md`
+- **THEN** the user is asked before the note goes to the trash
 
 ### Requirement: Declining one reply's move keeps a later reply's move
 When a later reply moved the note again, declining an earlier reply's move SHALL leave the note where the later reply put it, and a notice SHALL say so. Declining the later reply afterwards SHALL move the note to where it was before the earlier reply. Declining the later reply first SHALL move the note to where the earlier reply put it.
@@ -232,7 +260,7 @@ The description of `vault_move_note` SHALL say that it renames a note or moves i
 - **THEN** the description of `vault_move_note` says to use it instead of creating a copy and that Obsidian handles links, and the description of `vault_create_note` names `vault_move_note`
 
 ### Requirement: Moves are logged without note content
-Moves SHALL be logged from `vault-tools`: at info an applied move (tool, old and new path, what became of the links with a count), and a move taken back by a decline or left because of a later move; at warn a refused move and a move back refused because the old place is taken; at error a move or link update that failed; at debug that the note is moved and Obsidian now handles its links. No line SHALL contain note text or the path of a note that links to the moved one.
+Moves SHALL be logged from `vault-tools`: at info an applied move (tool, old and new path, what became of the links with a count), and a move taken back by a decline or left because of a later move; at warn a refused move and a move back refused because the old place is taken; at error a move or link update that failed; at debug that the note is moved, and how many reviewed notes got updated links. No line SHALL contain note text or the path of a note that links to the moved one.
 
 #### Scenario: An applied move
 - **WHEN** the agent moves `Inbox/Plan.md` to `Projects/Plan.md` and Obsidian updates links in 3 notes
@@ -477,3 +505,31 @@ When a create, edit, append or move is refused because the note or its new place
 - **GIVEN** "Allowed folders" holds `Wiki`
 - **WHEN** the agent reads `Archive/Plan.md`
 - **THEN** the call is refused with "refused: allowed" and the message does not tell the agent to ask the user
+
+### Requirement: Decline asks before it overwrites the user's edits
+Before a decline reverts anything, it SHALL check each note it would decline: an existing note counts as edited when the user changed a line the declined changes changed, also between replies; a created note, when it no longer holds what the agent last wrote. Later replies' changes and links Obsidian updated for an agent's move SHALL NOT count. If any is edited, it SHALL ask once, listing them, with "Keep my edits", "Overwrite my edits" (warning style) and Cancel, which SHALL change nothing.
+
+#### Scenario: An edit elsewhere does not ask
+- **GIVEN** the agent changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the user then added "Owner: Kim" elsewhere
+- **WHEN** the user declines the agent's changes in `Projects/Plan.md`
+- **THEN** no dialog asks about edits, the line is "Status: draft", and "Owner: Kim" stays
+
+#### Scenario: An edited line asks
+- **GIVEN** the agent changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the user then changed that line to "Status: final (checked)"
+- **WHEN** the user declines the agent's changes in `Projects/Plan.md`
+- **THEN** before anything is reverted, the user is asked to keep or overwrite their edits in `Projects/Plan.md`
+
+#### Scenario: Cancel
+- **GIVEN** the user edited a line the agent changed in `Projects/Plan.md`
+- **WHEN** the user declines its changes and chooses Cancel
+- **THEN** the note and its review are unchanged
+
+#### Scenario: A later reply's change is not the user's edit
+- **GIVEN** the first reply changed "Status: draft" to "Status: final" in `Projects/Plan.md`, and the second reply changed it to "Status: done"; the user did not edit the note
+- **WHEN** the user declines the first reply
+- **THEN** no dialog asks about edits, and the line stays "Status: done"
+
+#### Scenario: An edit between two replies asks
+- **GIVEN** the first reply changed "Status: draft" to "Status: final" in `Projects/Plan.md`, the user then changed that line to "Status: final (checked)", and a second reply then added "Owner: Kim"
+- **WHEN** the user declines the first reply
+- **THEN** before anything is reverted, the user is asked to keep or overwrite their edits in `Projects/Plan.md`; with "Keep my edits" the line stays "Status: final (checked)" and the notice says the user's edit was kept, not a later reply's; with "Overwrite my edits" the line is "Status: draft"; with either choice "Owner: Kim" stays

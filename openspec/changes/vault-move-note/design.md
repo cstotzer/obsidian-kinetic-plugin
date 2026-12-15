@@ -34,9 +34,11 @@ Christoph answered "Picks ok" (2026-12-15 17:03 UTC, `cmsg_01JFeYtwwdns7gBVg3jAS
 | 4a | Notes only; moving folders and deleting stay out | Accepted |
 | 5a | Agent notes that list `edit` get the move tool too | Accepted |
 
-Everything below is **Proposed**: D1 to D9 answer the brief's open questions 1 to 9, D10 to D12 are new.
+### Accepted decisions (Christoph, 2026-12-15)
 
-### D1. A move is its own kind of change (Proposed)
+Christoph answered "picks ok" at gate P (2026-12-15 17:20 UTC, `cmsg_01JFeYtwwdns7gBVg3jASaW59HgcW7JW6wmMLHW1uK8ZoD`). So D1 to D3 and D5 to D12 are **Accepted** as proposed, D4 is **Accepted** as a fix in this change instead of a documented limit, and ADR 0050 is **Accepted**. D1 to D9 answer the brief's open questions 1 to 9; D10 to D12 are new.
+
+### D1. A move is its own kind of change (Accepted)
 
 The journal's `UndoEntry` becomes a union: `{ kind: 'text', …, path, before, after }` and `{ kind: 'move', …, from, to }`. A `Review` keeps its text parts in `parts` as today and gets a second list, `moves: MovePart[]` (`toolCallId`, `turn`, `from`, `to`, `at`).
 
@@ -44,27 +46,40 @@ Why two lists and not one mixed list: `revertParts`, `rebase`, `unbroken`, `high
 
 Rejected: a text part with equal texts (it would count as a change in no line, and "created" and the merge would have to skip it); one mixed list (every index-based function needs a filter).
 
-### D2. A later reply moved the note again (Proposed)
+### D2. A later reply moved the note again (Accepted)
 
 Declining the earlier reply leaves the note where the later one put it and says so, as ADR 0049 Decision 2 does for text. The later move's `from` becomes the earlier move's `from`, so declining it afterwards lands at the first place. A later move left with `from` equal to `to` is dropped.
 
-One pure function in a new `src/core/vault-tools/moves.ts` decides all cases: `planMoveBack(moves, declined, path)` walks the declined moves newest first and returns `{ target, remaining, keptLater, keptUser }`:
+One pure function in a new `src/core/vault-tools/moves.ts` decides all cases: `planMoveBack(moves, declined, path)` walks the declined moves newest first and returns `{ target, remaining, keptLater, keptSince }`:
 
 - a later open move starts where this one ended: rebase it (`keptLater`);
 - no later open move, and the note is where this one put it: the target is this one's `from`, and the walk goes on from there;
-- else the user moved the note in between or since: their place wins (`keptUser`).
+- else the note was moved in between or since, by the user or by another conversation's agent (the moves here do not tell which): that place wins (`keptSince`).
 
 So several declined moves become **one** rename, and Obsidian asks about links at most once per note.
 
-### D3. Order: text, then the move (Proposed)
+### D3. Order: text, then the move (Accepted)
 
-Decline takes the text parts back first, at the note's current place, then moves the note. A failure in the text step leaves the note where it is. When the creating part is among the declined ones, the note goes to the trash from where it is now, and its moves go with it; a move never counts as the user's edit of a created note.
+Decline takes the text parts back first, at the note's current place, then moves the note. A failure in the text step leaves the note where it is. When the creating part is among the declined ones, the note goes to the trash from where it is now, and its moves go with it; neither a move nor a link Obsidian rewrote (D4) counts as the user's edit of a created note.
 
-### D4. Links Obsidian rewrites in reviewed notes (Proposed: a documented limit)
+### D4. Links Obsidian rewrites in reviewed notes follow into the review (Accepted as a fix)
 
-When a move makes Obsidian rewrite a link inside a note with an open review (or a relative link in the moved note itself), Decline sees lines the agent did not write. Nothing is lost: for an edited note it matters only when the link is on a line the agent changed; a created note counts as edited, and the dialog offers both choices. Telling the two apart would need the texts of every reviewed note before and after Obsidian's update, while the user may be typing. Not cheap, so it is listed as a known gap.
+Without this, a rewritten link looks like the user's edit: a created note that links to the moved one is reported as edited and "Keep my edits" refuses its decline; an edit on the same line as the link is reported as edited and kept. One reply that writes notes and renames a note they link to is enough.
 
-### D5. Waiting for Obsidian's dialog (Proposed)
+Obsidian rewrites each note in one `vault.process` that changes only links (1.15.1, `updateInternalLinks`), and `renameFile` resolves after the last one. So:
+
+1. **The adapter compares.** Right before the rename, when its turn has come (D5), it reads from disk the notes with an open review in any conversation (`reviewed()`) and the moved note itself, and resolves their links (`getFirstLinkpathDest`). It reads all of them, because the metadata cache may not know a note written a moment ago. After `renameFile` resolved or failed, it reads them again; a note is followed by its `TFile`, not its path.
+2. **Only links, or nothing.** `linkChanges(before, after)` in a new pure `src/core/vault-tools/link-rewrites.ts` gives the old and new link texts (whole links, `[[Plan|our plan]]` or `[our plan](Plan.md)`) when the text around the links is the same and replacing the old link texts in `before` gives exactly `after`. The adapter also requires that each new link opens the file the old one opened before the move, so a link that another write changed meanwhile is not taken for Obsidian's. A note that changed in any other way, or cannot be read, is only counted (`unclear`): its stored texts stay, and Decline asks, as today.
+3. **Core follows.** `ReviewSet.relink(rewritten)` puts the new link texts into `before` and `after` of all the note's parts, in every conversation, in one pass per text (so two links that swap do not mix), also in writes still waiting for their conversation, and counts the changes again. A part left without a change is dropped, as in `rebase`.
+4. **In order with declines.** For a review with a decline running, the step goes to the end of that review's chain (`tails`), so a later decline sees the new texts and a running one is not changed under its feet. Otherwise it runs at once. It is never awaited by a decline. The declined note's own remaining parts are relinked directly inside its decline, which already holds the chain.
+
+A move back does the same, also between the notes of one reply's decline. The result for the agent, the notices and the log hold no name, link or text from this step.
+
+Not covered: a note Obsidian rewrites later, after an early return (D5), and renames made by hand, which behave as today. A link text that only stands in the stored text and no longer in the note is not rewritten, so declining brings it back as it was, as undoing by hand would.
+
+Rejected: the documented limit of the first plan; taking the link pairs from the metadata cache (it lags behind a write).
+
+### D5. Waiting for Obsidian's dialog (Accepted)
 
 The call waits, as the agent needs the outcome. The move is recorded **as soon as the note has moved**, not when the promise resolves: the port calls `onMoved` on the vault's `rename` event. This covers:
 
@@ -75,7 +90,7 @@ The call waits, as the agent needs the outcome. The move is recorded **as soon a
 
 Alternative: return at once and tell the agent that links are still open. Rejected: it would go on with links that may change under it, and pick 2a says the agent waits.
 
-### D6. What became of the links (Proposed)
+### D6. What became of the links (Accepted)
 
 Public API only. Before the move the adapter collects, from `metadataCache.resolvedLinks`, the other notes that link to this one, and from their cached `links`, `embeds` and `frontmatterLinks` the references that resolve to it (`getFirstLinkpathDest`). After `renameFile` resolves:
 
@@ -87,33 +102,33 @@ Public API only. Before the move the adapter collects, from `metadataCache.resol
 | `kept` | references broke, and their old text is still there | Links to it in N notes still use the old name and no longer open it; Obsidian did not update them. Change them only if the user asks. |
 | `unknown` | Obsidian failed after the move, the early return of D5, a note cannot be read, or notes disagree | It is not known whether links to it were updated. |
 
-N counts notes whose links broke (for `intact`: all that link). Obsidian rewrites all or none, so at most 20 of the broken notes are read. Their text never leaves the adapter, and no name does either (pick 3a, ADR 0042, 0045).
+N counts notes whose links broke (for `intact`: all that link). Obsidian rewrites all or none, so at most 20 of the broken notes are read. Neither their text nor their names leave the adapter (pick 3a, ADR 0042, 0045). Apart from this, the port returns the link changes of D4, only for notes core already has a review of.
 
 Known edge: a link written in the same moment as the move may not be in the cache yet and is then missing from the count. Obsidian itself waits for its cache, so it still updates that link.
 
-### D7. The queue takes both places in one step (Proposed, differs from the brief's default)
+### D7. The queue takes both places in one step (Accepted, differs from the brief's default)
 
 `NoteWriteQueue.run` takes one path or several. It waits for the tails of all its keys and puts itself at the end of all of them **in the same synchronous step**. So any two calls are in the same order on every key they share, and a circle of waiting calls cannot form. Taking the keys one after the other in sorted order (the brief's default) works too, but needs two waits where this needs one. Two spellings of one key count once (case-only renames).
 
-### D8. Case-only renames are supported (Proposed)
+### D8. Case-only renames are supported (Accepted)
 
 Obsidian allows them (Context, 5), so the cost is one exception in the check: an entry found at the new place ignoring case is not a conflict when it is the note itself. Only the note's own name can change its case; a folder that exists with another case is refused as for a create.
 
-### D9. A new name that fits another note elsewhere is allowed (Proposed)
+### D9. A new name that fits another note elsewhere is allowed (Accepted)
 
 Only the exact place matters. `placeNewNote`'s "link names a note" refusal does not apply: there the link would open another note, here the agent names a place. The result gives the full-folder link.
 
-### D10. What a refused move back leaves open (Proposed)
+### D10. What a refused move back leaves open (Accepted)
 
 - **The old place is taken:** the move stays open and its row stays, as after a refused decline today; the user can clear the place and decline again.
-- **The user moved the note since:** the move closes. The user's place wins, as their text does, and a row that can never be declined would only stay in the way. "Overwrite my edits" is about text and does not change this.
+- **The note was moved again since,** by the user or in another conversation: the move closes. The newer place wins, as the user's text does, and a row that can never be declined would only stay in the way. "Overwrite my edits" is about text and does not change this.
 - **A folder the user renamed** is the same place: `ReviewSet.renamed()` also rewrites the `from` and `to` of open moves under that folder.
 
-### D11. Declining several notes (Proposed)
+### D11. Declining several notes (Accepted)
 
 "Archive the old plan and start a new one" is one move and one create at the place it freed. Declined oldest first, the move back finds the place taken. So `declineEach` runs the notes whose place was taken again after the others, as long as a pass frees at least one. Two notes that swapped places by three moves stay as they are, with the notice; no temporary names.
 
-### D12. Arguments, names and texts (Proposed)
+### D12. Arguments, names and texts (Accepted)
 
 `path`: "The note: its link, e.g. `[[Inbox/Plan]]`, or its vault path." `new_path`: "Its new place: `[[Projects/Plan]]` to move it there, `[[Roadmap]]` to rename it in its folder, or a vault path from the vault root, e.g. `Projects/Plan.md`."
 
@@ -139,7 +154,9 @@ Scope refusals are the shared ones. An error: `Moving [[Inbox/Plan]] failed insi
 
 Changed notes row: the note's label, then "moved from Inbox/Plan" in muted text (where this reply's first open move started; not shown when the reply also created the note or the note is back there). Decline dialogs add "Notes this reply moved go back." and "Notes the agent moved go back." when there are any.
 
-Notices: "Moved Plan back to Inbox." ("the vault root"); with text "Declined the agent's changes in Plan and moved it back to Inbox."; "Plan was not moved back: Inbox/Plan exists."; "Plan stays where you moved it."; "Plan stays here because a later reply moved it." A reply's and Decline all's one notice: "Moved A and B back.", "A was not moved back: its old place is taken; see Changed notes.", "N notes stayed where you or a later reply moved them."
+Notices: "Moved Plan back to Inbox." ("the vault root"); with text "Declined the agent's changes in Plan and moved it back to Inbox."; "Plan was not moved back: Inbox/Plan exists."; "Plan was moved again since, so it stays here."; "Plan stays here because a later reply moved it." A reply's and Decline all's one notice: "Moved A and B back.", "A was not moved back: its old place is taken; see Changed notes.", "N notes were moved again since, so they stay where they are." (also for a later reply's move).
+
+The notice does not say who moved the note, because `planMoveBack` cannot know (D2).
 
 To the agent: `- The user declined moving [[Inbox/Plan]] to [[Projects/Plan]]; it is back at [[Inbox/Plan]].`, followed by the text line when text was taken back too. Nothing about a move that was not taken back.
 
@@ -156,21 +173,26 @@ The tool row shows its `path` argument. After a move by full link nothing is the
 
 ### Placement (ADR 0011)
 
-Core: `checkMove` in `plan.ts`, `placeMovedNote` in `note-ref.ts`, the handler in `write-tools.ts`, `moves.ts`, the review in `review.ts`. Port, `VaultPort`:
+Core: `checkMove` in `plan.ts`, `placeMovedNote` in `note-ref.ts`, the handler in `write-tools.ts`, `moves.ts`, `link-rewrites.ts` (D4), the review in `review.ts`. Port, `VaultPort`:
 
 ```ts
-/** Renames or moves the note with Obsidian's own rename, creating missing parent folders. `onMoved` runs once, when the note is at `to`, before Obsidian handles its links. */
-moveNote(from: string, to: string, onMoved: () => void): Promise<
-  | { type: 'moved'; links: MovedLinks; error?: unknown }
+/**
+ * Renames or moves the note with Obsidian's own rename, creating missing parent folders. `onMoved` runs once, when
+ * the note is at `to`, before Obsidian handles its links. `reviewed` is asked right before the rename (D4).
+ */
+moveNote(from: string, to: string, options: { onMoved: () => void; reviewed: () => readonly string[] }): Promise<
+  | { type: 'moved'; links: MovedLinks; rewritten: RewrittenNote[]; unclear: number; error?: unknown }
   | { type: 'missing' } | { type: 'exists' }>;
 type MovedLinks = { state: 'none' | 'unknown' } | { state: 'intact' | 'updated' | 'kept'; notes: number };
+/** A reviewed note, or the moved one, in which Obsidian changed only links. */
+type RewrittenNote = { path: string; changes: { from: string; to: string }[] };
 ```
 
 `error` is a failure after the move. Adapter: `ObsidianVault.moveNote`. UI: `changed-notes.ts`, `review-host.ts`, `blocks.ts`. The tool's handler and the decline both call `reviews.renamed(from, to)` from `onMoved` before they change the review; when the vault's event in `main.ts` ran first or runs later, the second call finds nothing to do. So core does not depend on the order of listeners.
 
 `recentPaths` (the wait before a search by meaning) gives a move's new path and leaves out the paths it moved away from.
 
-ADR: [0050](../../../docs/adr/0050-agent-moves-go-through-obsidians-rename-and-are-reviewed-like-writes.md), Proposed.
+ADR: [0050](../../../docs/adr/0050-agent-moves-go-through-obsidians-rename-and-are-reviewed-like-writes.md), Accepted.
 
 ## Libraries considered
 
@@ -190,9 +212,10 @@ All from `vault-tools`, paths only, each with a recording-Log test:
 | warn | `plan.ts` `refuseWrite` | `Write refused (<reason>): vault_move_note <from> → <new place>` |
 | warn / debug | `context.ts`, `note-ref.ts` (unchanged) | `Path refused (<rule>): vault_move_note …`, note changes off, link resolved |
 | error | move handler | `Moving <from> failed`, `Links of <to> failed after the move`, with the error |
-| info | `review.ts` | `Move declined by <trigger>: <path> → <target>`; `Move kept by <trigger> (moved by the user \| moved by a later reply): <path>` |
+| info | `review.ts` | `Move declined by <trigger>: <path> → <target>`; `Move kept by <trigger> (moved again since \| moved by a later reply): <path>` |
 | warn | `review.ts` | `Move back refused by <trigger> (place taken): <path> → <target>` |
 | error | `review.ts` | `Moving <path> back by <trigger> failed`, `Links of <target> failed after the move`, with the error |
+| debug | `review.ts` `relink` | `Updated links followed in N reviewed notes, M unclear`, only when N or M is not 0; counts, no path |
 | debug | `journal.ts` | `Journal: recorded vault_move_note <from> → <to>; …` |
 
 ## Evidence table
@@ -208,6 +231,7 @@ All from `vault-tools`, paths only, each with a recording-Log test:
 | Search by meaning waits | `journal.ts:78` `recentPaths` | follows moves | baseline `tests/vault-journal.test.cjs:74` |
 | Decline moves back; overwrites nothing | `review.ts:526` `run`, `:576`, `:612` | text, then `planMoveBack` and `moveNote` | baseline `tests/review-set.test.cjs:177`, `:188`, `:297`, `:315`; new `tests/review-moves.test.cjs` |
 | A later reply's move | `review.ts:600` `rebase` | `planMoveBack` | baseline `tests/review-set.test.cjs:469`, `:493`; new cases |
+| Updated links are not the user's edits | `review.ts:565` `editedSince`, `:600` `rebase`, `declineCreated` | `linkChanges`, `relink`, the adapter's comparison | baseline `tests/review-set.test.cjs` (edited check, created notes); new `tests/link-rewrites.test.cjs`, cases in `tests/review-moves.test.cjs`, `obsidian-vault-write`; UI check 5.2 |
 | Several notes | `review.ts:479` `declineEach` | repeat for taken places | `tests/review-moves.test.cjs` |
 | The agent hears of it | `declined-notes.ts:26` `line` | move line | `tests/declined-notes.test.cjs` |
 | Description, offered, counts | `write-tools.ts:27`, `agent-tool-map.ts:12`, `session-manager.ts:67` | move added | `tests/agent-tool-map.test.cjs:12`, `:34`, `:57`; `vault-tools-service:25`, `:45`; `chat-session-manager:594` |
@@ -218,8 +242,10 @@ All from `vault-tools`, paths only, each with a recording-Log test:
 
 - [The user is away and Obsidian's dialog waits] → the call stays open, as it does for an approval card; the note is already moved and listed. How long the Copilot CLI waits for a plugin tool is not documented: UI check 5.1 leaves the dialog open for three minutes. If the CLI gives up, the move stays in the review and only the agent misses the result; that outcome is reported, not worked around.
 - [Several declined moves show several Obsidian dialogs, one after another] → only with the setting off and broken links; "Always update" ends it.
+- [A reviewed note changes in another way while Obsidian's dialog is open (another agent's write, a sync)] → the link change is not followed, and Decline asks about edits, as today; nothing is lost.
+- [Every note with an open review is read twice per move] → a few small files; reviews end when the user leaves the conversation.
 - [After "Do not update", a link to another note of the new name may open the moved note] → the same as a rename by hand.
-- [Obsidian changes `renameFile`] → the adapter checks the path after the call, tests cover the early return, and AGENTS.md names the re-check after an Obsidian update.
+- [Obsidian changes `renameFile` or how it rewrites links] → the adapter checks the path after the call and follows links only when nothing else changed, tests cover the early return, and AGENTS.md names the re-check after an Obsidian update.
 - [The old place is freed only for a moment, or a sync creates a note there] → the port checks again just before the rename, and Obsidian refuses an existing destination itself.
 - [The agent works with the old link later in the same turn] → "note missing"; the result named the new link.
 - [A wrong `Plan.md` moves a note to the vault root] → the parameter text says so, the result names the link, and Decline takes it back.

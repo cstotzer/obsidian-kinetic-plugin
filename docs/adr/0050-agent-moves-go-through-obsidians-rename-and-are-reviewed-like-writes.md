@@ -1,6 +1,6 @@
 # 0050. Agent moves go through Obsidian's rename and are reviewed like writes
 
-- Status: Proposed (vault-move-note PROPOSE, 2026-12-15)
+- Status: Accepted (Christoph, 2026-12-15, cmsg_01JFeYtwwdns7gBVg3jASaW59HgcW7JW6wmMLHW1uK8ZoD, "picks ok"; proposed by vault-move-note PROPOSE)
 - Extends: [0036](0036-agent-note-writes-are-reviewed-per-note-after-they-are-written.md), [0045](0045-writes-have-their-own-folder-scope-inside-the-read-scope.md), [0049](0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md)
 - Related: [0037](0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md), [0046](0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md)
 - Date: 2026-12-15
@@ -16,9 +16,9 @@ Christoph chose on 2026-12-15 (picks 1a, 2a and 3a of `vault-move-note`): no car
 
 1. **The plugin moves notes only through Obsidian's own rename** (`fileManager.renameFile`, behind one port method). It never rewrites links itself and never skips, answers or imitates Obsidian's dialog. An agent's call waits for the user's answer.
 2. **A move is checked at both places.** The note's place and its new place each pass the read scope and then the write scope, with the selected agent's folders. A move never overwrites.
-3. **The links Obsidian rewrites are not an agent write.** They are the one exception to ADR 0045 Decision 3: they may change notes outside the writable and the allowed folders, because the user's own setting or answer allows it and broken links would be worse. The agent learns only how many notes were concerned, never which. These rewrites are not in the review.
+3. **The links Obsidian rewrites are not an agent write.** They are the one exception to ADR 0045 Decision 3: they may change notes outside the writable and the allowed folders, because the user's own setting or answer allows it and broken links would be worse. The agent learns only how many notes were concerned, never which. These rewrites are not shown in the review and are not taken for the user's edits: in a note with an open review, the review's stored texts follow them.
 4. **A move is a change of its own kind in the note's review**, next to the text changes and keyed by its turn. Accept keeps the place. Decline takes the text back first, then moves the note back, without looking at the scopes (ADR 0036).
-5. **A place behaves like text under Decline.** A later reply's move stays and is rebased (ADR 0049 Decision 2). The user's own later move stays. A place that is taken is never overwritten; the move then stays open.
+5. **A place behaves like text under Decline.** A later reply's move stays and is rebased (ADR 0049 Decision 2). A later move by the user or in another conversation stays. A place that is taken is never overwritten; the move then stays open.
 
 ## Alternatives considered
 
@@ -30,6 +30,6 @@ Christoph chose on 2026-12-15 (picks 1a, 2a and 3a of `vault-move-note`): no car
 ## Consequences
 
 - With the link setting off, an agent's call, and a Decline, can wait on Obsidian's dialog for as long as the user takes.
-- Links rewritten inside a note with an open review look like the user's edits to Decline. This is a known limit.
+- Around each move, the adapter compares the notes with an open review before and after Obsidian's link update and hands core the old and new link texts. Only when nothing but links changed do the stored texts follow; else Decline asks about edits, as for any change the agent did not make.
 - A later tool that moves folders or deletes notes follows Decisions 1 to 3 and adds its own kind of change.
 - `renameFile` is public, but when it resolves is not documented. The adapter checks the result, and the behaviour is checked again after Obsidian updates.
