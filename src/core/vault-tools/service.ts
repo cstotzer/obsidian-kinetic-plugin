@@ -26,7 +26,7 @@ import { SEARCH_NOTES, searchNotesTool } from './search';
 import { checkPath, type AgentFolderEntries, type AgentFolders } from './scope';
 import type { VaultToolsSettings } from './settings';
 import { KINETIC_FOLDER_DEFAULT } from '../kinetic-folder/settings';
-import { appendNoteTool, createNoteTool, editNoteTool, writeRules } from './write-tools';
+import { appendNoteTool, createNoteTool, editNoteTool, moveNoteTool, writeRules } from './write-tools';
 
 export interface VaultToolsOptions {
   port: VaultPort;
@@ -134,7 +134,7 @@ export class VaultTools {
     return Object.freeze([
       readNoteTool(ctx), listFolderTool(ctx), searchNotesTool(ctx), relatedNotesTool(ctx),
       createNoteTool(ctx, this.queue, this.journal), editNoteTool(ctx, this.queue, this.journal),
-      appendNoteTool(ctx, this.queue, this.journal),
+      appendNoteTool(ctx, this.queue, this.journal), moveNoteTool(ctx, this.queue, this.journal, this.reviews),
     ]);
   }
 

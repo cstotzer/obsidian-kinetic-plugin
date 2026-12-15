@@ -110,3 +110,12 @@ export function writeFailed(path: string): ToolFailure {
     reason: 'write failed',
   };
 }
+
+/** A move that threw inside the plugin before the note moved. */
+export function moveFailed(from: string): ToolFailure {
+  return {
+    ok: false,
+    forModel: `Moving ${noteLink(from)} failed inside the plugin; it may not have been moved. Tell the user; do not retry.`,
+    reason: 'write failed',
+  };
+}

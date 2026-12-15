@@ -12,7 +12,7 @@ import type { Log } from '../diagnostics/logger';
 import { Emitter } from '../events/emitter';
 import type { ReviewCountStore } from '../ports/review-count';
 import type { VaultPort } from '../ports/vault';
-import type { UndoEntry } from './journal';
+import type { TextEntry, UndoEntry } from './journal';
 import type { WriteToolName } from './plan';
 import { highlightLines, NO_HIGHLIGHTS, type Highlights } from './highlights';
 import { changeCount, firstChangeLine, mergeAgentWrite, revertWrite } from './three-way';
@@ -184,7 +184,7 @@ export class ReviewSet {
   /** Tool call id → conversation and turn, oldest first. */
   private readonly bindings = new Map<string, { conversationId: string; turn: string }>();
   /** Writes recorded before their binding, by tool call id, oldest first. */
-  private readonly unbound = new Map<string, UndoEntry>();
+  private readonly unbound = new Map<string, TextEntry>();
   /** Declines in progress by review key and turn: a second call gets the same outcome. */
   private readonly running = new Map<string, { ran: Promise<Ran>; outcome: Promise<DeclineOutcome | null> }>();
   /** The last decline started per note, so two never transform it at once. */
@@ -225,6 +225,8 @@ export class ReviewSet {
 
   /** An applied write (the journal's `onRecorded`). */
   add(entry: UndoEntry): void {
+    // A move is not part of a review yet (vault-move-note 3.1); the review set follows its rename.
+    if (entry.kind === 'move') return;
     const binding = this.bindings.get(entry.id);
     if (binding) {
       this.attach(entry, binding.conversationId, binding.turn);
@@ -239,6 +241,11 @@ export class ReviewSet {
         this.options.log.debug(`Review part dropped, no conversation: ${dropped?.path ?? ''}`);
       }
     }
+  }
+
+  /** The paths with an open review in any conversation (the notes whose links a move compares, design.md D4). */
+  reviewedPaths(): string[] {
+    return [...new Set([...this.reviews.values()].map((r) => r.path))];
   }
 
   /** The conversation's open reviews, oldest first. */
@@ -424,7 +431,7 @@ export class ReviewSet {
     }
   }
 
-  private attach(entry: UndoEntry, conversationId: string, turn: string): void {
+  private attach(entry: TextEntry, conversationId: string, turn: string): void {
     const started = this.now();
     const changes = changeCount(entry.before, entry.after);
     this.options.log.debug(`Review changes computed: ${entry.path} (${changes} changes, ${this.now() - started} ms)`);

@@ -25,7 +25,7 @@ function setup() {
 test('record: an entry with path, before, after, time and id; a debug line; onRecorded once', () => {
   const { journal, edit, lines, recorded } = setup();
   const entry = edit();
-  assert.deepEqual(entry, { id: 'c1', tool: 'vault_edit_note', path: 'VT/Plan.md', before: DRAFT, after: FINAL, at: 1 });
+  assert.deepEqual(entry, { kind: 'text', id: 'c1', tool: 'vault_edit_note', path: 'VT/Plan.md', before: DRAFT, after: FINAL, at: 1 });
   assert.equal(journal.entryFor('c1'), entry);
   assert.equal(journal.entryFor('other'), undefined);
   assert.deepEqual(lines('debug'), ['Journal: recorded vault_edit_note VT/Plan.md; 1 entries']);
@@ -92,4 +92,32 @@ test('recentPaths: distinct paths written within the window, newest first, at mo
   const capped = journal.recentPaths(10 * minute);
   assert.equal(capped.length, 50);
   assert.equal(capped[0], 'Many/59.md');
+});
+
+// ── vault-move-note 2.4: moves in the journal ──
+
+test('recordMove: a move entry with from, to, time and id; a debug line; onRecorded once', () => {
+  const { journal, lines, recorded, events } = setup();
+  const entry = journal.recordMove({ id: 'm1', from: 'Inbox/Plan.md', to: 'Projects/Plan.md' });
+  assert.deepEqual(entry, { kind: 'move', id: 'm1', tool: 'vault_move_note', from: 'Inbox/Plan.md', to: 'Projects/Plan.md', at: 1 });
+  assert.equal(journal.entryFor('m1'), entry);
+  assert.deepEqual(lines('debug'), ['Journal: recorded vault_move_note Inbox/Plan.md → Projects/Plan.md; 1 entries']);
+  assert.deepEqual(recorded, [entry]);
+  assert.deepEqual(events, ['m1']);
+});
+
+test('recentPaths follows moves: the new path counts, the places it moved away from do not', () => {
+  const { logger } = recordingLogger();
+  let now = 0;
+  const journal = new UndoJournal({ log: logger.forSource('vault-tools'), now: () => now });
+  const at = (t) => { now = t; };
+  at(1); journal.record({ id: 'a', tool: 'vault_edit_note', path: 'A.md', before: DRAFT, after: FINAL });
+  at(2); journal.record({ id: 'b', tool: 'vault_edit_note', path: 'B.md', before: DRAFT, after: FINAL });
+  at(3); journal.recordMove({ id: 'm', from: 'A.md', to: 'Moved/A.md' });
+  at(4); journal.record({ id: 'c', tool: 'vault_edit_note', path: 'Moved/A.md', before: FINAL, after: DRAFT });
+  at(5); journal.recordMove({ id: 'n', from: 'B.md', to: 'B2.md' });
+  at(6);
+  assert.deepEqual(journal.recentPaths(10), ['B2.md', 'Moved/A.md']);
+  at(3);
+  assert.deepEqual(journal.recentPaths(10).sort(), ['B2.md', 'Moved/A.md']);
 });
