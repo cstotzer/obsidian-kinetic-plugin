@@ -6,20 +6,14 @@ The plugin data file, the settings store and the settings tab. What it does: [sp
 
 - **Settings and the plugin data file:** `SettingsStore` (`src/core/settings/store.ts`) is the only path to `data.json`, and holds one copy of the data for the plugin, the settings tab and every chat view.
   - **Layout:** the data is split into sections, each owning top-level keys. Plugin options sit at the top level, the chat options under `chatSettings`, and the file holds `settingsVersion`. Conversations are stored outside `data.json` since version 5 ([ADR 0025](../adr/0025-conversations-are-stored-outside-the-plugin-data-file.md), [conversation-history.md](conversation-history.md)).
-  - **Saving:** readers change `store.get(section)` in place and call `store.save(section)`. Listeners get a `SettingsChanged` event at once. The write runs after earlier writes: it reads the file again, migrates it, sets that section's keys and the version, and keeps every other key.
-  - **Read-only:** with data from a newer version, or data that cannot be read, nothing is written in that session and the plugin shows a notice (ADRs 0012, 0013).
+  - **Saving and the read-only session:** `store.get(section)`, `store.save(section)` and the `SettingsChanged` event ([ADR 0012](../adr/0012-settings-sections-and-change-events.md), [ADR 0013](../adr/0013-settings-versions-and-newer-data.md)); `main.ts` shows the notice when the store turns read-only.
   - **Settings version 2:** `defaultChatModel` moved from the chat data to the plugin options; the `1 → 2` step keeps its value.
   - **Settings version 3** (chat-transcript): each saved reply gets `items` (one text item) and `turn`; its old trailing note (`_Cancelled_`, `_Error: …_`, the crash note) becomes a notice item and leaves `content`. On every load, a reply saved while it streamed is shown as interrupted.
   - **Adding settings:** a capability adds a section in its `src/core/` module and lists it in `SETTINGS_SECTIONS` in `main.ts`.
-- **Settings tab:**
-  - one section per capability, in a fixed order (Copilot CLI 100, Chat 200, Editor actions 300, Diagnostics 900; later ones fill the gaps).
+- **Settings tab** ([ADR 0014](../adr/0014-settings-tab-sections-and-button-styles.md)):
+  - Order: Copilot CLI 100, Chat 200, Conversations 225, Kinetic folder 240, Agents 245, Skills 247, Vault tools 250, Editor actions 300, Diagnostics 900.
   - A capability adds `TabSectionInfo` in its core module, a renderer in `src/ui/settings/`, and one entry in `SETTINGS_TAB_SECTIONS` in `main.ts`.
-  - A section with `applies()` returning false is hidden.
-  - Buttons follow one rule: at most one call-to-action button per section, for applying changes (Reconnect).
-  - Deleting or discarding uses the warning style and a confirmation dialog (Delete, Restore default actions).
-  - Everything else uses the default style.
-  - A running operation shows its state on its button and its result in the setting's description (Retry).
-  - See [ADR 0014](../adr/0014-settings-tab-sections-and-button-styles.md).
+  - Button styles: `setCta()` and `styleDestructive()` (`src/ui/settings/button-styles.ts`), with `confirm-modal.ts` for the dialog.
 
 ## Source files
 
@@ -50,7 +44,7 @@ The plugin data file, the settings store and the settings tab. What it does: [sp
 
 ### `src/core/chat-session/settings.ts`
 
-- Data section `chatSession` (`defaultChatModel`, "Default chat model") and its tab section info ("Chat", 200).
+- Data section `chatSession` (`defaultChatModel`, "Default chat model") and its tab section info ("Chat").
 
 ### `src/core/runtime/settings.ts`, `src/core/actions/settings.ts`, `src/core/chat/settings.ts`
 

@@ -4,9 +4,9 @@ What the chat sends along with a message: the active note and selections. What i
 
 ## How context is injected
 
-- **Chat context injection** (vault-context, ADR 0029):
+- **Chat context injection** (vault-context; the delivery rule: [ADR 0029](../adr/0029-chat-context-is-a-list-of-items-with-one-delivery-rule.md)):
   - the active note or its selection and a selection sent with "Send to Copilot Chat" (`ChatContext.selection`) are context items shown as chips.
-  - On send, `SendFlow.runTurnFor()` hands the session manager a `PromptBuilder` from `ChatContext.prepare()` with the conversation model's `maxPromptTokens` and `canReadNote`; each item is delivered inline, as a reference the agent reads with `vault_read_note`, as unchanged (the session already has it, by fingerprint), or left out.
+  - On send, `SendFlow.runTurnFor()` hands the session manager a `PromptBuilder` from `ChatContext.prepare()` with the conversation model's `maxPromptTokens` and `canReadNote`.
   - The builder also sets the user message's `context` labels, which are saved without content.
 
 ## Source files
@@ -15,7 +15,7 @@ What the chat sends along with a message: the active note and selections. What i
 
 - vault-context, the chat's context items ([ADR 0029](../adr/0029-chat-context-is-a-list-of-items-with-one-delivery-rule.md)):
   - `items.ts` (`ContextItem` with `kind` note or selection, `origin` active or pinned, text, `delivery`; `itemsFrom(source)`: the active note or its live selection, then the pinned selection, the same path and text only once; `ContextLabel`, `labelOf`)
-  - `budget.ts` (`contextBudget(maxPromptTokens?)`: 25 % of the model's `max_prompt_tokens` at 4 characters a token, 32,000 characters without a limit, an item at most half; `planDelivery(items, budget, canRead)`: inline, reference (readable) or left out; an unchanged note is decided in `context.ts`)
+  - `budget.ts` (`contextBudget(maxPromptTokens?)`, the message's budget and one item's cap; `planDelivery(items, budget, canRead)`: inline, reference or left out; an unchanged note is decided in `context.ts`)
   - `fingerprint.ts` (length plus a cyrb53 hash)
   - `sent-notes.ts` (`SentNotes`: per Copilot session, the fingerprint of each note last sent; `get`, `record`, `forgetSession`, `forgetAll`)
   - `prompt.ts`:

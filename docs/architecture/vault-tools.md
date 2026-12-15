@@ -19,8 +19,9 @@ The plugin's own tools on notes, and the review of what agents wrote. What it do
 Scope and the Kinetic folder:
 
 - the Kinetic folder, [ADR 0042](../adr/0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md):
-  - `scope.ts` refuses every path inside the Kinetic folder with the rule `kinetic folder` and leaves it out of listings, search and the `[[` picker (that picker and the open-note chip keep the global read scope; a linked note is read by a tool, inside the selected agent's folders), while the context chip of an open note there treats it as not readable, as for a note outside "Allowed folders" (small: inline; large: left out), unless an "Allowed folders" entry is the folder or inside it
-  - such entries open that part in addition and never narrow the rest of the vault
+  - `scope.ts` applies the folder's rule (`kinetic folder`) to paths, listings, search and the `[[` picker
+  - the `[[` picker keeps the global read scope, also while an agent with folders is selected
+  - the context chip of an open note there treats it as not readable, as for a note outside "Allowed folders" (small: inline; large: left out)
   - `EffectiveFolders` is `{ folders, kinetic, ignored, hadEntries, hadOthers }`
   - `VaultTools.opensKineticFolder()`
 
@@ -34,17 +35,15 @@ Modules:
   - `note-name.ts` (note-name-check: the name rules of a new note and of the folders it makes, the same on every OS, with the refusal's text and suggested link; `checkCreate` runs them, `placeNewNote` for a `\` or an empty `#` in a link; any later tool that names a new note, such as rename or move, uses it)
   - `note-queue.ts` (`NoteWriteQueue`: the plugin's writes to one note, one after another, by lowercased path; one per plugin, owned by `VaultTools`)
   - `write-tools.ts`:
-    - `vault_create_note`, `vault_edit_note`, `vault_append_note`, their rules with write access: no card shows for a write
-    - an edit and an append run `VaultPort.transform` on the note's current text inside the note's queue, a create runs `createIfAbsent` there, and each applied write is recorded in the journal
-    - no approval card, [ADR 0037](../adr/0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md)
+    - `vault_create_note`, `vault_edit_note`, `vault_append_note` and their rules with write access ([ADR 0037](../adr/0037-agent-note-writes-apply-without-a-card-while-note-changes-are-on.md))
+    - an edit and an append run `VaultPort.transform` inside the note's queue, a create runs `createIfAbsent` there, and each applied write is recorded in the journal
   - `journal.ts` (`UndoJournal`, now a record: the last 100 applied writes in memory, by tool call id; `changed` events and `onRecorded`, through which the review set learns of a write)
   - `review.ts`:
-    - turn-review, [ADR 0036](../adr/0036-agent-note-writes-are-reviewed-per-note-after-they-are-written.md): `ReviewSet`, one open review per note and conversation, spanning turns
-    - its parts keyed by turn, and a reply is the parts of one turn across a conversation's reviews (change-sets, [ADR 0049](../adr/0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md)): `groups`, `acceptReply`, `declineReply` and a `turn` option on `accept`/`decline`
-    - declining an earlier reply keeps later replies' text and rebases their stored parts
-    - `editedNotes` finds the notes the user changed where the declined parts changed them, by replaying the agent's own text, and `overwrite` takes those lines back
+    - turn-review ([ADR 0036](../adr/0036-agent-note-writes-are-reviewed-per-note-after-they-are-written.md)) and change-sets ([ADR 0049](../adr/0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md)): `ReviewSet`, one open review per note and conversation, its parts keyed by turn
+    - per reply: `groups`, `acceptReply`, `declineReply` and a `turn` option on `accept`/`decline`
+    - `editedNotes` finds the notes the user edited by replaying the agent's own text, and `overwrite` takes those lines back
     - `bind(toolCallId, conversationId, turn)`, `add`, `accept`/`acceptAll`
-    - `decline`/`declineAll` (an edited note is reverted part by part, newest first, inside one `VaultPort.transform`, so the user's edits stay; a created note goes to the trash only while the user did not edit it; with "Overwrite my edits" the agent's changes go back also over the user's lines, and an edited created note goes to the trash too; independent of the scope and of "Agents can change notes")
+    - `decline`/`declineAll` (a note's parts go back inside one `VaultPort.transform`)
     - `renamed`/`deleted` from the vault events
     - `firstChange`, `subscribe`, and `openCount`, which it writes to the `ReviewCountStore` when it changes
   - `three-way.ts` (pure, on `node-diff3`: `revertWrite` by line with the F1 split of a conflict region, `changeCount`, `firstChangeLine`)
@@ -54,13 +53,11 @@ Modules:
   - `review-notices.ts` (every review notice as `NoticePart[]`, which the UI shows as links)
   - `declined-notes.ts` (`DeclinedNotes`: a decline's line for the review's conversation, taken once with the next message as the turn's prompt context, or put back; `declinedNotesText`, the marked block the agent gets, naming a note by its link)
   - `note-ref.ts`:
-    - note-link-tools, ADR 0031: where a link becomes a path.
+    - note-link-tools, [ADR 0031](../adr/0031-note-tools-take-a-path-or-a-note-link.md): where a link becomes a path.
     - `parseNoteArg` tells a path from a link and splits `[[Note#Heading|text]]`
-    - `resolveNoteArg` asks the port for Obsidian's pick, runs the scope check on the note it resolved to (a refusal never names that note's path, only same-named notes inside the scope) and logs the link by its note part
+    - `resolveNoteArg` asks the port for Obsidian's pick and runs the scope check on the note it resolved to
     - `ambiguityClause`, the other notes as links
-    - `placeNewNote` (note-link-create, ADR 0035) turns a create's `path` argument into the path to check: a wrapped link, or text that does not end in `.md` and no location rule refuses, is a link
-    - display text is dropped, a heading or block is refused, a link that already resolves to a file is refused (a note in scope with its full-folder link, a note outside the scope without it, another file by the Markdown rule)
-    - a link with a `/` goes to that path from the root (`link folder`), one without to `port.newNoteFolder()` (`new-note location`), a path stays as written (`path`).
+    - `placeNewNote` (note-link-create, [ADR 0035](../adr/0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md)) turns a create's `path` argument into the path to check, placed by `link folder`, `new-note location` (`port.newNoteFolder()`) or `path`; a link that already names a file that is not a note is refused by the Markdown rule
     - Pure: no log line, no scope check of the final path.
     - `checkCreate` runs it, then the scope on the final path (with the hint where new notes go when "Allowed folders" refuses a link without a folder), then exists, case and parent folders
     - `CreateCheck.placement` goes into the info line "placed by …"
@@ -70,11 +67,11 @@ Modules:
     - pass-through folders
     - writable-folders, [ADR 0045](../adr/0045-writes-have-their-own-folder-scope-inside-the-read-scope.md):
       - the write scope next to it
-      - `effectiveWritableFolders` (each "Writable folders" entry through the allowed-entry rules, then `checkPath` must open it fully, else it is ignored as "outside the allowed folders", never clipped; `WritableFolders { folders, ignored, hadEntries }`, `folders` null without entries and `[]` when every entry is ignored)
+      - `effectiveWritableFolders` returns `WritableFolders { folders, ignored, hadEntries }`, `folders` null without entries and `[]` when every entry is ignored; an entry `checkPath` does not open fully is ignored as "outside the allowed folders"
       - `checkWritable` (rule `writable`), which the write tools call after the read scope through `context.ts`'s `writableOf` and `checkWritableScoped`, which logs the refusal at warn and, for a create from a link without a folder, adds the hint with a link in the first writable folder
     - agent-scopes, [ADR 0046](../adr/0046-a-selected-agents-folders-and-tools-narrow-the-sessions-scope.md):
-      - a selected agent's folders narrow both scopes and never widen them, `effectiveAgentFolders` reads each `kinetic-read`/`kinetic-write` entry like a global one and ignores an entry outside the global scope, and `checkPath`/`checkWritable` refuse outside the rest with the rules `agent read`/`agent write`
-  - `read-tools.ts` (`vault_read_note`, which takes a path or a link and reads only the section of a `[[Note#Heading]]`, and `vault_list_folder`; notes in results, listings and headers as their full-folder link from `noteLink()`, never a path)
+      - `effectiveAgentFolders` reads each `kinetic-read`/`kinetic-write` entry like a global one, and `checkPath`/`checkWritable` refuse with the rules `agent read`/`agent write`
+  - `read-tools.ts` (`vault_read_note`, which takes a path or a link and reads only the section of a `[[Note#Heading]]`, and `vault_list_folder`; notes in results, listings and headers through `noteLink()`, [ADR 0034](../adr/0034-the-agent-sees-notes-only-as-full-folder-links.md))
   - `search.ts` (`vault_search_notes`: after the argument and folder checks, a search with a text runs by meaning while the semantic index is ready, else on the port's simple search with a line saying why when Latent is installed; 3 s time limit; lines as `[[Folder/Note]]`)
   - `semantic-search.ts`:
     - semantic-tools, the `SemanticIndex` port's first consumer: `chooseSearch` picks the search from `status()`
@@ -103,9 +100,9 @@ Modules:
     - `journal`
     - `reviews`, the `ReviewSet` fed by the journal's `onRecorded`
     - `declinedNotes`, with `conversationExists` from `main.ts`
-  - `settings.ts` (data section `vaultTools`: `vaultWriteToolsEnabled`, `vaultToolsFolders`, `vaultWritableFolders`; tab section "Vault tools", 250).
+  - `settings.ts` (data section `vaultTools`: `vaultWriteToolsEnabled`, `vaultToolsFolders`, `vaultWritableFolders`; tab section "Vault tools").
 - No vault text or query text is logged.
-- **Moves:** `vault_move_note` (`write-tools.ts`, `checkMove` in `plan.ts`, `placeMovedNote` in `note-ref.ts`) runs in the write queue under both places' keys (`NoteWriteQueue.run` takes one path or several, joined in one step)
+- **Moves** ([ADR 0050](../adr/0050-agent-moves-go-through-obsidians-rename-and-are-reviewed-like-writes.md)): `vault_move_note` (`write-tools.ts`, `checkMove` in `plan.ts`, `placeMovedNote` in `note-ref.ts`) runs in the write queue under both places' keys (`NoteWriteQueue.run` takes one path or several, joined in one step)
 - `UndoEntry` is `text` or `move` (`journal.ts`), and a `Review` keeps `parts` (text) and `moves`, closing when both are empty.
 - `moves.ts` (`planMoveBack`) decides how declined moves become one rename back
 - `link-rewrites.ts` finds links outside code, tells a links-only rewrite from any other change and replaces links in a text, and `ReviewSet.relink` puts the links Obsidian rewrote into the stored texts of every review of the note so they do not count as the user's edits.
@@ -121,7 +118,7 @@ Modules:
   - the only writes: `readFresh`, `createIfAbsent`, `findIgnoringCase`, `transform` (read and write in one `vault.process`: an agent's edit and a decline), and `trashIfUnchanged` for declining a created note.
 - `newNoteFolder()` ([ADR 0035](../adr/0035-the-create-tool-takes-a-note-link-and-places-it-as-obsidian-does.md)) is the folder Obsidian creates a note in for a link without a folder followed from no note (`''` for the root), read on each call.
 - No Obsidian types.
-- **Moves (vault-move-note):** `moveNote(from, to, { onMoved, reviewed })` renames a note through Obsidian's own rename so links are updated as the user has configured
+- **Moves (vault-move-note):** `moveNote(from, to, { onMoved, reviewed })` renames a note through Obsidian's own rename ([ADR 0050](../adr/0050-agent-moves-go-through-obsidians-rename-and-are-reviewed-like-writes.md))
 - it returns `moved` with the link state (`none`, `intact`, `updated`, `kept`, `unknown`), the notes in which Obsidian changed only links (`rewritten`) and a count of unclear ones, or `missing` / `exists`.
 
 ### `src/adapters/obsidian/vault.ts`

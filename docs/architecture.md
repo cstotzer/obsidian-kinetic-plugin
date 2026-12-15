@@ -2,6 +2,7 @@
 
 How the plugin is built today: this overview, and one file per capability or shared area in `architecture/`.
 Where it is going is in the product spec, kept outside this repo; why it is built this way is in `adr/`.
+A rule is stated in its ADR; the architecture file names the code that carries it out and links to the ADR. The dependency rules of ADR 0011 are the exception: [their table](#dependency-rules) is here.
 Update the file of the area in the same change that alters its structure, and this overview when layers, ports or `main.ts` change.
 Write one sentence or bullet per line.
 

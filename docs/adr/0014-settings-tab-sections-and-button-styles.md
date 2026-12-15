@@ -1,6 +1,6 @@
 # 0014. Settings tab: one section per capability in a fixed order, and one button-style rule
 
-- Status: Accepted
+- Status: Accepted; the call-to-action rule is amended, see "Amendment (main action)" below
 - Date: 2026-11-29
 - Capabilities: plugin-settings; every capability with settings in the tab (runtime-connection, chat-session, editor-actions, diagnostics-logging and later ones)
 
@@ -42,3 +42,13 @@ The inherited tab also mixes button styles with no rule: Reconnect and "+ Add ac
 - A section that doesn't apply (for example `semantic-context` without Smart Connections) returns false from `applies()`. Its settings stay stored; only the section is hidden.
 - New buttons follow the rule. A second call-to-action button in a section needs a new decision. Every new button that deletes or discards something comes with a confirmation dialog.
 - The tab redraws as a whole after structural changes (adding or deleting an action), as today. State that must survive a redraw, such as the last Retry result, lives in the tab shell, not in the DOM.
+
+## Amendment (main action, 2026-12-15)
+
+Accepted by Christoph on 2026-12-15.
+
+The *Call to action* rule of the Decision now reads:
+
+- *Call to action* (`setCta()`): at most one per section, for the section's one main action, whether it applies changes (Reconnect) or creates something (New instructions note, New agent, New skill). When the main action depends on the state, the style moves with it: while Copilot is signed out, Check again has it and Reconnect does not. A section without a main action has no such button; Add action keeps the default style.
+
+This replaces "only for the button that applies pending changes". The *Warning* and *Default* rules stay as they are.

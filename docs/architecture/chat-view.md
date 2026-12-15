@@ -16,11 +16,11 @@ The chat panel, its input and how messages are drawn. Several capabilities share
 - A controller imports no adapter and not `main.ts`.
 - The view keeps thin delegates the host and the toolbar call:
   - `heldConversationIds`, `conversationDeleting`, `deleteCurrent`, `messagesRemoved(id, { reset })` (re-renders when the view shows the conversation and, on a reset, drops its open session), `openHistory`, `openRename`, `refreshTitle`, `endRunningTurn` and `setContextAndFocus` (the selection from the context menu: text, path, lines).
-- It builds the Changed notes block (`ChangedNotesView`, `src/ui/chat/changed-notes.ts`), between the status line and the input:
-  - one group per agent reply, oldest first, headed by the start of the reply's user message (found by its `cli.eventId`; a click scrolls to it through `MessageList.scrollTo`) with Accept and Decline for the reply
-  - under it a row per note the reply changed (created ones marked) with Accept and Decline for that reply's changes only
-  - then Accept all and Decline all; [ADR 0049](../adr/0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md)
-  - on a `ReviewHost` (`src/ui/chat/review-host.ts`, `reviewHostFor`: the review set's methods with the notices, the confirm dialogs, the dialog for notes the user edited after the agent (`decline-dialog.ts`, `askAboutEdits`: Keep, Overwrite or Cancel; each note is saved before the check), and the open-at-first-change call, which replaced `undo-host.ts`)
+- It builds the Changed notes block (`ChangedNotesView`, `src/ui/chat/changed-notes.ts`; what Accept and Decline do: [ADR 0036](../adr/0036-agent-note-writes-are-reviewed-per-note-after-they-are-written.md), [ADR 0049](../adr/0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md)), between the status line and the input:
+  - one group per agent reply, oldest first, headed by the start of the reply's user message (found by its `cli.eventId`; a click scrolls to it through `MessageList.scrollTo`)
+  - under it a row per note the reply changed (created ones marked)
+  - Accept and Decline on each group and each row, then Accept all and Decline all
+  - on a `ReviewHost` (`src/ui/chat/review-host.ts`, `reviewHostFor`: the review set's methods with the notices, the confirm dialogs, the dialog for notes the user edited after the agent (`decline-dialog.ts`, `askAboutEdits`; each note is saved before the check), and the open-at-first-change call, which replaced `undo-host.ts`)
   - redrawn on review events of its conversation and on `shown`.
 - It reacts to `run.onChange` in `renderRunState()` (Send/Stop, `kinetic-turn-running`, regenerate buttons).
 - Its `ChatSessionManager` gets `onSessionCreated`, which records each new session's id with the conversation.
@@ -54,6 +54,8 @@ The chat panel, its input and how messages are drawn. Several capabilities share
 
 ### `src/ui/chat/`
 
+- Transcript layout ([ADR 0020](../adr/0020-the-chat-transcript-is-one-column-on-a-line-of-markers.md)): each row draws its marker (`kinetic-transcript-dot`), and `styles.css` draws the line.
+- CSS names start with `kinetic-` ([ADR 0040](../adr/0040-the-plugins-css-names-start-with-kinetic.md)); `tests/css-prefix.test.cjs` checks it.
 - The chat's messages and transcript UI:
   - `chat-input.ts`:
     - codemirror-input, ADR 0030: the message input, a CodeMirror 6 editor on Obsidian's shared `@codemirror/state`, `view` and `commands`

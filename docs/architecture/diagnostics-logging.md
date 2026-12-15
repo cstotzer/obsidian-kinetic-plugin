@@ -4,10 +4,8 @@ The logger, its sinks and redaction. What it does: [spec](../../openspec/specs/d
 
 ## Key patterns
 
-- **Logging:** code logs through `logger.forSource('<capability>')`, never `console.*` (ESLint `no-console`; ADR 0015).
-  - The logger filters by "Log level", formats one line per entry and redacts it before any sink sees it.
-  - Sinks: the log file (`FileLogSink`, default `<OS log folder>/kinetic/<vault>-<id>.log`, rotated at 5 MB with `.1` to `.3` kept) and the developer console (warn and error; everything while the file can't be written).
-  - `DiagnosticsService` applies a new level at once and a new path 1 s after the last change. A file that can't be written gives one notice per path, and logging continues in the console.
+- **Logging:** code logs through `logger.forSource('<capability>')` ([ADR 0015](../adr/0015-one-logger-with-named-sources.md)).
+  - Sinks: the log file (`FileLogSink`; place, rotation and CLI level: [ADR 0008](../adr/0008-log-location-rotation-and-cli-level.md), file name: [ADR 0016](../adr/0016-log-file-name-with-vault-path-id.md)) and the developer console (`console-sink.ts`).
   - The Copilot CLI gets the level only when it starts (`--log-level`), so a change reaches it at the next start.
   - Logging happens where errors are translated ([Events and errors](../architecture.md#events-and-errors)).
 
@@ -19,9 +17,9 @@ The logger, its sinks and redaction. What it does: [spec](../../openspec/specs/d
   - `levels.ts`: `LogLevel`, `isEnabled`, `cliLogLevel` (warn → `warning` for the CLI).
   - `redact.ts`: structural and text-pattern redaction of tokens and credentials.
   - `format.ts`: the line format (local time with offset, level, `[source]`, message and details).
-  - `logger.ts`: `Logger` and `Log` (`forSource('<capability>')`); filters by level, redacts before any sink, keeps a startup buffer until the first file sink, never throws.
-  - `console-sink.ts`: the developer console sink (warn and error, or everything while the file fails); the only module that calls `console.*`.
-  - `settings.ts`: data section `diagnostics` (`logLevel`, `logFilePath`) and its tab section info ("Diagnostics", 900).
+  - `logger.ts`: `Logger` and `Log` (`forSource('<capability>')`); filters by level, keeps a startup buffer until the first file sink, never throws.
+  - `console-sink.ts`: the developer console sink; the only module that calls `console.*`, apart from the settings store's fallback for a listener error.
+  - `settings.ts`: data section `diagnostics` (`logLevel`, `logFilePath`) and its tab section info ("Diagnostics").
   - `service.ts`: `DiagnosticsService` applies the settings live (level at once, path 1 s after the last change), swaps file sinks, falls back to the console and reports a failed file once per path.
 
 ### `src/core/ports/log-sink.ts`
