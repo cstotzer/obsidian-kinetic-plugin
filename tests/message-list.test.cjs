@@ -52,7 +52,7 @@ function setup(messages = []) {
 test('message list: the helpers keep their meaning', () => {
   assert.equal(FOLLOW_BOTTOM_PX, 40);
   assert.equal(isNearBottom({ scrollTop: 560, scrollHeight: 1000, clientHeight: 400 }), true);
-  assert.equal(nextPinned(true, 600, { scrollTop: 300, scrollHeight: 1000, clientHeight: 400 }), false);
+  assert.equal(nextPinned(true, 600, 1000, { scrollTop: 300, scrollHeight: 1000, clientHeight: 400 }), false);
 });
 
 test('message list: a message is inserted above the queued block, which stays last', () => {

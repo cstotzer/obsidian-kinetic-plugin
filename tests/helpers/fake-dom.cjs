@@ -16,6 +16,12 @@ class FakeText {
   }
   get textContent() { return this.data; }
   set textContent(value) { this.data = String(value); }
+  set nodeValue(value) { this.data = String(value); }
+  get previousSibling() {
+    if (!this.parentElement) return null;
+    const list = this.parentElement.children;
+    return list[list.indexOf(this) - 1] ?? null;
+  }
   get ownText() { return this.data; }
   get nodeValue() { return this.data; }
   get ownerDocument() { return fakeDocument; }
@@ -86,6 +92,12 @@ class FakeElement {
   get options() { return this.children.filter((c) => c.tagName === 'OPTION'); }
   get isConnected() { return true; }
   get firstChild() { return this.children[0] ?? null; }
+  get previousSibling() {
+    if (!this.parentElement) return null;
+    const list = this.parentElement.children;
+    return list[list.indexOf(this) - 1] ?? null;
+  }
+  getAttributeNames() { return Object.keys(this.attributes); }
   get nextSibling() {
     if (!this.parentElement) return null;
     const list = this.parentElement.children;
@@ -168,7 +180,7 @@ function applyOptions(el, options) {
   if (options.title) el.attributes.title = options.title;
 }
 
-const SIMPLE = /^([a-z][a-z0-9]*)?((?:\.[\w-]+)*)((?:\[[\w-]+(?:=[^\]]*)?\])*)$/i;
+const SIMPLE = /^([a-z][a-z0-9-]*)?((?:\.[\w-]+)*)((?:\[[\w-]+(?:=[^\]]*)?\])*)$/i;
 
 function matchesSimple(el, selector) {
   const m = SIMPLE.exec(selector);

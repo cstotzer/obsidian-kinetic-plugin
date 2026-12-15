@@ -3272,12 +3272,14 @@ test('chat view: a Markdown prompt is saved, sent and recalled exactly as typed'
 test('chat view: nextPinned keeps the end pinned while content grows and unpins only on a move up (user-message-markdown, Decision 7)', () => {
   const { nextPinned } = loadSource('ui/chat/message-list.ts', mocks);
   // At the end: pinned.
-  assert.equal(nextPinned(false, 0, { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 }), true);
+  assert.equal(nextPinned(false, 0, 1000, { scrollTop: 600, scrollHeight: 1000, clientHeight: 400 }), true);
   // An embed grew below, scroll anchoring moved down: still pinned, then the observer scrolls to the end.
-  assert.equal(nextPinned(true, 600, { scrollTop: 650, scrollHeight: 1300, clientHeight: 400 }), true);
+  assert.equal(nextPinned(true, 600, 1000, { scrollTop: 650, scrollHeight: 1300, clientHeight: 400 }), true);
   // The user scrolled up away from the end: unpinned, and growth later does not re-pin.
-  assert.equal(nextPinned(true, 600, { scrollTop: 300, scrollHeight: 1000, clientHeight: 400 }), false);
-  assert.equal(nextPinned(false, 300, { scrollTop: 300, scrollHeight: 1400, clientHeight: 400 }), false);
+  assert.equal(nextPinned(true, 600, 1000, { scrollTop: 300, scrollHeight: 1000, clientHeight: 400 }), false);
+  assert.equal(nextPinned(false, 300, 1000, { scrollTop: 300, scrollHeight: 1400, clientHeight: 400 }), false);
+  // The content got shorter (a completed reply replaced its streamed blocks, images still loading): the browser moved the list up, not the user.
+  assert.equal(nextPinned(true, 2508, 3099, { scrollTop: 1381, scrollHeight: 2212, clientHeight: 620 }), true);
 });
 
 test('chat view: the observer buildUI makes scrolls a pinned list to its end and leaves a list the user scrolled up (user-message-markdown, Decision 7)', () => {

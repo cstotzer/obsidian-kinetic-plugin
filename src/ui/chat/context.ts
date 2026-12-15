@@ -48,9 +48,16 @@ export interface NoteResolver {
   missingNote(arg: string): { path: string; inScope: boolean } | null;
 }
 
+/** What a caller says about a text it renders: the item for the log, and whether this is the whole text (safe-reply-rendering, D8). */
+export interface RenderInfo {
+  id: string;
+  /** True for a whole text, false for a block of a text that is still streaming. */
+  final: boolean;
+}
+
 export interface RenderContext {
-  /** Renders Markdown into `el` (Obsidian's MarkdownRenderer); rejects when it fails. */
-  renderMarkdown(markdown: string, el: HTMLElement): Promise<void>;
+  /** Renders Markdown into `el` through the guard (SafeMarkdown, ADR 0051); rejects, with `el` empty, when it cannot. */
+  renderMarkdown(markdown: string, el: HTMLElement, info: RenderInfo): Promise<void>;
   /** Puts an icon into `el` (Obsidian's setIcon). */
   setIcon(el: HTMLElement, icon: string): void;
   /** The chat-session log. */

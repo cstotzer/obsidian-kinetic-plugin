@@ -977,3 +977,39 @@ test('wiring: a group\'s header is labelled from the message whose user-turn id 
   assert.deepEqual(scrolled, ['msg-1']);
   await ui.finish();
 });
+
+test('wiring (safe-reply-rendering): every Markdown the chat renders goes through the guard, with the item and the resolver', async () => {
+  const calls = [];
+  const safeMarkdown = { render: async (args) => { calls.push({ id: args.info.id, final: args.info.final, markdown: args.markdown, component: args.component, hasNotes: !!args.notes, hasLog: !!args.log }); args.el.setText(args.markdown); } };
+  const ui = await openView({ hostValues: { safeMarkdown } });
+  ui.type('look ![a](https://example.com/a.png)');
+  ui.enter();
+  await settle();
+  const user = calls.find((call) => call.markdown.includes('![a]'));
+  assert.ok(user, 'the user message went through the guard');
+  assert.equal(user.final, true);
+  assert.equal(user.component, ui.view);
+  assert.ok(user.hasNotes && user.hasLog);
+  ui.client.sessions[0].emit('assistant.message_delta', { messageId: 'm', deltaContent: 'Reply ![b](https://example.com/b.png)' });
+  await settle();
+  ui.client.sessions[0].emit('assistant.message', { messageId: 'm', content: 'Reply ![b](https://example.com/b.png)' });
+  ui.client.sessions[0].emit('session.idle');
+  await settle();
+  const reply = calls.filter((call) => call.markdown.includes('Reply ![b]'));
+  assert.ok(reply.length > 0, 'the reply went through the guard');
+  assert.ok(reply.some((call) => call.final), 'the whole reply is a final render');
+  assert.ok(calls.every((call) => call.id && call.hasLog));
+});
+
+test('wiring (safe-reply-rendering): when the guard rejects, the user message shows as plain text and the chat keeps working', async () => {
+  const safeMarkdown = { render: async ({ el }) => { el.empty(); throw new Error('guard failed'); } };
+  const ui = await openView({ hostValues: { safeMarkdown } });
+  ui.type('see ![a](https://example.com/a.png) and [[Plan]]');
+  ui.enter();
+  await settle();
+  const bubble = ui.messages.find('kinetic-md-plain');
+  assert.ok(bubble, 'plain text');
+  assert.ok(bubble.textContent.includes('![a](https://example.com/a.png)'));
+  assert.equal(ui.client.sessions.length, 1, 'the message was sent');
+  await ui.finish();
+});

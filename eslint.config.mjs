@@ -129,6 +129,26 @@ export default defineConfig(
       ],
     },
   },
+  // The chat's Markdown goes to Obsidian's renderer only through the guard (ADR 0051). The base rule, not the
+  // TypeScript one: the ui block above sets that one's options, and a second block would replace them.
+  {
+    files: ['src/**/*.ts'],
+    ignores: ['src/ui/chat/safe-render.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'obsidian',
+              importNames: ['MarkdownRenderer'],
+              message: 'Render chat text only through SafeMarkdown (src/ui/chat/safe-render.ts, ADR 0051); only that module imports MarkdownRenderer.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   // src/main.ts (the composition root) is unrestricted. It is the only .ts file
   // that may sit directly in src/; the folder-boundaries rule also keeps every
   // other folder from importing it.

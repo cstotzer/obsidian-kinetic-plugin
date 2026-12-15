@@ -10,6 +10,7 @@ import { CopilotChatView, VIEW_TYPE_COPILOT_CHAT } from './ui/chat/chat-view';
 import { ChatViews } from './ui/chat/chat-views';
 import { sendSelectionMenu, type WorkspaceWithEditorMenu } from './ui/chat/send-selection';
 import type { ChatViewHost } from './ui/chat/chat-view-host';
+import { SafeMarkdown } from './ui/chat/safe-render';
 import { EditorActions } from './ui/editor/editor-actions';
 import type { CopilotAction } from './core/actions/actions';
 import { actionCommandId, actionCommandIds } from './core/actions/run';
@@ -418,9 +419,17 @@ export default class CopilotPlugin extends Plugin {
     }
   }
 
+  private safeMarkdownInstance?: SafeMarkdown;
+
+  /** The guard every chat text is rendered through (safe-reply-rendering, ADR 0051); one for the plugin. */
+  private get safeMarkdown(): SafeMarkdown {
+    return (this.safeMarkdownInstance ??= new SafeMarkdown());
+  }
+
   /** What the chat view needs from the plugin: closures read per call, so the view sees later changes (ChatViewHost). */
   chatViewHost(): ChatViewHost {
     return {
+      safeMarkdown: () => this.safeMarkdown,
       chatData: () => this.chatData,
       conversations: () => this.conversations,
       runtime: () => this.runtime,
@@ -504,6 +513,9 @@ export default class CopilotPlugin extends Plugin {
     this.settingsStore.subscribe('kineticFolder', () => this.notePickerInstance?.invalidate());
     this.runtime = this.createRuntime();
     this.addSettingTab(this.createSettingTab());
+
+    // The guard of the chat's Markdown (ADR 0051): the first post processor of every render, acting on the chat's own targets only.
+    this.registerMarkdownPostProcessor((el) => this.safeMarkdown.process(el), Number.MIN_SAFE_INTEGER);
 
     // Register CM6 editor extensions for decoration-based streaming
     // The context chips follow the selection of every Markdown editor (vault-context).
