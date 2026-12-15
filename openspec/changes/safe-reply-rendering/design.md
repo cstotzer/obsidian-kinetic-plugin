@@ -10,7 +10,7 @@ Read on 2026-12-15 in Obsidian 1.15.1's `app.js` and `lib/pele.min.js`, not run.
 
 | Fact | Consequence |
 | --- | --- |
-| `render` turns the Markdown into an HTML string, sanitizes it, imports it into the live document, appends it to the target, runs the post processors in order, then loads `.internal-embed` elements | Images must be gone **before** the render; code and embeds can be taken out by the **first** post processor |
+| `render` turns the Markdown into an HTML string, sanitizes it, imports it into the live document, appends it to the target, runs the post processors in order, then loads `.internal-embed` elements | Images must be gone **before** the render; code, external links and embeds can be taken out by the **first** post processor |
 | Post processors are kept sorted by `sortOrder` (a public argument of `registerMarkdownPostProcessor`); Obsidian's own and most plugins' have none, which counts as 0 | A processor with a very low `sortOrder` runs before all others |
 | A plugin's code block processor looks for `code.language-<name>` in the rendered element | No `code` element there, no call |
 | The sanitizer allows `iframe` and unknown schemes; it forbids the `style` element, not the attribute | HTML must not reach it |
@@ -36,7 +36,18 @@ Christoph answered "picks ok" (2026-12-15 19:12 UTC, `cmsg_01JFeYtwwdns7gBVg3jAS
 | 3a | A note embed is a link to the note; vault images still show | Accepted |
 | 4a | The user's own messages follow the same rule | Accepted |
 
-Everything below is **Proposed**.
+### Accepted at gate P (Christoph, 2026-12-15)
+
+Christoph answered "Picks ok" (2026-12-15 19:41 UTC, `cmsg_01JFeYtwwdns7gBVg3jASaW5CJwmrxkqDJ96FHsuQCKNwE`): every recommended pick of gate P, round 1.
+
+| Question | Accepted |
+| --- | --- |
+| ADR 0051 | Accepted, with the additions of gate P: external links are kept from other plugins (D4), and the limits that remain are named |
+| Mermaid | Diagrams show as code in the chat (D5); a "Draw diagram" button is a later idea |
+| Text of the link for a remote image | "Sales chart (cdn.example.com)", or "Image (cdn.example.com)" without alt text (D3) |
+| Remote images in notes the agent writes | A separate change right after this one, before `editor-action-wrong-note` (#89); not a known gap |
+
+D1 to D4 and D6 to D8 are **Proposed** technical decisions, except the link text in D3.
 
 ### D1. One guard behind `renderMarkdown` (Proposed; brief question 1)
 
@@ -44,8 +55,8 @@ New `src/ui/chat/safe-render.ts`, the only module that imports `MarkdownRenderer
 
 1. **Mask** (core): the text gets no image and no HTML syntax (D2).
 2. **Render**: the target element goes into a `WeakSet`, then `MarkdownRenderer.render` runs.
-3. **First post processor**: for a target in the set only, it takes code out, settles former images and embeds, and unmasks math (D3 to D5). For every other element in Obsidian it returns at once, so notes are untouched.
-4. **After the render**: check (D6), unmask the text, put the code back.
+3. **First post processor**: for a target in the set only, it settles former images and embeds, takes external links and code out, and unmasks math (D3 to D5). For every other element in Obsidian it returns at once, so notes are untouched.
+4. **After the render**: check (D6), unmask the text, put the links and the code back.
 
 *Why not the brief's default of cutting code out of the text:* a text scanner must agree with Obsidian's parser about what is code, for fences in lists and quotes, indented code and inline code. Where they differ, code would run. Here Obsidian's parser has already decided, and the first processor takes what it calls `code`.
 
@@ -62,7 +73,7 @@ New `src/core/chat/safe-markdown.ts`, pure. `maskMarkdown(text)` replaces single
 
 `unmask(value, key)` puts the characters back, also in their percent-encoded form in an address. The marks are chosen per render from characters the text does not use.
 
-### D3. Former images and embeds (Proposed)
+### D3. Former images and embeds (Proposed; link text accepted)
 
 After masking, an image is a link right after the image mark. The first post processor settles each one by its address, with `classifyAddress(address)` from core:
 
@@ -71,25 +82,29 @@ After masking, an image is a link right after the image mark. The first post pro
 | A file Obsidian finds from the vault root (the chat's `NoteResolver`) with an image, audio or video extension | Obsidian's own embed element, with the size from the alt text; Obsidian loads it right after the post processors |
 | A note, or any other vault file (PDF, canvas, base) | A link; a note with its shortest unique label (`noteIdentityLinkEl`) |
 | A wikilink target that does not exist | A link, unresolved as today |
-| `http`, `https` | `a.external-link` "alt (host)" or "Image (host)"; the full address as tooltip; `rel="noopener nofollow"` |
+| `http`, `https` | `a.external-link` "alt (host)" or "Image (host)"; the full address as tooltip; `rel="noopener nofollow"`. Taken out at once like every external link (D4) |
 | `data:image/…` | `img` |
 | Anything else (`file:`, `//host`, `\\host`, unknown schemes) | The text as written; the alt text alone where Obsidian's sanitizer already dropped the address (`javascript:`) |
 
-The host comes from `new URL(address).host`, so a user name before `@` does not count and an international name shows in its encoded form. The alt text is cut at 80 characters, so the host stays in view. An image inside a link stays text in Obsidian's parse; that text becomes the alt text, or "Image (host)".
+The host comes from `new URL(address).host`, so a user name before `@` does not count and an international name shows in its encoded form. The alt text is cut at 80 characters, so the host stays in view. An image inside a link stays text in Obsidian's parse, which reads no link inside a link (read in the code; task 1.2 (c) confirms it with the mark in place); that text becomes the alt text, or "Image (host)".
 
 Text stays masked while the other post processors run, and any `![` or `<` in it that came from an entity (`&#33;[`) is masked too. So a plugin that renders a piece of the chat's text again finds no image or HTML syntax in it. Math is unmasked before Obsidian's math processor needs it.
 
-### D4. Code comes back after all processors (Proposed; brief question 3)
+### D4. Code and external links come back after all processors (Proposed; brief question 3, gate P finding 1)
 
 The first post processor takes each `pre` and each inline `code` out and leaves an empty `span.kinetic-code-slot`. When `MarkdownRenderer.render` has resolved, the original elements go back, unmasked. Fenced code is highlighted with Obsidian's public `loadPrism()` and gets a copy button with Obsidian's class `copy-code-button`, since Obsidian's own button is added by a processor that no longer sees the code. If Prism fails to load, the code shows without colours.
 
-### D5. Mermaid, `query` and `base` are code (Proposed)
+The same processor takes every external link out, after D3 has settled the former images, and leaves an empty `span.kinetic-link-slot`. External is every `a` that is not a note link, a tag or a place in the same text (`#…`): ordinary links, bare addresses Obsidian made into links, and links made from remote images. The whole element goes, with its text and any inline code in it, since the text can hold the address too. The links go back with the code, unmasked.
 
-Pick 2a gives the rule; the code read gives the answer (table above). Checking the source for image nodes would be a block list, which ADR 0051 point 5 excludes. Obsidian's `query` and `base` blocks are live views, so they are code as well. A "Draw diagram" button is a feature idea. If task 1.2 shows that a diagram cannot load anything remote, the plan is wrong here: stop and report (runbook), do not change the behaviour in APPLY.
+*Why:* a plugin that fetches something per link (a site icon, a link preview) would contact a host the model chose, and the host name itself can carry text from the notes. The check in D6 would come too late for that request.
+
+### D5. Mermaid, `query` and `base` are code (Accepted, Christoph, 2026-12-15)
+
+Pick 2a gives the rule; the code read gives the answer (table above). Checking the source for image nodes would be a block list, which ADR 0051 point 6 excludes. Obsidian's `query` and `base` blocks are live views, so they are code as well. A "Draw diagram" button is a feature idea. If task 1.2 shows that a diagram cannot load anything remote, the plan is wrong here: stop and report (runbook), do not change the behaviour in APPLY.
 
 ### D6. Check after the render, and failing closed (Proposed; brief question 4)
 
-- **Check:** before the code goes back, every element below the target with `src`, `srcset`, `poster`, `data`, an SVG `href` or a `url(` in `style` must point into the vault (`Platform.resourcePathPrefix`), to a `data:image/` address or into the document (`#…`). Anything else is removed and logged. It is a second line: it cannot undo a request.
+- **Check:** before the links and the code go back, every element below the target with `src`, `srcset`, `poster`, `data`, an SVG `href` or a `url(` in `style` must point into the vault (`Platform.resourcePathPrefix`), to a `data:image/` address or into the document (`#…`). Anything else is removed and logged. It is a second line: it cannot undo a request.
 - **Fail closed:** if masking or the first processor throws, or the target is still in the `WeakSet` after the render (the processor did not run), the target is emptied and the port rejects. The callers then show plain text, as they do today. After a render in which the processor did not run, the guard rejects every later render before it starts, until the plugin reloads.
 
 ### D7. Math and callouts stay (Proposed; brief question 5)
@@ -106,15 +121,11 @@ Both are drawn by Obsidian as today. Task 1.2 checks that math loads nothing (`\
 
 ### ADR
 
-[ADR 0051](../../../docs/adr/0051-text-in-the-chat-is-untrusted-when-it-is-rendered.md), **Proposed**: text in the chat is untrusted when it is rendered. It constrains every later change that renders agent text.
+[ADR 0051](../../../docs/adr/0051-text-in-the-chat-is-untrusted-when-it-is-rendered.md), **Accepted** (Christoph, 2026-12-15, gate P): text in the chat is untrusted when it is rendered. It constrains every later change that renders agent text.
 
 ## Open questions for Christoph
 
-1. **ADR 0051**: accept it? Pick: yes.
-2. **Mermaid diagrams show as code** (D5). This follows from pick 2a, but it is the change users will notice most. Pick: yes, code now; a "Draw diagram" button as a later idea.
-3. **Wording of the link**: "Sales chart (cdn.example.com)" and "Image (cdn.example.com)". Pick: as written.
-
-D1 to D4 and D6 to D8 are technical and need no answer from him.
+None open. ADR 0051, Mermaid as code and the wording of the link were answered on 2026-12-15 as recommended (Accepted at gate P, above).
 
 ## Libraries considered
 
@@ -154,8 +165,9 @@ Source `chat-session`. Never an address, a host, alt text or any of the text. Th
 
 - **Obsidian changes the order or the timing of post processors** → every render checks that the guard ran, and plain text follows if not (D6). AGENTS.md gets the re-check after an Obsidian update; PR 33 (the `obsidian` types, 1.16.0) is open today.
 - **Obsidian's parser treats the private-use marks unexpectedly** (as part of a link, or in an address) → task 1.2 checks them before any code is built on them. If they do not survive, stop and report: the brief's placeholder scanner is the alternative and needs an UPDATE.
-- **Another plugin's processor also registers a very low order** → it could run first and see the code. Accepted: the order is chosen by the plugin's author, not by the model's text.
-- **General post processors of other plugins still run** on the text (known gap in the proposal).
+- **Another plugin's processor also registers a very low order** → it could run first and see the code and the links. Accepted: the order is chosen by the plugin's author, not by the model's text.
+- **Accepted limit: other plugins still see the chat's plain words**, and one that watches the page after the render sees the finished message, links included. What it then does, a request included, is the behaviour of a plugin the user installed, as everywhere else in Obsidian. The guard gives their post processors no code, external link, remote image or HTML; D6 removes remote content they add, but cannot undo a request.
+- **Plugins that decorate external links do not do so in the chat**, and a formula inside the text of an external link shows as its source, since Obsidian's math processor does not see it either. Both follow from D4.
 - **A browser may look up the host names of links in advance.** From general knowledge Chromium does so only for pages served over `http`, and Obsidian's are not. Not checked here: the local server cannot see it. Ordinary links in replies have the same property today.
 - **Less to see:** no Mermaid, Dataview or note content in replies. Accepted with picks 2a and 3a.
 - **Cost while streaming:** masking is one pass over the open block, at most every 100 ms.

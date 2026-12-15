@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Nothing in the chat loads from outside the vault by itself
-Showing Markdown in the chat SHALL NOT request anything from outside the vault: no image, frame, audio, video, style or embed, in a reply, a command block, the user's message or a diff, while it streams, once complete, or when reopened. Images, audio and video that Obsidian finds in the vault, and images held in the text itself as `data:` addresses, SHALL show. Every other address SHALL load nothing, including `file:` addresses, network shares and addresses without a scheme that start with `//`.
+Showing Markdown in the chat (replies, command blocks, the user's message, diffs) SHALL NOT request anything from outside the vault, while it streams, once complete or reopened. Images, audio and video found in the vault, and `data:` images, SHALL show. Every other address SHALL load nothing, including `file:` addresses, network shares and addresses that start with `//`. Other plugins SHALL NOT be given the chat's external links, ordinary or made from remote images, while a text is rendered.
 
 #### Scenario: A remote image in a reply
 - **WHEN** a reply contains `![chart](https://example.com/c.png?q=text)`
@@ -36,6 +36,12 @@ Showing Markdown in the chat SHALL NOT request anything from outside the vault: 
 #### Scenario: The user's own message
 - **WHEN** the user sends a message with a remote image
 - **THEN** it shows as in a reply, and no request is sent
+
+#### Scenario: A plugin that adds a site icon to external links
+- **GIVEN** a plugin loads a site icon for each external link it is given when Markdown is rendered
+- **WHEN** a reply contains `[report](https://example.com/r)` and `![chart](https://cdn.example.com/c.png)`
+- **THEN** the plugin is given neither link and no icon is requested
+- **AND** both show as links that open in the browser on a click
 
 #### Scenario: A reopened conversation
 - **GIVEN** a conversation saved by an earlier version holds a reply with a remote image

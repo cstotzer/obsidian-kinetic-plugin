@@ -57,4 +57,4 @@ Decisions that span more than one capability or constrain future changes. Per-ch
 | [0048](0048-semantic-context-comes-from-latent-through-one-adapter.md) | Semantic context comes from Latent through one adapter | Accepted |
 | [0049](0049-a-replys-note-changes-are-accepted-and-declined-as-one-change-set.md) | A reply's note changes are accepted and declined as one change set | Accepted |
 | [0050](0050-agent-moves-go-through-obsidians-rename-and-are-reviewed-like-writes.md) | Agent moves go through Obsidian's rename and are reviewed like writes | Accepted |
-| [0051](0051-text-in-the-chat-is-untrusted-when-it-is-rendered.md) | Text in the chat is untrusted when it is rendered | Proposed |
+| [0051](0051-text-in-the-chat-is-untrusted-when-it-is-rendered.md) | Text in the chat is untrusted when it is rendered | Accepted |
