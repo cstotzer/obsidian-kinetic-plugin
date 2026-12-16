@@ -16,6 +16,7 @@ import type { MoveEntry, UndoEntry } from './journal';
 import type { WriteToolName } from './plan';
 import { highlightLines, NO_HIGHLIGHTS, type Highlights } from './highlights';
 import { changeCount, firstChangeLine, mergeAgentWrite, revertWrite } from './three-way';
+import { NO_COUNTS, totalOf, withoutNewRemoteContent } from './remote-content';
 import { planMoveBack } from './moves';
 import { replaceLinks } from './link-rewrites';
 
@@ -120,7 +121,7 @@ export interface MovesOutcome {
 }
 
 export type DeclineOutcome =
-  | { type: 'declined'; path: string; how: 'reverted' | 'trashed'; reverted: number; kept: number; keptLater: number; overwritten: number; moves?: MovesOutcome }
+  | { type: 'declined'; path: string; how: 'reverted' | 'trashed'; reverted: number; kept: number; keptLater: number; overwritten: number; moves?: MovesOutcome; remote?: number }
   | { type: 'refused'; path: string; reason: 'note-edited' | 'note-missing' }
   | { type: 'failed'; path: string };
 
@@ -730,7 +731,7 @@ export class ReviewSet {
       case 'declined':
         // A created note is gone, with every reply's changes to it.
         if (outcome.how === 'trashed') this.close(review);
-        log.info(`Review declined by ${trigger}: ${path} (${outcome.how === 'trashed' ? 'moved to trash' : `${outcome.reverted + outcome.overwritten} changes reverted`})${turn === undefined ? '' : ', turn only'}`);
+        log.info(`Review declined by ${trigger}: ${path} (${outcome.how === 'trashed' ? 'moved to trash' : `${outcome.reverted + outcome.overwritten} changes reverted`}${outcome.remote ? `, ${outcome.remote} remote piece${outcome.remote === 1 ? '' : 's'} changed` : ''})${turn === undefined ? '' : ', turn only'}`);
         if (outcome.kept > 0) log.info(`Decline kept user-edited changes: ${path} (${outcome.kept})`);
         try {
           this.options.onDeclined?.(review.conversationId, outcome);
@@ -834,35 +835,51 @@ export class ReviewSet {
     // The parts from the oldest declined one on, as they are when the decline starts.
     const since = review.parts.slice(review.parts.indexOf(declined[0]));
     let result: Reverted = { text: '', reverted: 0, kept: 0, keptLater: 0, overwritten: 0 };
+    let parts: ReviewPart[] = review.parts;
+    let remote: typeof NO_COUNTS = NO_COUNTS;
+    // The texts before each declined part count as there before, so that the user's own text comes back exactly (D8).
+    const kept = declined.flatMap((part) => (part.before === null ? [] : [part.before]));
     const transformed = await this.options.port.transform(review.path, (text) => {
-      result = revertParts(text, newestFirst, since, since.length - 1, overwrite);
+      const reverted = revertParts(text, newestFirst, since, since.length - 1, overwrite);
+      // Everything that can throw runs here, before anything is written: a throw leaves the note and the review as they were.
+      const safe = withoutNewRemoteContent(text, reverted.text, kept);
+      const known = [text, ...kept];
+      const rebased = this.rebased(review, since, newestFirst, overwrite, (stored) => {
+        const made = withoutNewRemoteContent(null, stored, known);
+        return made.text;
+      });
+      result = { ...reverted, text: safe.text };
+      parts = rebased;
+      remote = safe.counts;
       return result.text === text ? null : result.text;
     });
     if (transformed === 'missing') return { outcome: { type: 'refused', path: review.path, reason: 'note-missing' }, overwrote: false };
-    this.rebase(review, since, newestFirst, overwrite);
+    review.parts.splice(0, review.parts.length, ...parts);
     this.drop(review, declined);
-    const { reverted, kept, keptLater, overwritten } = result;
+    const { reverted, kept: keptCount, keptLater, overwritten } = result;
     return {
-      outcome: { type: 'declined', path: review.path, how: 'reverted', reverted, kept, keptLater, overwritten },
+      outcome: { type: 'declined', path: review.path, how: 'reverted', reverted, kept: keptCount, keptLater, overwritten, ...(totalOf(remote) > 0 ? { remote: totalOf(remote) } : {}) },
       overwrote: overwritten > 0,
     };
   }
 
   /**
-   * Takes the declined changes out of the later parts' stored texts, so that
-   * declining them does not bring the declined text back (D2). A part left
-   * without a change is dropped.
+   * The review's parts with the declined changes taken out of the later parts' stored texts, so that declining them
+   * does not bring the declined text back (D2). A part left without a change is dropped. Pure: it changes nothing.
+   * `safe` makes a stored text harmless (D8).
    */
-  private rebase(review: Review, since: readonly ReviewPart[], declined: readonly ReviewPart[], overwrite: boolean): void {
+  private rebased(review: Review, since: readonly ReviewPart[], declined: readonly ReviewPart[], overwrite: boolean, safe: (text: string) => string): ReviewPart[] {
+    const next = [...review.parts];
     since.forEach((part, i) => {
       if (declined.includes(part) || part.before === null) return;
-      const at = review.parts.indexOf(part);
+      const at = next.indexOf(part);
       if (at < 0) return;
-      const before = revertParts(part.before, declined, since, i - 1, overwrite).text;
-      const after = revertParts(part.after, declined, since, i, overwrite).text;
-      if (before === after) review.parts.splice(at, 1);
-      else review.parts[at] = { ...part, before, after, changes: changeCount(before, after) };
+      const before = safe(revertParts(part.before, declined, since, i - 1, overwrite).text);
+      const after = safe(revertParts(part.after, declined, since, i, overwrite).text);
+      if (before === after) next.splice(at, 1);
+      else next[at] = { ...part, before, after, changes: changeCount(before, after) };
     });
+    return next;
   }
 
   private async declineCreated(review: Review, overwrite: boolean): Promise<Ran> {
