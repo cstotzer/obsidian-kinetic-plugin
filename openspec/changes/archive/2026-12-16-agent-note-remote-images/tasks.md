@@ -87,3 +87,12 @@ Dev Obsidian 1.15.1, build of this branch, `npm run dev:obsidian -- reload`. Dri
 - Seen: a formula with an unknown command in a paragraph that has another formula before it gets the space after the backslash (D5, D6), so it is drawn as plain letters, while the result says "1 formula as code". Reported to gate V.
 - Integration tests, `vault-tools.test.cjs`: 11 of 12 pass. "the five vault tools are offered" expects 5 tools and finds 7, because the test was not updated when `vault_append_note` and `vault_move_note` came; not from this change.
 - Screenshots: `.ui-checks/agent-note-remote-images-look-reading.png`, `-look.png`, `-links.png`, `-diff.png`. The notes of this check were deleted; `_probe-nri/` in the dev vault is from an earlier step and is left for the human.
+
+## Accepted warnings (gate V)
+
+Accepted by Christoph, 2026-12-16 (`cmsg_01JFeYtwwdns7gBVg3jASaW584aQCt79bXFmp8vQAYGDs8`: "accept W1 W2").
+
+- W1: design.md D3 and D6 describe the rule more narrowly than the code now is (character codes end in `;`; closing line, frontmatter and what makes inline code uncertain). The code is stricter after VERIFY's fixes; the specs and ADR 0052 still fit. Documentation wording only.
+- W2: an unknown formula that follows another formula in the same paragraph is drawn as plain letters, while the result and notice say it was written as code. Nothing loads, and the spec allows this form where a formula's bounds are not certain; only the message is inexact.
+
+The beta `0.16.2-beta.1` was cut by VERIFY-1; the version bump to 0.16.2 is ARCHIVE's.
