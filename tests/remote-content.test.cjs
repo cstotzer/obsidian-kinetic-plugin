@@ -290,6 +290,9 @@ test('a long piece of the user stays when the text above it changes, and a chang
     const changed = `${before.slice(0, at)}Z${before.slice(at)}`;
     assert.notEqual(written(before, changed), changed, `${name}, changed far behind its start`);
   }
+  const reference = `![x][a]\n\n[a]: https://x.example/${'p'.repeat(700)}`;
+  assert.equal(written(reference, `${reference}\n\nMore`), `${reference}\n\nMore`, 'a reference with a long address');
+  assert.notEqual(written(reference, `${reference}q`), `${reference}q`, 'the same, with its end changed');
   assert.equal(written('![[]](v.png)', `![[]](${U})`), `[[]](${U})`, 'an unclear embed whose address changes');
 });
 

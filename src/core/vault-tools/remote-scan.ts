@@ -177,26 +177,35 @@ function matchPairs(text: string, mask: Uint8Array, open: string, close: string)
   return result;
 }
 
-/** The labels with a definition that holds an address outside the vault (D2). */
 const WHITE = /\s/;
-const ADDRESS_WORD = /[^\s>]{0,512}/y;
+const WORD_END = /[\s>]/g;
+/** A longer address than this is taken as outside the vault. */
+const ADDRESS_LIMIT = 512;
 
+/** The labels with a definition that holds an address outside the vault (D2). */
 function collectDefinitions(s: Scan): void {
   const { text } = s;
   const marks = positions(text, ']:');
   if (marks.length === 0) return;
   const brackets = positions(text, '[');
+  // The run of characters read last: many marks can stand in one, and it is read once (D10).
+  let run = { start: 0, end: 0, text: '' };
   for (const at of marks) {
     if (s.code.mask[at] === 1) continue;
     // The address can stand on the next line, also behind quote marks and with Windows line endings.
     let i = at + 2;
     while (i < text.length && (text[i] === '>' || WHITE.test(text[i]))) i++;
     if (text[i] === '<') i++;
-    ADDRESS_WORD.lastIndex = i;
-    const word = ADDRESS_WORD.exec(text)?.[0] ?? '';
-    if (word === '') continue;
-    // A longer address than the reach is taken as outside the vault.
-    if (word.length < 512 && isVaultAddress(word)) continue;
+    if (i < run.start || i >= run.end) {
+      WORD_END.lastIndex = i;
+      const end = WORD_END.exec(text)?.index ?? text.length;
+      run = { start: i, end, text: text.slice(i, end) };
+    }
+    if (i >= run.end) continue;
+    // A long address inside a run stands for the whole run, so that it is compared to its end.
+    const long = run.end - i >= ADDRESS_LIMIT;
+    const word = long || i === run.start ? run.text : text.slice(i, run.end);
+    if (!long && isVaultAddress(word)) continue;
     // The label: from the nearest `[` before, within the block of lines.
     const floor = Math.max(blockStartOf(s, at), at - 999);
     let first = s.starts[lineOf(s, at)];

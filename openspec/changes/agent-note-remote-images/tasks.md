@@ -39,6 +39,7 @@ Every group ends with `npm test` and `npm run build:release` passing; `npm run l
 
 - [x] 5.1 Certain code (D6) in `certain-code.ts`: a body line that looks like a closing line at another column makes the note uncertain; frontmatter only with a plain `---` on both ends and without a fence; `<?`; inline code is uncertain after a link destination that is not simple, a bare address, an open emphasis or highlight whose mark is in the code, an unpaired backtick earlier in the block, or any uncertain span, and when it holds a `|`. Verify: `npm test`; each form in both views.
 - [x] 5.2 Pieces (D2, D3, D4, D7) in `remote-scan.ts`: definitions over two lines with Windows line endings or in a quote; labels compared as Obsidian does (`ß` and `ss`); character codes without a semicolon; a wikilink embed with a bracket in its target; Mermaid's own character codes in a body with a node; keys that hold the whole piece, so that a long element, block or formula of the user stays when the text above it changes, and a changed one does not pass as the old one. Verify: as 5.1.
+- [x] 5.3 Speed (D10): the speed test failed on GitHub's Windows machine (`]:` took 2.4 seconds), because the address behind each `]:` was read anew. `remote-scan.ts` reads a run of characters once and keeps the whole address in the key. Verify: the speed test, also on Windows in CI; a changed address of more than 512 characters is new.
 
 ## 1.1 record
 
@@ -72,6 +73,7 @@ Dev Obsidian 1.15.1, build of this branch, `npm run dev:obsidian -- reload`. Dri
 - After the fix, through the plugin's real create and edit tools, opened in both views: the 109 forms and the 93 forms of the plan's table that loaded and need no second file: 0 requests. The control (the user's own image) loaded.
 - Random texts, after the rule: 24,000 rendered as in reading view and 3,000 in the Live Preview editor, half of them built so that an image stays in what the rule takes for code, half with every kind of payload and 40 % of those in two writes: 0 requests. The controls loaded.
 - The wording of design.md is narrower than the code now in D3 (character codes end in `;`) and D6 (closing line, frontmatter, what makes inline code uncertain). Reported to gate V; the plan's rule and the specs are unchanged.
+- Fix round 2 (5.3): `]:` repeated over 1,000,000 characters went from 610 ms to 55 ms here; the slowest sequence takes 320 ms. The reference forms and 5,000 new random texts in reading view and 400 in Live Preview, after the rule, made no request.
 
 ## 4.3 record (VERIFY-1)
 
