@@ -16,22 +16,28 @@ import type { UndoJournal } from './journal';
 import { ambiguityClause } from './note-ref';
 import type { NoteWriteQueue } from './note-queue';
 import {
-  APPEND_NOTE, CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, MOVE_NOTE, NEW_TEXT_MAX_CHARS, OLD_TEXT_MAX_CHARS,
-  appendRefusal, checkAppend, checkCreate, checkEdit, checkMove, editRefusal, failureOf, moveNoteExists, moveNoteMissing, noteExists, noteMissing, replaceOnce, type Replaced,
+  APPEND_NOTE, CONTENT_MAX_CHARS, CREATE_NOTE, EDIT_NOTE, MOVE_NOTE, NEW_TEXT_MAX_CHARS, NOTE_MAX_CHARS, OLD_TEXT_MAX_CHARS, refuseWrite,
+  appendRefusal, checkAppend, type WriteToolName, checkCreate, checkEdit, checkMove, editRefusal, failureOf, moveNoteExists, moveNoteMissing, noteExists, noteMissing, replaceOnce, type Replaced,
 } from './plan';
 import type { MovedLinks } from '../ports/vault';
 import type { ReviewSet } from './review';
 import { moveFailed, writeFailed } from './results';
+import { type RemoteCounts, totalOf, withoutNewRemoteContent } from './remote-content';
+import { remoteChangedSentence } from './results';
 
 /** A write's result; `applied` is what the undo journal records. The SDK mapping ignores it. */
 export type WriteToolResult = PluginToolResult & { applied?: { path: string; before: string | null; after: string } };
+
+/** Said in the descriptions of the three tools that write the agent's text (agent-note-remote-images, D9). */
+const REMOTE_SENTENCE = 'Images from the web and embeds of bases are written as links, and other content that would load from the web, or a formula with unusual commands, as text or code.';
 
 const CREATE_DESCRIPTION =
   'Create a new note in the user\'s Obsidian vault, written in Obsidian Flavored Markdown. '
   + 'Give the new note as its link, e.g. `[[Projects/Ideas]]`: a link with folders creates the note there, with missing folders; '
   + 'a link without a folder, e.g. `[[Ideas]]`, puts it where the user\'s Obsidian creates new notes. A vault path works too. '
   + 'The note is created at once; the user reviews the agent\'s changes afterwards. Fails if the link already names a note; use vault_edit_note to change one. '
-  + 'To rename or move a note, use vault_move_note.';
+  + 'To rename or move a note, use vault_move_note. '
+  + REMOTE_SENTENCE;
 
 const EDIT_DESCRIPTION =
   'Change a note in the user\'s Obsidian vault by replacing one passage, in Obsidian Flavored Markdown. Give the note as its link, '
@@ -39,13 +45,15 @@ const EDIT_DESCRIPTION =
   + 'current text (read it first with vault_read_note) and must occur exactly once; include surrounding lines to make it unique. '
   + 'The change applies at once; the user reviews the agent\'s changes afterwards. '
   + 'For several changes, call it once per change; each applies to the note as the calls before it left it. '
-  + 'To add text at the end of a note or a section, use vault_append_note.';
+  + 'To add text at the end of a note or a section, use vault_append_note. '
+  + REMOTE_SENTENCE;
 
 const APPEND_DESCRIPTION =
   'Add text at the end of a note in the user\'s Obsidian vault, in Obsidian Flavored Markdown. Use it for logs and lists that grow at the end. '
   + 'Give the note as its link, e.g. `[[Wiki/log]]` to add at the end of the note, or `[[Wiki/index#Concepts]]` to add at the end of that section, '
   + 'after its subsections; a vault path works too. No need to read the note first. '
-  + 'It never creates a note or a section: use vault_create_note for a new note. The change applies at once; the user reviews the agent\'s changes afterwards.';
+  + 'It never creates a note or a section: use vault_create_note for a new note. The change applies at once; the user reviews the agent\'s changes afterwards. '
+  + REMOTE_SENTENCE;
 
 const MOVE_DESCRIPTION =
   'Rename a note in the user\'s Obsidian vault or move it to another folder. Give the note as its link, e.g. `[[Inbox/Plan]]`, and its new place in new_path: '
@@ -54,6 +62,51 @@ const MOVE_DESCRIPTION =
   + 'The change applies at once; the user reviews the agent\'s changes afterwards.';
 
 const fmt = (n: number) => n.toLocaleString('en-US');
+
+/** What the shared step made of a write's text (D1). */
+type Safe =
+  | { type: 'safe'; text: string; counts: RemoteCounts }
+  | { type: 'nothing-left' }
+  | { type: 'too-large' }
+  | { type: 'unsafe' };
+
+/**
+ * The one helper that create, edit and append call (agent-note-remote-images, D1, ADR 0052): the text as it may be
+ * written. Pure, so `transform` may run it more than once. A step that throws is `unsafe`; the error and its text
+ * never reach a log.
+ */
+function makeSafe(before: string | null, after: string): Safe {
+  let result;
+  try {
+    result = withoutNewRemoteContent(before, after);
+  } catch {
+    return { type: 'unsafe' };
+  }
+  if (before !== null && result.text === before && totalOf(result.counts) > 0) return { type: 'nothing-left' };
+  if (result.text.length > NOTE_MAX_CHARS) return { type: 'too-large' };
+  return { type: 'safe', text: result.text, counts: result.counts };
+}
+
+const REFUSED_UNSAFE = 'the text holds content that would load from the web and could not be made safe, so nothing was written. Leave that content out';
+const REFUSED_NOTHING_LEFT = 'the change would only have made the note load content from the web, so nothing was written and the note is unchanged';
+
+/** The refusal of a write the step stopped, or null when it only changed the text. */
+function remoteRefusal(ctx: VaultToolContext, tool: WriteToolName, path: string, safe: Safe): WriteToolResult | null {
+  switch (safe.type) {
+    case 'unsafe': return refuseWrite(ctx, tool, path, 'remote content', REFUSED_UNSAFE);
+    case 'nothing-left': return refuseWrite(ctx, tool, path, 'remote content', REFUSED_NOTHING_LEFT);
+    case 'too-large': return refuseWrite(ctx, tool, path, 'too large', `the note would be larger than ${fmt(NOTE_MAX_CHARS)} characters`);
+    case 'safe': return null;
+  }
+}
+
+/** ", N remote pieces changed" for the info line, or nothing. */
+const piecesClause = (counts: RemoteCounts): string => {
+  const n = totalOf(counts);
+  return n === 0 ? '' : `, ${n} remote ${n === 1 ? 'piece' : 'pieces'} changed`;
+};
+
+const sentenceFor = (counts: RemoteCounts): string => (totalOf(counts) === 0 ? '' : ` ${remoteChangedSentence(counts)}`);
 
 /** The rules of the write tools: write access and nothing else. No card shows for a write, so no rule describes a call (write-without-card, Decision 8). */
 export function writeRules(): ToolRule[] {
@@ -134,7 +187,10 @@ export function moveNoteTool(ctx: VaultToolContext, queue: NoteWriteQueue, journ
 }
 
 /** What the last run of an edit's `transform` function found; the run that wrote is the last one (Decision 3). */
-type EditRecord = { type: 'replaced'; before: string; after: string } | Exclude<Replaced, { type: 'replaced' }>;
+type EditRecord =
+  | { type: 'replaced'; before: string; after: string; counts: RemoteCounts }
+  | { type: 'remote'; safe: Exclude<Safe, { type: 'safe' }> }
+  | Exclude<Replaced, { type: 'replaced' }>;
 
 /**
  * vault_edit_note: the checks, then one read-and-write step on the note's
@@ -158,8 +214,13 @@ async function editNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal: U
           record = replaced;
           return null;
         }
-        record = { type: 'replaced', before: text, after: replaced.after };
-        return replaced.after;
+        const safe = makeSafe(text, replaced.after);
+        if (safe.type !== 'safe') {
+          record = { type: 'remote', safe };
+          return null;
+        }
+        record = { type: 'replaced', before: text, after: safe.text, counts: safe.counts };
+        return safe.text;
       });
     } catch (error) {
       ctx.log.error(`Writing ${path} failed`, error);
@@ -168,14 +229,15 @@ async function editNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal: U
     const last = record as EditRecord | null;
     if (outcome === 'missing') return noteMissing(ctx, path);
     if (outcome !== 'written' || last?.type !== 'replaced') {
+      if (last?.type === 'remote') return remoteRefusal(ctx, tool, path, last.safe) ?? writeFailed(path);
       return last && last.type !== 'replaced' ? editRefusal(ctx, path, last) : writeFailed(path);
     }
 
     const applied = { path, before: last.before, after: last.after };
     journal.record({ id: call.toolCallId, tool, ...applied });
-    ctx.log.info(`Write applied: ${tool} ${path} (${fmt(last.before.length)} → ${fmt(last.after.length)} characters)`);
+    ctx.log.info(`Write applied: ${tool} ${path} (${fmt(last.before.length)} → ${fmt(last.after.length)} characters${piecesClause(last.counts)})`);
     const clause = ambiguityClause(link);
-    return { ok: true, text: `Edited ${noteLink(path)}: replaced 1 passage (${fmt(last.before.length)} → ${fmt(last.after.length)} characters).${clause === '' ? '' : ` ${clause}`}`, applied };
+    return { ok: true, text: `Edited ${noteLink(path)}: replaced 1 passage (${fmt(last.before.length)} → ${fmt(last.after.length)} characters).${sentenceFor(last.counts)}${clause === '' ? '' : ` ${clause}`}`, applied };
   });
 }
 
@@ -189,20 +251,23 @@ async function createNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal:
   const { path, content, placement, droppedDisplay } = checked.check;
 
   return queue.run(path, async (): Promise<WriteToolResult> => {
+    const safe = makeSafe(null, content);
+    const stopped = remoteRefusal(ctx, tool, path, safe);
+    if (stopped !== null || safe.type !== 'safe') return stopped ?? writeFailed(path);
     let outcome: 'created' | 'exists';
     try {
-      outcome = await ctx.port.createIfAbsent(path, content);
+      outcome = await ctx.port.createIfAbsent(path, safe.text);
     } catch (error) {
       ctx.log.error(`Writing ${path} failed`, error);
       return writeFailed(path);
     }
     if (outcome !== 'created') return noteExists(ctx, path);
 
-    const applied = { path, before: null, after: content };
+    const applied = { path, before: null, after: safe.text };
     journal.record({ id: call.toolCallId, tool, ...applied });
-    ctx.log.info(`Write applied: ${tool} ${path} (new, ${fmt(content.length)} characters, placed by ${placement})`);
+    ctx.log.info(`Write applied: ${tool} ${path} (new, ${fmt(safe.text.length)} characters, placed by ${placement}${piecesClause(safe.counts)})`);
     const dropped = droppedDisplay === undefined ? '' : ` The display text \`${droppedDisplay}\` was dropped.`;
-    return { ok: true, text: `Created ${noteLink(path)} (${fmt(content.length)} characters).${dropped}`, applied };
+    return { ok: true, text: `Created ${noteLink(path)} (${fmt(safe.text.length)} characters).${sentenceFor(safe.counts)}${dropped}`, applied };
   });
 }
 
@@ -213,7 +278,10 @@ function sectionLink(path: string, heading: string): string {
 }
 
 /** What the last run of an append's `transform` function found; the run that wrote is the last one. */
-type AppendRecord = (Extract<Appended, { type: 'appended' }> & { before: string }) | Exclude<Appended, { type: 'appended' }>;
+type AppendRecord =
+  | (Extract<Appended, { type: 'appended' }> & { before: string; counts: RemoteCounts })
+  | { type: 'remote'; safe: Exclude<Safe, { type: 'safe' }> }
+  | Exclude<Appended, { type: 'appended' }>;
 
 /**
  * vault_append_note: the checks, then one read-and-write step on the note's current text, inside the note's
@@ -237,8 +305,13 @@ async function appendNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal:
           record = appended;
           return null;
         }
-        record = { ...appended, before: text };
-        return appended.after;
+        const safe = makeSafe(text, appended.after);
+        if (safe.type !== 'safe') {
+          record = { type: 'remote', safe };
+          return null;
+        }
+        record = { ...appended, after: safe.text, before: text, counts: safe.counts };
+        return safe.text;
       });
     } catch (error) {
       ctx.log.error(`Writing ${path} failed`, error);
@@ -247,6 +320,7 @@ async function appendNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal:
     const last = record as AppendRecord | null;
     if (outcome === 'missing') return appendRefusal(ctx, path, link, { type: 'missing' });
     if (outcome !== 'written' || last?.type !== 'appended') {
+      if (last?.type === 'remote') return remoteRefusal(ctx, tool, path, last.safe) ?? writeFailed(path);
       return last && last.type !== 'appended' ? appendRefusal(ctx, path, link, last) : writeFailed(path);
     }
 
@@ -254,10 +328,10 @@ async function appendNote(ctx: VaultToolContext, queue: NoteWriteQueue, journal:
     journal.record({ id: call.toolCallId, tool, ...applied });
     const added = `${fmt(last.lines)} ${last.lines === 1 ? 'line' : 'lines'}`;
     const sizes = `${fmt(last.before.length)} → ${fmt(last.after.length)} characters`;
-    ctx.log.info(`Write applied: ${tool} ${path} (${last.where}, ${added}, ${sizes})`);
+    ctx.log.info(`Write applied: ${tool} ${path} (${last.where}, ${added}, ${sizes}${piecesClause(last.counts)})`);
     const target = heading === null ? `the end of ${noteLink(path)}` : sectionLink(path, heading);
     const clause = ambiguityClause(link);
-    return { ok: true, text: `Appended ${added} to ${target} (${sizes}).${clause === '' ? '' : ` ${clause}`}`, applied };
+    return { ok: true, text: `Appended ${added} to ${target} (${sizes}).${sentenceFor(last.counts)}${clause === '' ? '' : ` ${clause}`}`, applied };
   });
 }
 

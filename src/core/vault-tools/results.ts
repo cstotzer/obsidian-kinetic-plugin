@@ -119,3 +119,27 @@ export function moveFailed(from: string): ToolFailure {
     reason: 'write failed',
   };
 }
+
+// ── Remote content (agent-note-remote-images, design.md D9) ──
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * What a write changed so that the note loads nothing from the web, said to the agent and, shortened, to the user.
+ * Never an address, host, alternative text or any part of the text.
+ */
+export function remoteChangedParts(counts: { images: number; embeds: number; html: number; formulas: number; blocks: number }): string[] {
+  const parts: string[] = [];
+  if (counts.images > 0) parts.push(`${plural(counts.images, 'image was', 'images were')} written as ${counts.images === 1 ? 'a link' : 'links'}`);
+  if (counts.embeds > 0) parts.push(`${plural(counts.embeds, 'embed of a base was', 'embeds of bases were')} written as ${counts.embeds === 1 ? 'a link' : 'links'}`);
+  if (counts.html > 0) parts.push(`${plural(counts.html, 'HTML element was', 'HTML elements were')} written as ${counts.html === 1 ? 'a link or text' : 'links or text'}`);
+  if (counts.formulas > 0) parts.push(`${plural(counts.formulas, 'formula was', 'formulas were')} written as code`);
+  if (counts.blocks > 0) parts.push(`${plural(counts.blocks, 'block was', 'blocks were')} written as code`);
+  return parts.map((part, i) => (i === 0 ? part : part.replace(/ (?:was|were) written as /, ' as ')));
+}
+
+export function remoteChangedSentence(counts: { images: number; embeds: number; html: number; formulas: number; blocks: number }): string {
+  const parts = remoteChangedParts(counts);
+  const list = parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return `Changed so that the note loads nothing from the web: ${list}. The note's text differs there from what you sent; read the note before you edit those places.`;
+}
