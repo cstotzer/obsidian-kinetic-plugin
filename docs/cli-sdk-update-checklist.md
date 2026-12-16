@@ -72,6 +72,7 @@ File: `tests-integration/vault-skills.test.cjs` (vault-skills, [ADR 0047](adr/00
 
 - [ ] **Moving notes:** re-run the probe of `openspec/changes/archive/2026-12-15-vault-move-note/tasks.md` task 1.2 (event order, queued second rename, missing folder) and `tests/obsidian-vault-write.test.cjs`.
 - [ ] **Chat Markdown** ([ADR 0051](adr/0051-text-in-the-chat-is-untrusted-when-it-is-rendered.md)): repeat the dev-vault probes of `openspec/changes/archive/2026-12-15-safe-reply-rendering/tasks.md` 1.2 (b) and (c) (processor order, marks in Obsidian's parser) and 4.2.
+- [ ] **Remote content in notes** ([ADR 0052](adr/0052-agent-writes-add-nothing-remote-to-a-note.md)): repeat the probes of `openspec/changes/agent-note-remote-images/tasks.md` 1.1 (what each form loads, in Reading view and Live Preview) and check the list of Obsidian's own live blocks for a new one that can load.
 - [ ] **Formulas:** repeat the formula check of 4.2 too, since MathJax may change (a command it reads differently makes a hole).
 
 ## After a Latent update

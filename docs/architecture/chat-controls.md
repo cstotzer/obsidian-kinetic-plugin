@@ -4,6 +4,8 @@ Sending, the queue, Stop, Edit, Regenerate and prompt recall. What it does: [spe
 
 ## Source files
 
+Insert (`NoteActions.insert`, `src/ui/chat/note-actions.ts`) goes through `planInsertion` (`src/core/vault-tools/insertion.ts`, [ADR 0052](../adr/0052-agent-writes-add-nothing-remote-to-a-note.md)) and makes one `replaceRange`; Copy gives the reply as written.
+
 ### `src/ui/chat/send-flow.ts`
 
 - `SendFlow(host, run, deps)`: sending, the queue, Stop, Edit and Regenerate.

@@ -923,6 +923,7 @@ async function loadedEditorPlugin() {
   const edits = [];
   const editor = {
     getSelection: () => 'selected text',
+    getValue: () => '',
     getCursor: (which) => ({ line: which === 'from' ? 0 : 1, ch: 0 }),
     posToOffset: (pos) => (pos.line === 0 ? 2 : 14),
     offsetToPos: (offset) => ({ line: offset, ch: 0 }),

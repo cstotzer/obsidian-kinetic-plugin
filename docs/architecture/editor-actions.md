@@ -8,7 +8,7 @@ Actions on the selection in a note. What it does: [spec](../../openspec/specs/ed
 2. A Copilot session is created through the runtime with system prompt plus selection/context (it waits while Copilot starts; in any other state that isn't ready the action stops with a notice)
 3. `runTurn()` sends the prompt and forwards the main agent's text chunks (`message-delta` turn events, mapped from `assistant.message_delta` by the SDK adapter) while the turn runs
 4. The spinner plugin's `processText()` updates CM6 decorations for the live preview
-5. When the turn completes (`session.idle`), the text is inserted as one undo step, or reviewed via the inline diff. A failed, inactive or cancelled turn inserts nothing
+5. When the turn completes (`session.idle`), the text goes through `planInsertion` (`core/vault-tools/insertion.ts`, ADR 0052): remote content is written as a link or text, and the result is inserted with one `replaceRange` (one undo step) or reviewed via the inline diff, which shows what Keep writes; Keep checks again on the editor's text of that moment. A result that cannot be made safe, or would only make something load, inserts nothing, with a notice and one warn line. A failed, inactive or cancelled turn inserts nothing
 6. Decorations are cleared and the session is disconnected in the background
 
 ## Key patterns
