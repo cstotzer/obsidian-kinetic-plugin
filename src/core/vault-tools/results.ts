@@ -143,3 +143,10 @@ export function remoteChangedSentence(counts: { images: number; embeds: number; 
   const list = parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
   return `Changed so that the note loads nothing from the web: ${list}. The note's text differs there from what you sent; read the note before you edit those places.`;
 }
+
+/** The first sentence of the result sentence: what the user's notice says about an editor action (D11). */
+export function remoteChangedFirstSentence(counts: { images: number; embeds: number; html: number; formulas: number; blocks: number }): string {
+  const parts = remoteChangedParts(counts);
+  const list = parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return `Changed so that the note loads nothing from the web: ${list}.`;
+}

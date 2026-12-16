@@ -4,6 +4,7 @@
 // writes a reply into a note. A plain class the chat view builds; it reaches
 // the app and the view through its deps, not the view itself (design.md Q2).
 import { Keymap, MarkdownView, Notice, Platform, getLinkpath, type App } from 'obsidian';
+import { INSERTION_NOTHING_NOTICE, INSERTION_UNSAFE_NOTICE, planInsertion } from '../../core/vault-tools/insertion';
 import type { ChatViewHost } from './chat-view-host';
 import type { Log } from '../../core/diagnostics/logger';
 import { vaultPathCandidates, type NoteLinkKind } from '../../core/chat/note-links';
@@ -185,9 +186,17 @@ export class NoteActions {
     const editor = markdownView.editor;
     const cursor = editor.getCursor();
 
-    // Insert content at cursor position
-    editor.replaceRange('\n' + content + '\n', cursor);
+    // The reply goes through the rule for remote content for the whole note (D11): one replaceRange, one undo step.
+    const offset = editor.posToOffset(cursor);
+    const plan = planInsertion(editor.getValue(), offset, offset, '\n' + content + '\n');
+    if (plan.type !== 'change') {
+      if (plan.type === 'unsafe') this.host.log('chat-controls').warn('Insert refused (remote content)');
+      new Notice(plan.type === 'unsafe' ? INSERTION_UNSAFE_NOTICE : INSERTION_NOTHING_NOTICE);
+      return;
+    }
+    if (plan.from === offset && plan.to === offset) editor.replaceRange(plan.text, cursor);
+    else editor.replaceRange(plan.text, editor.offsetToPos(plan.from), editor.offsetToPos(plan.to));
 
-    new Notice('Content inserted into document');
+    new Notice('Content inserted into document' + (plan.notice === '' ? '' : ' ' + plan.notice));
   }
 }

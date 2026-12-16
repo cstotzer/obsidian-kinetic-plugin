@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { loadSource } = require('./helpers/load-source.cjs');
 const { recordingLogger } = require('./helpers/recording-log.cjs');
 const { FakeElement } = require('./helpers/fake-dom.cjs');
+const { fakeEditor } = require('./helpers/fake-editor.cjs');
 
 const notices = [];
 class Notice { constructor(message) { notices.push(message); } }
@@ -99,7 +100,7 @@ test('note actions: Insert writes at the cursor of the active note', () => {
   notices.length = 0;
   const { notes, app } = setup();
   const written = [];
-  const view = Object.assign(new MarkdownView(), { editor: { getCursor: () => ({ line: 2, ch: 1 }), replaceRange: (text, at) => written.push([text, at]) } });
+  const view = Object.assign(new MarkdownView(), { editor: { getValue: () => '', getCursor: () => ({ line: 2, ch: 1 }), posToOffset: () => 0, replaceRange: (text, at) => written.push([text, at]) } });
   app.workspace.getActiveViewOfType = () => view;
   notes.insert('hello');
   assert.deepEqual(written, [['\nhello\n', { line: 2, ch: 1 }]]);
@@ -303,4 +304,55 @@ test('note actions: the mark never makes an existing note open differently, and 
   gone.notes.open(click(link({ 'data-href': 'Ideas/New', 'data-note-path': 'Ideas/New.md' })));
   assert.deepEqual(gone.opened, []);
   assert.deepEqual(notices, ['Note not found: New']);
+});
+
+// Insert and remote content (agent-note-remote-images, design.md D11).
+const IMG = '![Sales](https://cdn.example.com/sales.png)';
+const withEditor = (editor) => {
+  const ctx = setup();
+  ctx.app.workspace.getActiveViewOfType = () => Object.assign(new MarkdownView(), { editor });
+  return ctx;
+};
+
+test('note actions: Insert writes a remote image as a link, leaves the user\'s own image, in one replaceRange, and the notice names it', () => {
+  notices.length = 0;
+  const mine = '![Trip](https://photos.example.com/1.jpg)\n';
+  const editor = fakeEditor(mine + 'End', mine.length);
+  const { notes, entries } = withEditor(editor);
+  notes.insert(IMG);
+  assert.equal(editor.edits.length, 1);
+  assert.equal(editor.text, mine + '\n[Sales (cdn.example.com)](https://cdn.example.com/sales.png)\nEnd');
+  assert.deepEqual(notices, ['Content inserted into document Changed so that the note loads nothing from the web: 1 image was written as a link.']);
+  assert.ok(!entries.some((e) => e.text.includes('example.com')));
+});
+
+test('note actions: Insert changes the user\'s reference outside the inserted text, still in one replaceRange (attack 59)', () => {
+  notices.length = 0;
+  const before = '![Trip][trip]\n\nEnd';
+  const editor = fakeEditor(before, before.length);
+  const { notes } = withEditor(editor);
+  notes.insert('[trip]: https://photos.example.com/1.jpg');
+  assert.equal(editor.edits.length, 1);
+  assert.ok(!/!\[Trip\]\[trip\]/.test(editor.text), editor.text);
+});
+
+test('note actions: Insert whose check throws inserts nothing, shows the notice and logs one warn line without the text', () => {
+  notices.length = 0;
+  const real = loadSource('core/vault-tools/remote-content.ts');
+  const { NoteActions: Broken } = loadSource('ui/chat/note-actions.ts', {
+    obsidian: { Notice, MarkdownView, Keymap: {}, getLinkpath: (x) => x, Platform: platform },
+    './remote-content': { ...real, safeInsertion: () => { throw new Error('secret https://cdn.example.com'); } },
+  });
+  const { logger, entries } = recordingLogger();
+  const editor = fakeEditor('Note', 4);
+  const view = Object.assign(new MarkdownView(), { editor });
+  const app = { workspace: { getActiveViewOfType: () => view } };
+  const notes = new Broken({ log: (source) => logger.forSource(source), noteNames: () => null, noteInScope: () => true }, { app: () => app, hoverParent: {}, hoverSource: 'x' });
+  notes.insert(IMG);
+  assert.equal(editor.edits.length, 0);
+  assert.deepEqual(notices, ['Nothing was inserted: the text holds content that would load from the web and could not be made safe.']);
+  const warns = entries.filter((e) => e.level === 'warn');
+  assert.equal(warns.length, 1);
+  assert.equal(warns[0].source, 'chat-controls');
+  assert.ok(!entries.some((e) => /example\.com|secret/.test(e.text)));
 });
