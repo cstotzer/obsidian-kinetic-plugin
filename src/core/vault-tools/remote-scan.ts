@@ -24,10 +24,16 @@ export interface Piece {
 /** An address whose text is longer than this is judged as unclear (it becomes a link or text, never stays). */
 const REACH = 2000;
 const TAG_REACH = 4000;
-const KEY_REACH = 4000;
+/** Mermaid's own character codes (`#58;`), and the ones it hands on. */
+const DIAGRAM_ESCAPE = /[\\&]|#\w+;/;
+/** A key that equals no other: its piece is always new. */
+export const NO_KEY = '';
+/** A key up to this length does not count against the note's budget. */
+const FREE_KEY = 200;
 
 const CONTROL = /\p{Cc}/u;
-const CHARACTER_CODE = /&[#A-Za-z0-9]+;/;
+/** HTML also reads a numeric code without its semicolon; no name without one stands for `:`, `/` or a backslash. */
+const CHARACTER_CODE = /&(?:#|[A-Za-z0-9]+;)/;
 
 function decodePercent(value: string): string {
   return value.replace(/%[0-9a-fA-F]{2}/g, (m) => String.fromCharCode(parseInt(m.slice(1), 16)));
@@ -65,7 +71,8 @@ function baseFile(target: string): string | null {
 
 const SIZE = /\\?\|\d+(?:x\d+)?\s*$/;
 
-const normalizeLabel = (label: string): string => label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+/** Upper case first: Obsidian compares labels that way, so `ß` is `ss` and `ſ` is `s`. */
+const normalizeLabel = (label: string): string => label.toUpperCase().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 /** Sorted positions of a needle, and the first one at or after an index. */
 function positions(text: string, needle: string): Int32Array {
@@ -112,6 +119,21 @@ interface Scan {
   firstDoubleDollar: number;
   remoteDefs: Map<string, Set<string>>;
   wildcard: Set<string>;
+  /** Characters the long keys may still hold, so that a note made of one stop sequence stays linear (D10). */
+  keyBudget: number;
+}
+
+/**
+ * A key that holds the whole piece (D4): a shortened one would let a changed piece pass as the old one, and one with
+ * the place in it would take a piece of the user for new when the text above it changes. `NO_KEY` when the note's
+ * long keys are used up.
+ */
+function wholeKey(s: Scan, prefix: string, length: number, body: () => string): string {
+  if (length > FREE_KEY) {
+    if (length > s.keyBudget) return NO_KEY;
+    s.keyBudget -= length;
+  }
+  return prefix + body();
 }
 
 function lineOf(s: Scan, index: number): number {
@@ -156,6 +178,7 @@ function matchPairs(text: string, mask: Uint8Array, open: string, close: string)
 }
 
 /** The labels with a definition that holds an address outside the vault (D2). */
+const WHITE = /\s/;
 const ADDRESS_WORD = /[^\s>]{0,512}/y;
 
 function collectDefinitions(s: Scan): void {
@@ -165,12 +188,9 @@ function collectDefinitions(s: Scan): void {
   const brackets = positions(text, '[');
   for (const at of marks) {
     if (s.code.mask[at] === 1) continue;
+    // The address can stand on the next line, also behind quote marks and with Windows line endings.
     let i = at + 2;
-    while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++;
-    if (text[i] === '\n') {
-      i++;
-      while (i < text.length && (text[i] === ' ' || text[i] === '\t')) i++;
-    }
+    while (i < text.length && (text[i] === '>' || WHITE.test(text[i]))) i++;
     if (text[i] === '<') i++;
     ADDRESS_WORD.lastIndex = i;
     const word = ADDRESS_WORD.exec(text)?.[0] ?? '';
@@ -248,6 +268,7 @@ function build(text: string, code: CertainCode): Scan {
     firstDoubleDollar,
     remoteDefs: new Map(),
     wildcard: new Set(),
+    keyBudget: text.length * 8 + 100_000,
   };
   collectDefinitions(scan);
   return scan;
@@ -274,10 +295,6 @@ function fileNameOf(target: string): string {
   return parts[parts.length - 1];
 }
 
-function uniqueKey(prefix: string, start: number): string {
-  return `${prefix}@${start}`;
-}
-
 /** Whether the image at [start, end) is alone inside the text of a link: `[![a](b)](c)`. */
 function insideLink(text: string, start: number, end: number): boolean {
   return text[start - 1] === '[' && text[end] === ']' && text[end + 1] === '(' && slashesBefore(text, start - 1) % 2 === 0 && !(start >= 2 && text[start - 2] === '!');
@@ -295,9 +312,11 @@ function scanImages(s: Scan, out: Piece[]): void {
     const lb = p + 1;
     const nl = firstAtOrAfter(s.newlines, lb);
     const lineEnd = nl < 0 ? text.length : nl;
-    const unclear = (): void => {
-      out.push({ kind: 'image', start: q, end: p + 1, key: `u:${text.slice(p, Math.min(lineEnd, p + 120))}`, repl: '' });
+    // `to` is where the parts that decide what it shows end, as far as they can be told.
+    const unclear = (prefix = 'u:', to = lineEnd): void => {
+      out.push({ kind: 'image', start: q, end: p + 1, key: wholeKey(s, prefix, to - p, () => text.slice(p, to)), repl: '' });
     };
+    const partsEnd = (open: number): number => Math.max(s.parenClose[open], s.bracketClose[open], lineEnd - 1) + 1;
 
     if (text[lb + 1] === '[') {
       const j = firstAtOrAfter(s.doubleClose, lb + 2);
@@ -305,13 +324,13 @@ function scanImages(s: Scan, out: Piece[]): void {
         unclear();
         continue;
       }
-      const raw = text.slice(p, j + 2);
       const after = text[j + 2];
-      if (after === '(' || after === '[' || after === ':') {
-        out.push({ kind: 'image', start: q, end: p + 1, key: `w:${raw}`, repl: '' });
+      const target = text.slice(lb + 2, j);
+      // A bracket in the target: no wikilink, so an image can stand before the `]]` found here.
+      if (after === '(' || after === '[' || after === ':' || /[[\]]/.test(target)) {
+        unclear('w:', after === '(' || after === '[' ? partsEnd(j + 2) : lineEnd);
         continue;
       }
-      const target = text.slice(lb + 2, j);
       if (baseFile(target) !== null) {
         const bare = target.replace(SIZE, '');
         out.push({ kind: 'embed', start: q, end: j + 2, key: `e:${bare}`, repl: `[[${bare}]]` });
@@ -321,7 +340,7 @@ function scanImages(s: Scan, out: Piece[]): void {
 
     const c = s.bracketClose[lb];
     if (c < 0 || c - lb > REACH) {
-      unclear();
+      unclear('u:', c < 0 ? lineEnd : partsEnd(c + 1));
       continue;
     }
     const alt = text.slice(lb + 1, c);
@@ -333,7 +352,7 @@ function scanImages(s: Scan, out: Piece[]): void {
     if (next === '(') {
       const e = s.parenClose[c + 1];
       if (e < 0 || e - c > REACH) {
-        unclear();
+        unclear('u:', e < 0 ? lineEnd : e + 1);
         continue;
       }
       inside = text.slice(c + 2, e);
@@ -459,13 +478,14 @@ function scanHtml(s: Scan, out: Piece[]): void {
     const eq = firstAtOrAfter(s.equals, p);
     if (eq < 0 || eq >= end) continue;
     const long = end - p > TAG_REACH;
-    const tag = long ? `${text.slice(p, p + 200)}@${p}` : text.slice(p, end);
+    const tag = long ? '' : text.slice(p, end);
+    const key = wholeKey(s, 'h:', end - p, () => text.slice(p, end));
     const escaped = slashesBefore(text, p) % 2 === 1;
     const verdict: TagVerdict = long || escaped ? { type: 'text' } : judgeTag(tag.replace(/\n[ \t]*(?:>[ \t]*)+/g, '\n'));
     if (verdict.type === 'fine') continue;
     if (verdict.type === 'link') {
       const host = hostOf(verdict.src) as string;
-      out.push({ kind: 'html', start: p, end, key: `h:${tag}`, repl: `<a href="${verdict.src}">${verdict.label} (${host})</a>` });
+      out.push({ kind: 'html', start: p, end, key, repl: `<a href="${verdict.src}">${verdict.label} (${host})</a>` });
       continue;
     }
     const dollar = lastBefore(s.dollars, p);
@@ -474,7 +494,7 @@ function scanHtml(s: Scan, out: Piece[]): void {
       kind: 'html',
       start: escaped ? p - 1 : p,
       end: p + 1,
-      key: `h:${tag}`,
+      key,
       repl: inFormulaBlock ? '< ' : '&lt;',
     });
   }
@@ -525,7 +545,7 @@ function scanFormulas(s: Scan, out: Piece[]): void {
     }
     const open = dollar >= 0 && dollar >= blockStartOf(s, b) ? dollar : blockStartOf(s, b);
     const close = firstAtOrAfter(s.dollars, b + 1);
-    out.push({ kind: 'formula', start: b, end: b + 1, key: `f:${text.slice(open, Math.min(close < 0 ? text.length : close + 1, open + KEY_REACH))}`, repl: '\\ ' });
+    out.push({ kind: 'formula', start: b, end: b + 1, key: wholeKey(s, 'f:', (close < 0 ? text.length : close + 1) - open, () => text.slice(open, close < 0 ? text.length : close + 1)), repl: '\\ ' });
   }
 }
 
@@ -613,7 +633,7 @@ function scanLiveBlocks(s: Scan, out: Piece[]): void {
   const rows = s.starts.length;
   const lineText = (row: number): string => text.slice(s.starts[row], row + 1 < rows ? s.starts[row + 1] - 1 : text.length).replace(/\r$/, '');
   // Prefix counts over the lines, made on first use.
-  interface Tables { addressRows: Int32Array; escapeRows: Int32Array; address: Int32Array; escape: Int32Array; node: Int32Array; closers: Array<{ row: number; char: string; length: number; depth: number; indent: number }> }
+  interface Tables { address: Int32Array; escape: Int32Array; node: Int32Array; closers: Array<{ row: number; char: string; length: number; depth: number; indent: number }> }
   let prefix: Tables | null = null;
   const tables = (): Tables => {
     if (prefix !== null) return prefix;
@@ -621,14 +641,10 @@ function scanLiveBlocks(s: Scan, out: Piece[]): void {
     const escape = new Int32Array(rows + 1);
     const node = new Int32Array(rows + 1);
     const closers: Tables['closers'] = [];
-    const addressList: number[] = [];
-    const escapeList: number[] = [];
     for (let row = 0; row < rows; row++) {
       const line = lineText(row);
       const hasAddress = /\/\/|https?:/i.test(line);
-      const hasEscape = /[\\&]/.test(line);
-      if (hasAddress) addressList.push(row);
-      if (hasEscape) escapeList.push(row);
+      const hasEscape = DIAGRAM_ESCAPE.test(line);
       address[row + 1] = address[row] + (hasAddress ? 1 : 0);
       escape[row + 1] = escape[row] + (hasEscape ? 1 : 0);
       node[row + 1] = node[row] + (line.includes('@{') ? 1 : 0);
@@ -636,7 +652,7 @@ function scanLiveBlocks(s: Scan, out: Piece[]): void {
       const m = /^(`{3,}|~{3,})[ \t]*$/.exec(q.rest);
       if (m !== null) closers.push({ row, char: m[1][0], length: m[1].length, depth: q.depth, indent: q.indent });
     }
-    prefix = { addressRows: Int32Array.from(addressList), escapeRows: Int32Array.from(escapeList), address, escape, node, closers };
+    prefix = { address, escape, node, closers };
     return prefix;
   };
 
@@ -674,27 +690,18 @@ function scanLiveBlocks(s: Scan, out: Piece[]): void {
     const bodyStart = bodyFrom < rows ? s.starts[bodyFrom] : text.length;
     const bodyEnd = closeRow < rows ? Math.max(bodyStart, s.starts[closeRow] - 1) : text.length;
     if (kind === 'base') {
-      const body = text.slice(bodyStart, bodyEnd);
-      out.push(piece(body.length > KEY_REACH ? uniqueKey('b', at) : `b:${body}`));
+      out.push(piece(wholeKey(s, 'b:', bodyEnd - bodyStart, () => text.slice(bodyStart, bodyEnd))));
       continue;
     }
     const hasNode = t.node[closeRow] - t.node[bodyFrom] > 0;
-    const addressRows: number[] = [];
-    let count = 0;
-    for (let r = firstAtOrAfter(t.addressRows, bodyFrom); r >= 0 && r < closeRow && count <= 200; r = firstAtOrAfter(t.addressRows, r + 1)) {
-      addressRows.push(r);
-      count++;
-    }
-    if (hasNode) {
-      for (let r = firstAtOrAfter(t.escapeRows, bodyFrom); r >= 0 && r < closeRow && count <= 200; r = firstAtOrAfter(t.escapeRows, r + 1)) {
-        if (!addressRows.includes(r)) addressRows.push(r);
-        count++;
-      }
-      addressRows.sort((a, b) => a - b);
-    }
-    if (addressRows.length === 0) continue;
-    const joined = count > 200 ? null : addressRows.map(lineText).join('\n');
-    out.push(piece(joined === null || joined.length > KEY_REACH ? uniqueKey('m', at) : `m:${joined}`));
+    const hasRows = (counts: Int32Array): boolean => counts[closeRow] - counts[bodyFrom] > 0;
+    if (!hasRows(t.address) && !(hasNode && hasRows(t.escape))) continue;
+    // The lines that could hold an address; only they are the key, so the user may change the rest of the diagram.
+    out.push(piece(wholeKey(s, 'm:', bodyEnd - bodyStart, () => {
+      const lines: string[] = [];
+      for (let r = bodyFrom; r < closeRow; r++) if (t.address[r + 1] > t.address[r] || (hasNode && t.escape[r + 1] > t.escape[r])) lines.push(lineText(r));
+      return lines.join('\n');
+    })));
   }
 }
 

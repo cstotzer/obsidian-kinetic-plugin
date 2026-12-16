@@ -128,3 +128,32 @@ test('an empty note and a note of one character', () => {
   assert.equal(certainCode('').uncertainFrom, 0);
   assert.equal(certainCode('x').mask.length, 1);
 });
+
+test('a line that looks like a closing line at another column makes the rest uncertain', () => {
+  for (const closer of ['  ```', '   ```', '\t```', '    ```', '> ```', '```\u00a0']) assert.equal(codeAt(rows('```', 'x', closer, IMG, '```')), false, JSON.stringify(closer));
+  assert.equal(codeAt(rows('- a', '  ```', '  x', '    ```', `  ${IMG}`, '  ```')), false, 'in a list item');
+  assert.equal(codeAt(rows('````', '  ```', IMG, '````')), true, 'a shorter one closes nothing');
+  assert.equal(codeAt(rows('~~~', '  ```', IMG, '~~~')), true, 'one of the other character closes nothing');
+});
+
+test('frontmatter counts only where both views see it', () => {
+  assert.equal(codeAt(rows('---', '```', '...', '```', IMG, '```')), false, 'closed by dots');
+  assert.equal(codeAt(rows('--- ', '```', '---', '```', IMG, '```')), false, 'a space after the first line');
+  assert.equal(codeAt(rows('---', '```', '---', '```', IMG, '```')), false, 'a fence in it');
+});
+
+test('inline code after something that could take its backtick is uncertain, and so is every span after it', () => {
+  for (const line of [
+    `[x](\`) ${IMG} \` z`, `[x](<)\`>) ${IMG} \` z`, `[x](y "\`") ${IMG} \` z`, `[x](a(b)\`) ${IMG} \` z`,
+    `https://e.example/\` ${IMG} \` z`, `www.e.example/\` ${IMG} \` z`, `==a\`== ${IMG} \` z`,
+    `[n\`] b\` c \`${IMG}\``, `==a\`== b\` c \`${IMG}\``, `a \`b\n\`${IMG}\``, `\`a | ${IMG}\``,
+  ]) assert.equal(codeAt(line), false, line);
+  assert.equal(codeAt(`<?x\n\n\`\`\`\n${IMG}\n\`\`\``), false, 'a processing instruction');
+});
+
+test('inline code in ordinary text stays certain', () => {
+  for (const line of [
+    `Write \`${IMG}\` for an image`, `**Note:** see [the docs](https://e.example/a) and use \`${IMG}\``, `- \`a=b\`, \`x[0]\` and \`${IMG}\``,
+    `# Use \`${IMG}\``, `my_note has \`${IMG}\``, `Open https://e.example/a and write \`${IMG}\``,
+  ]) assert.equal(codeAt(line), true, line);
+});

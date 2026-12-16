@@ -271,7 +271,33 @@ test('remote content that was in the note before stays; a copy of it is changed'
   assert.equal(written(html, `${html}\nx`), `${html}\nx`);
   const formula = 'The salt `$\\ce{x}$`';
   assert.equal(written('A $\\ce{x}$ b', 'A $\\ce{x}$ b\nmore'), 'A $\\ce{x}$ b\nmore', 'the user\'s formula');
-  assert.equal(written(formula, `${formula}\n$\\ce{x}$`), `${formula}\n$\\ ce{x}$`, 'a span with a dollar sign stands before, so a space follows the backslash');
+  assert.equal(written(formula, `${formula}\n$\\ce{x}$`), `${formula}\n\`$\\ce{x}$\``, 'the dollar sign in certain code does not count');
+});
+
+test('a long piece of the user stays when the text above it changes, and a changed one is new', () => {
+  const long = {
+    'a base block': rows('```base', 'views:', ...Array.from({ length: 400 }, (_, i) => `  - type: table ${i}`), '```'),
+    'a diagram': rows('```mermaid', 'flowchart LR', ...Array.from({ length: 250 }, (_, i) => `  click A${i} "https://x.example/${i}"`), '```'),
+    'an HTML image': `<img alt="q" src="data:image/png;base64,${'A'.repeat(6000)}">`,
+    'an image with a long address': `![q](https://x.example/${'a'.repeat(3000)})`,
+    'a long formula': `$$a ${'+ b '.repeat(2000)} \\ce{x}$$`,
+  };
+  for (const [name, piece] of Object.entries(long)) {
+    const before = `Status: draft\n\n${piece}\n`;
+    const after = before.replace('draft', 'done and more');
+    assert.equal(written(before, after), after, name);
+    const at = before.length - 12;
+    const changed = `${before.slice(0, at)}Z${before.slice(at)}`;
+    assert.notEqual(written(before, changed), changed, `${name}, changed far behind its start`);
+  }
+  assert.equal(written('![[]](v.png)', `![[]](${U})`), `[[]](${U})`, 'an unclear embed whose address changes');
+});
+
+test('VERIFY-1: forms made by two or three writes', () => {
+  const fence = rows('```', 'x', `![a](${U})`, '```');
+  assert.equal(sequence(fence, fence.replace('x\n', 'x\n  ```\n')).includes('!['), false, 'a closing line at another column is put above an example');
+  assert.equal(sequence('![x][a]\r\n', '![x][a]\r\n\r\n[a]:\r\n', `![x][a]\r\n\r\n[a]:\r\n${U}\r\n`).includes('!['), false, 'an address on a line of its own');
+  assert.equal(sequence('![x][a]\n\n> [a]:\n', `![x][a]\n\n> [a]:\n> ${U}\n`).includes('!['), false, 'the same in a quote');
 });
 
 test('a reference of the user that gets an address from the agent shows as a link', () => {

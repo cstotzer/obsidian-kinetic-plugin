@@ -7,7 +7,7 @@
 // by their harmless forms, last first, and the text is scanned again until nothing is new.
 
 import { certainCode } from './certain-code';
-import { type Piece, type PieceKind, scanPieces } from './remote-scan';
+import { NO_KEY, type Piece, type PieceKind, scanPieces } from './remote-scan';
 
 export interface RemoteCounts {
   images: number;
@@ -59,7 +59,7 @@ function newPieces(pieces: readonly Piece[], allowed: ReadonlyMap<string, number
   }
   const found: Piece[] = [];
   for (const [key, list] of byKey) {
-    const surplus = list.length - (allowed.get(key) ?? 0);
+    const surplus = list.length - (key === NO_KEY ? 0 : allowed.get(key) ?? 0);
     if (surplus <= 0) continue;
     const touches = (piece: Piece): boolean => region !== null && piece.start < Math.max(region[1], region[0] + 1) && piece.end > region[0];
     const ordered = region === null ? list : [...list.filter(touches), ...list.filter((piece) => !touches(piece))];

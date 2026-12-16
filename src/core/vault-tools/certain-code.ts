@@ -3,7 +3,7 @@
 //
 // Only a fenced block or an inline code span that fits a strict rule counts. Everything after a doubtful place
 // (a fence that does not fit, `%%`, `$$`, an HTML comment or declaration, `<pre>`, `<script>`, `<style>`,
-// `<textarea>`, frontmatter that is not closed, a lone carriage return or Unicode line separator) is
+// `<textarea>`, `<?`, frontmatter that is not plainly closed or holds a fence, a lone carriage return or Unicode line separator) is
 // uncertain, to the end of the note: the rule then treats it like text. When in doubt the answer is "not code".
 
 export interface CertainCode {
@@ -21,9 +21,19 @@ interface BlockFlags {
   brackets: number;
   dollar: boolean;
   tag: boolean;
+  /** Something before could take a backtick away from a span (an unpaired one, a link's destination, an address): no span after it is certain. */
+  tainted: boolean;
+  /** Marks of emphasis and highlights seen so far. One that ends inside a span would take its backtick. */
+  marks: Set<string>;
 }
 
-const fresh = (): BlockFlags => ({ brackets: 0, dollar: false, tag: false });
+const fresh = (): BlockFlags => ({ brackets: 0, dollar: false, tag: false, tainted: false, marks: new Set() });
+
+/** A link's destination that cannot hold a backtick or end anywhere else than here. */
+const SIMPLE_DESTINATION = /\]\([^()<>`\\"'\n]*\)/y;
+/** A bare address runs to the next space, backticks included. */
+const ADDRESS = /:\/\/|www\./i;
+const MARKS = ['*', '_', '==', '~~'];
 
 function updateFlags(flags: BlockFlags, text: string): void {
   for (let i = 0; i < text.length; i++) {
@@ -32,22 +42,69 @@ function updateFlags(flags: BlockFlags, text: string): void {
     else if (ch === '[') flags.brackets++;
     else if (ch === ']') {
       if (flags.brackets > 0) flags.brackets--;
-    } else if (ch === '$') flags.dollar = true;
+      if (text[i + 1] === '(') {
+        SIMPLE_DESTINATION.lastIndex = i;
+        if (!SIMPLE_DESTINATION.test(text)) flags.tainted = true;
+      }
+    } else if (ch === '*') flags.marks.add('*');
+    else if (ch === '_') {
+      // Inside a word it is no mark.
+      if (!/[\p{L}\p{N}]/u.test(text[i - 1] ?? '')) flags.marks.add('_');
+    } else if ((ch === '=' || ch === '~') && text[i + 1] === ch) flags.marks.add(ch + ch);
+    else if (ch === '$') flags.dollar = true;
     else if (ch === '<' && /[A-Za-z/!?]/.test(text[i + 1] ?? '')) flags.tag = true;
   }
 }
 
-const copy = (flags: BlockFlags): BlockFlags => ({ ...flags });
-
 /** The inline code spans of one line that are certain, as [start, end) in the line. `before` is the text of the block of lines before the line. */
 export function inlineCodeSpans(before: string, line: string): Array<[number, number]> {
   const flags = fresh();
-  updateFlags(flags, before);
+  if (before !== '') for (const earlier of before.split('\n')) spansOfLine(earlier, flags);
   return spansOfLine(line, flags);
 }
 
+/** The certain spans of a line; `flags` then holds the block up to the end of the line, without what is certain code. */
 function spansOfLine(line: string, flags: BlockFlags): Array<[number, number]> {
-  if (!line.includes('`')) return [];
+  if (!line.includes('`')) {
+    updateFlags(flags, line);
+    return [];
+  }
+  const pairs = backtickPairs(line);
+  if (pairs === null) {
+    updateFlags(flags, line);
+    flags.tainted = true;
+    return [];
+  }
+  const result: Array<[number, number]> = [];
+  let at = 0;
+  for (const [start, end] of pairs) {
+    updateFlags(flags, line.slice(at, start));
+    if (ADDRESS.test(lastWord(line, at, start))) flags.tainted = true;
+    at = start;
+    const inside = line.slice(start, end);
+    const marked = MARKS.some((mark) => flags.marks.has(mark) && inside.includes(mark));
+    // A `|` can be the border of a table's cell, also inside code.
+    if (flags.tainted || flags.brackets > 0 || flags.dollar || flags.tag || marked || inside.includes('|')) {
+      // Where this one really ends is open, so nothing after it is certain either.
+      flags.tainted = true;
+      break;
+    }
+    result.push([start, end]);
+    at = end;
+  }
+  updateFlags(flags, line.slice(at));
+  return result;
+}
+
+/** The word that ends at `end`, back to `from` at most. */
+function lastWord(line: string, from: number, end: number): string {
+  let start = end;
+  while (start > from && !/\s/.test(line[start - 1])) start--;
+  return line.slice(start, end);
+}
+
+/** The runs of backticks of a line, paired by length from the left; null when one is escaped or stays alone. */
+function backtickPairs(line: string): Array<[number, number]> | null {
   const runs: Array<{ start: number; end: number }> = [];
   for (let i = 0; i < line.length; i++) {
     if (line[i] !== '`') continue;
@@ -55,7 +112,7 @@ function spansOfLine(line: string, flags: BlockFlags): Array<[number, number]> {
     while (j < line.length && line[j] === '`') j++;
     let slashes = 0;
     while (i - 1 - slashes >= 0 && line[i - 1 - slashes] === '\\') slashes++;
-    if (slashes % 2 === 1) return [];
+    if (slashes % 2 === 1) return null;
     runs.push({ start: i, end: j });
     i = j - 1;
   }
@@ -64,28 +121,19 @@ function spansOfLine(line: string, flags: BlockFlags): Array<[number, number]> {
     const length = runs[a].end - runs[a].start;
     let b = a + 1;
     while (b < runs.length && runs[b].end - runs[b].start !== length) b++;
-    if (b >= runs.length) return [];
+    if (b >= runs.length) return null;
     pairs.push([runs[a].start, runs[b].end]);
     a = b + 1;
   }
-  const bars = (line.match(/\|/g) ?? []).length;
-  const result: Array<[number, number]> = [];
-  const running = copy(flags);
-  let at = 0;
-  for (const [start, end] of pairs) {
-    updateFlags(running, line.slice(at, start));
-    at = start;
-    const inside = line.slice(start, end);
-    const insideBars = (inside.match(/\|/g) ?? []).length;
-    if (running.brackets === 0 && !running.dollar && !running.tag && !(insideBars > 0 && bars > insideBars)) result.push([start, end]);
-  }
-  return result;
+  return pairs;
 }
 
-const DOUBTFUL = /%%|\$\$|<!|<(?:pre|script|style|textarea)(?![A-Za-z0-9-])/gi;
+const DOUBTFUL = /%%|\$\$|<[!?]|<(?:pre|script|style|textarea)(?![A-Za-z0-9-])/gi;
 const BLANK = /^[ \t]*$/;
 const FENCE_START = /^(`{3,}|~{3,})(.*)$/;
 const ANY_FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,})/;
+/** A line that could close a fence, wherever it stands. */
+const CLOSER = /^[\s>]*(`{3,}|~{3,})\s*$/;
 const MARKER = /^( *)([-+*]|\d{1,9}[.)])( +|$)/;
 
 /** Where the first doubtful character that is not a line ending of a Windows file stands, or -1. */
@@ -115,11 +163,12 @@ export function certainCode(text: string): CertainCode {
   }
   const lineAt = (i: number): string => text.slice(starts[i], ends[i]);
 
-  const flags = fresh();
+  let flags = fresh();
   const item: number[] = []; // content columns of the open list items
   let li = 0;
 
-  // Frontmatter: the whole note is uncertain when it is not closed; a closed one is scanned for doubtful places only.
+  // Frontmatter counts as such only with a plain `---` on both ends, where both views agree. Anything else that starts
+  // like one makes the whole note uncertain; in a plain one only doubtful places and fences are looked for.
   let frontmatterEnd = -1;
   if (starts.length > 0 && /^---[ \t]*$/.test(lineAt(0))) {
     let close = -1;
@@ -129,7 +178,7 @@ export function certainCode(text: string): CertainCode {
         break;
       }
     }
-    if (close < 0) doubtful = Math.min(doubtful, 0);
+    if (close < 0 || lineAt(0) !== '---' || lineAt(close) !== '---') doubtful = 0;
     else frontmatterEnd = close;
   }
 
@@ -146,14 +195,13 @@ export function certainCode(text: string): CertainCode {
       DOUBTFUL.lastIndex = 0;
       const found = DOUBTFUL.exec(line);
       if (found !== null) markDoubtful(lineStart + found.index);
+      if (ANY_FENCE_LINE.test(line)) markDoubtful(lineStart);
       li++;
       continue;
     }
 
     if (BLANK.test(line)) {
-      flags.brackets = 0;
-      flags.dollar = false;
-      flags.tag = false;
+      flags = fresh();
       li++;
       continue;
     }
@@ -212,7 +260,6 @@ export function certainCode(text: string): CertainCode {
       markDoubtful(lineStart + found.index);
       break;
     }
-    updateFlags(flags, line);
     li++;
   }
 
@@ -234,13 +281,10 @@ function closeOfFence(from: number, run: string, column: number, starts: number[
     const line = text.slice(starts[k], ends[k]);
     if (BLANK.test(line)) continue;
     const indent = /^ */.exec(line)?.[0].length ?? 0;
-    if (indent === column) {
-      const rest = line.slice(column);
-      if (rest.length >= run.length && rest[0] === char) {
-        let j = 0;
-        while (rest[j] === char) j++;
-        if (j >= run.length && BLANK.test(rest.slice(j))) return k;
-      }
+    const closer = CLOSER.exec(line);
+    if (closer !== null && closer[1][0] === char && closer[1].length >= run.length) {
+      // At another column, or behind other characters, the views may take it as the end or not.
+      return indent === column && line[column] === char && BLANK.test(line.slice(column + closer[1].length)) ? k : -1;
     }
     if (column > 0 && (indent < column || line.startsWith('\t'))) return -1;
   }
