@@ -840,7 +840,7 @@ test('declining the reply that made a code block does not bring a later reply\'s
   assert.ok(now.includes('[x (example.com)](https://example.com/a.png)'), now);
   assert.equal(outcome.remote, 1);
   assert.ok(lines('info')[0].includes('1 remote piece changed'), lines('info')[0]);
-  assert.ok(!lines().join('\n').includes('example.com'), 'no address in a log line');
+  assert.ok(!/example\.com/.test(lines().join('\n')), 'no address in a log line');
 });
 
 test('the second reply declined after the first finds its stored text without the image', async () => {

@@ -51,7 +51,7 @@ export function hostOf(address: string): string | null {
   if (!/^https?:\/\//i.test(address)) return null;
   try {
     const host = new URL(address).host;
-    return host === '' ? null : host.replace(/[[\]]/g, '\\$&');
+    return host === '' ? null : host.replace(/[\\[\]]/g, '\\$&');
   } catch {
     return null;
   }

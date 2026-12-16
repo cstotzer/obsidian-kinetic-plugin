@@ -121,7 +121,7 @@ test('vault images, data images, ordinary links and embeds of notes stay exactly
     '![a](<Assets/a b.png>) ![x](data:image/png;base64,iVBORw0KGgo=) [link](https://example.com) <https://example.com> ![[https://example.com/a.png]]',
     '![[x]]', '![a][b]', '![a]', '[b]: Assets/b.png');
   assert.deepEqual(created(text), { text, counts: { images: 0, embeds: 0, html: 0, formulas: 0, blocks: 0 } });
-  assert.equal(created('![a](data:image/svg+xml;utf8,<svg>)').text, '[a](data:image/svg+xml;utf8,<svg>)'.replace('<svg>', '&lt;svg>').replace('[a]', '[a]') === '' ? '' : created('![a](data:image/svg+xml;utf8,<svg>)').text);
+  assert.equal(created('![a](data:image/svg+xml;utf8,<svg>)').text, '[a](data:image/svg+xml;utf8,<svg>)');
   assert.ok(!created('![a](data:text/html,<img src=//x>)').text.startsWith('!['));
 });
 

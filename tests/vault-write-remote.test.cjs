@@ -127,7 +127,7 @@ test('a failing port writes nothing and records nothing (the step itself is cove
   const result = await edit(t, `Chart: ![Sales](${U})`);
   assert.equal(result.ok, false);
   assert.equal(t.tools.journal.size, 0);
-  assert.ok(!t.logText().includes('cdn.example.com'));
+  assert.ok(!/cdn\.example\.com/.test(t.logText()));
 });
 
 test('the list of write tools by their rules: each one but vault_move_note writes through the step', async () => {

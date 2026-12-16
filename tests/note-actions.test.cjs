@@ -323,7 +323,7 @@ test('note actions: Insert writes a remote image as a link, leaves the user\'s o
   assert.equal(editor.edits.length, 1);
   assert.equal(editor.text, mine + '\n[Sales (cdn.example.com)](https://cdn.example.com/sales.png)\nEnd');
   assert.deepEqual(notices, ['Content inserted into document Changed so that the note loads nothing from the web: 1 image was written as a link.']);
-  assert.ok(!entries.some((e) => e.text.includes('example.com')));
+  assert.ok(!entries.some((e) => /example\.com/.test(e.text)));
 });
 
 test('note actions: Insert changes the user\'s reference outside the inserted text, still in one replaceRange (attack 59)', () => {

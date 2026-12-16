@@ -4973,7 +4973,7 @@ test('action: a result that cannot be made safe is not inserted, no diff opens, 
     const warns = logged.filter((e) => e.level === 'warn' && e.text.startsWith('Action result not inserted'));
     assert.equal(warns.length, 1);
     assert.equal(warns[0].source, 'editor-actions');
-    assert.ok(!logged.some((e) => e.text.includes('example.com')));
+    assert.ok(!logged.some((e) => /example\.com/.test(e.text)));
   } finally {
     insertionSwitch.unsafe = false;
   }
