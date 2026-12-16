@@ -16,6 +16,14 @@ The plugin's own tools on notes, and the review of what agents wrote. What it do
 
 ### `src/core/vault-tools/`
 
+Remote content in notes the agent writes ([ADR 0052](../adr/0052-agent-writes-add-nothing-remote-to-a-note.md)):
+
+- `certain-code.ts`: which characters are certainly code (fences, one-line inline code); everything after a doubtful place is uncertain
+- `remote-scan.ts`: finds the pieces that could load (images, embeds of bases, HTML, formulas, live blocks) by key, without a parser
+- `remote-content.ts`: `withoutNewRemoteContent(before, after, kept)` replaces every new piece by its harmless form and scans again until nothing is new; `safeInsertion` does the same for one range of an editor
+- `insertion.ts`: `planInsertion`, the plan an editor action, inline edit or Insert follows (one change, a notice, or a refusal)
+- create, edit and append (`write-tools.ts`) and Decline (`review.ts`, `declineEdited`) pass their text through the step inside the function given to `transform`, so a throw writes nothing
+
 Scope and the Kinetic folder:
 
 - the Kinetic folder, [ADR 0042](../adr/0042-the-kinetic-folder-holds-agent-config-and-is-hidden-from-the-vault-tools.md):

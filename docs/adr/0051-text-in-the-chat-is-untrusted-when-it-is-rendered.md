@@ -37,4 +37,4 @@ The permission policy (ADR 0021, ADR 0041) decides what the agent's tools may do
 - Accepted limit: a plugin can still act on the chat's plain words, or watch the page after the render. That is the behaviour of a plugin the user installed, and this rule does not cover it.
 - A later surface that renders agent text uses the guard, or plain text.
 - The guard depends on the order in which Obsidian calls post processors. It checks on every render that it ran, and the dev-vault probe is repeated after an Obsidian update.
-- Notes the agent writes are still shown by Obsidian without this rule. A separate change right after safe-reply-rendering covers remote images in them.
+- Notes the agent writes are shown by Obsidian without this rule. [ADR 0052](0052-agent-writes-add-nothing-remote-to-a-note.md) covers remote images and other remote content in them.

@@ -48,8 +48,12 @@ const editorStubs = {
   showDiff(...args) { this.calls.push(['showInlineDiff', ...args.slice(1)]); return this.diffResult(); },
 };
 
+const realInsertion = require('./helpers/load-source.cjs').loadSource('core/vault-tools/insertion.ts');
+const insertionSwitch = { unsafe: false };
+
 const mocks = {
   ...diag.mocks,
+  '../../core/vault-tools/insertion': { ...realInsertion, planInsertion: (...args) => (insertionSwitch.unsafe ? { type: 'unsafe' } : realInsertion.planInsertion(...args)) },
   ...activeNoteMocks,
   // The write diff's CodeMirror view (vault-write-tools); renderer tests load the real one.
   './note-link-completion': noteLinkCompletionMock,
@@ -467,7 +471,7 @@ test('chat view: Copy puts the reply\'s Markdown source on the clipboard; Insert
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (text) => { copied.push(text); } } }, configurable: true });
   const inserted = [];
-  const editor = { getCursor: () => ({ line: 3, ch: 7 }), replaceRange: (text, at) => inserted.push({ text, at }) };
+  const editor = { getValue: () => '', posToOffset: () => 0, getCursor: () => ({ line: 3, ch: 7 }), replaceRange: (text, at) => inserted.push({ text, at }) };
   chat.app = { workspace: { getActiveViewOfType: () => ({ editor }), getLeavesOfType: () => [] } };
   try {
     const message = { id: 'm', role: 'assistant', content: '# Title\n\n- one\n- two', timestamp: 0 };
@@ -489,7 +493,7 @@ test('chat view: Insert from the focused chat goes to the last active note, not 
   notices.length = 0;
   const { chat } = createChat();
   const inserted = [];
-  const note = Object.assign(new MarkdownView(), { editor: { getCursor: () => ({ line: 1, ch: 0 }), replaceRange: (text, at) => inserted.push({ text, at }) } });
+  const note = Object.assign(new MarkdownView(), { editor: { getValue: () => '', posToOffset: () => 0, getCursor: () => ({ line: 1, ch: 0 }), replaceRange: (text, at) => inserted.push({ text, at }) } });
   const deferred = { view: { getViewType: () => 'markdown' } }; // a background tab: no editor until it is shown
   chat.app = { workspace: {
     rootSplit: {},
@@ -505,7 +509,7 @@ test('chat view: Insert skips tabs that are not loaded when no note was active l
   notices.length = 0;
   const { chat } = createChat();
   const inserted = [];
-  const note = Object.assign(new MarkdownView(), { editor: { getCursor: () => ({ line: 0, ch: 0 }), replaceRange: (text) => inserted.push(text) } });
+  const note = Object.assign(new MarkdownView(), { editor: { getValue: () => '', posToOffset: () => 0, getCursor: () => ({ line: 0, ch: 0 }), replaceRange: (text) => inserted.push(text) } });
   chat.app = { workspace: {
     rootSplit: {},
     getActiveViewOfType: () => null,
@@ -795,6 +799,7 @@ function createActionPlugin() {
   const inserted = [];
   const editor = {
     getSelection: () => 'selected text',
+    getValue: () => '',
     getCursor: () => ({ line: 0, ch: 0 }),
     posToOffset: () => 0,
     offsetToPos: () => ({ line: 0, ch: 0 }),
@@ -4858,4 +4863,118 @@ test('agentLabel (main.ts wiring): drops .agent; keeps it next to a note with th
   const nested = 'Kinetic/agents/a/Researcher.agent.md';
   assert.equal(labelsFor([agent, nested], nested), 'a/Researcher');
   assert.equal(labelsFor([agent, nested], agent), 'agents/Researcher');
+});
+
+// ── editor actions and remote content (agent-note-remote-images, design.md D11) ──
+
+const { fakeEditor: textEditor } = require('./helpers/fake-editor.cjs');
+const REMOTE = '![Sales](https://cdn.example.com/sales.png)';
+const LINKED = '[Sales (cdn.example.com)](https://cdn.example.com/sales.png)';
+
+async function runAction(action, editor, reply) {
+  const { plugin, client } = createActionPlugin();
+  editorStubs.reset();
+  const run = plugin.executeAction(editor, action);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: reply });
+  client.sessions[0].emit('session.idle');
+  await run;
+}
+
+test('action: append mode writes a remote image as a link, in one replaceRange, and the notice names the change', async () => {
+  notices.length = 0;
+  const editor = textEditor('Intro\nMiddle\nEnd', 5, [0, 5]);
+  await runAction(appendAction, editor, REMOTE);
+  assert.equal(editor.edits.length, 1);
+  assert.equal(editor.text, 'Intro\n\n' + LINKED + '\nMiddle\nEnd');
+  assert.deepEqual(notices, [' Summarize - done! Changed so that the note loads nothing from the web: 1 image was written as a link.']);
+});
+
+test('action: replace mode shows the diff with the text Keep writes, and the user\'s own image in the selection stays', async () => {
+  notices.length = 0;
+  const mine = '![Trip](https://photos.example.com/1.jpg)';
+  const editor = textEditor('A ' + mine + ' B', 0, [0, ('A ' + mine + ' B').length]);
+  editorStubs.trackId = 'r1';
+  const { plugin, client } = createActionPlugin();
+  editorStubs.reset();
+  editorStubs.trackId = 'r1';
+  editorStubs.trackedRange = { from: 0, to: editor.text.length, insertAfter: editor.text.length };
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: `C ${mine} ${REMOTE}` });
+  client.sessions[0].emit('session.idle');
+  await run;
+  const diff = editorStubs.calls.find((c) => c[0] === 'showInlineDiff');
+  assert.equal(diff[3], `C ${mine} ${LINKED}`);
+  assert.equal(editor.text, `C ${mine} ${LINKED}`);
+  assert.equal(editor.edits.length, 1);
+});
+
+test('action: the note changes while the diff is open, and Keep checks again (attack 60)', async () => {
+  notices.length = 0;
+  const base = 'Intro\n\n';
+  const editor = textEditor(base + 'Sel', 0, [base.length, base.length + 3]);
+  const { plugin, client } = createActionPlugin();
+  editorStubs.reset();
+  editorStubs.trackId = 'r1';
+  editorStubs.trackedRange = { from: base.length, to: base.length + 3, insertAfter: base.length + 3 };
+  editorStubs.diffResult = () => {
+    // Reference below the selection: no insertion above it, so the place of Keep stays.
+    editor.replaceRange('\n[trip]: https://photos.example.com/1.jpg', editor.offsetToPos(editor.text.length));
+    editor.edits.length = 0;
+    return Promise.resolve('keep');
+  };
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: '![Trip][trip]' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.ok(!/!\[Trip\]\[trip\]/.test(editor.text), editor.text);
+  assert.ok(editor.text.includes('Trip'), editor.text);
+  assert.equal(editor.edits.length, 1);
+});
+
+test('action: replace mode whose result only adds an exclamation mark shows no diff and inserts nothing', async () => {
+  notices.length = 0;
+  const text = '[Sales][1]\n\n[1]: https://cdn.example.com/s.png\n';
+  const editor = textEditor(text, 0, [0, 10]);
+  const { plugin, client } = createActionPlugin();
+  editorStubs.reset();
+  editorStubs.trackId = 'r1';
+  editorStubs.trackedRange = { from: 0, to: 10, insertAfter: 10 };
+  const run = plugin.executeAction(editor, replaceAction);
+  await flush();
+  client.sessions[0].emit('assistant.message_delta', { deltaContent: '![Sales][1]' });
+  client.sessions[0].emit('session.idle');
+  await run;
+  assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 0);
+  assert.equal(editor.edits.length, 0);
+  assert.deepEqual(notices, ['Nothing changed: the result would only have made the note load content from the web.']);
+});
+
+test('action: a result that cannot be made safe is not inserted, no diff opens, one warn line from editor-actions without the text', async () => {
+  notices.length = 0;
+  logged.length = 0;
+  insertionSwitch.unsafe = true;
+  try {
+    const editor = textEditor('Intro', 5, [0, 5]);
+    const { plugin, client } = createActionPlugin();
+    editorStubs.reset();
+    editorStubs.trackId = 'r1';
+    editorStubs.trackedRange = { from: 0, to: 5, insertAfter: 5 };
+    const run = plugin.executeAction(editor, replaceAction);
+    await flush();
+    client.sessions[0].emit('assistant.message_delta', { deltaContent: REMOTE });
+    client.sessions[0].emit('session.idle');
+    await run;
+    assert.equal(editorStubs.calls.filter((c) => c[0] === 'showInlineDiff').length, 0);
+    assert.equal(editor.edits.length, 0);
+    assert.deepEqual(notices, ['Nothing was inserted: the text holds content that would load from the web and could not be made safe.']);
+    const warns = logged.filter((e) => e.level === 'warn' && e.text.startsWith('Action result not inserted'));
+    assert.equal(warns.length, 1);
+    assert.equal(warns[0].source, 'editor-actions');
+    assert.ok(!logged.some((e) => /example\.com/.test(e.text)));
+  } finally {
+    insertionSwitch.unsafe = false;
+  }
 });

@@ -10,6 +10,7 @@ import { trackSelectionRange, getTrackedRange, releaseTrackedRange } from './req
 import { showInlineDiff } from './inline-diff-view';
 import { InlineEditPopup } from './inline-edit-popup';
 import { CopilotActionModal } from './action-modal';
+import { INSERTION_NOTHING_NOTICE, INSERTION_UNSAFE_NOTICE, planInsertion } from '../../core/vault-tools/insertion';
 import type { CopilotAction } from '../../core/actions/actions';
 import { actionModel, actionPrompt, completedReplyText, isNoResponse, actionStartedDetails, appendedText, inlineEditAction, type InlineEditMode } from '../../core/actions/run';
 import type { ActionSettings } from '../../core/actions/settings';
@@ -270,24 +271,40 @@ export class EditorActions {
             insertAfter: cursorOffsetTo,
           };
 
-          if (action.replaceSelection && selection) {
-            // Show diff review and wait for user decision
-            this.pendingDiffReview = true;
-            const decision = await showInlineDiff(
-              editorView,
-              mappedRange.from,
-              mappedRange.to,
-              finalText,
-            );
-            this.pendingDiffReview = false;
+          // The reply goes through the rule for remote content for the whole note (D11): one replaceRange, one undo step.
+          const label = action.icon + ' ' + action.name;
+          const refuse = (type: 'nothing' | 'unsafe'): void => {
+            if (type === 'unsafe') actionLog.warn('Action result not inserted (remote content)', { action: action.name });
+            new Notice(type === 'unsafe' ? INSERTION_UNSAFE_NOTICE : INSERTION_NOTHING_NOTICE);
+          };
+          const write = (from: number, to: number, insert: string, at?: { line: number; ch: number }): boolean => {
+            const plan = planInsertion(editor.getValue(), from, to, insert);
+            if (plan.type !== 'change') {
+              refuse(plan.type);
+              return false;
+            }
+            // Unchanged range: the call of today, at the position as the editor gave it.
+            if (at && plan.from === from && plan.to === to) editor.replaceRange(plan.text, at);
+            else editor.replaceRange(plan.text, editor.offsetToPos(plan.from), editor.offsetToPos(plan.to));
+            new Notice(label + ' - done!' + (plan.notice === '' ? '' : ' ' + plan.notice));
+            return true;
+          };
 
-            if (decision === 'keep') {
-              const fromPos = editor.offsetToPos(mappedRange.from);
-              const toPos = editor.offsetToPos(mappedRange.to);
-              editor.replaceRange(finalText, fromPos, toPos);
-              new Notice(action.icon + ' ' + action.name + ' - done!');
+          if (action.replaceSelection && selection) {
+            // The diff shows what Keep writes; Keep checks again, the note may have changed meanwhile.
+            const preview = planInsertion(editor.getValue(), mappedRange.from, mappedRange.to, finalText);
+            if (preview.type !== 'change') {
+              refuse(preview.type);
             } else {
-              new Notice(action.icon + ' ' + action.name + ' - undone');
+              this.pendingDiffReview = true;
+              const decision = await showInlineDiff(editorView, preview.from, preview.to, preview.text);
+              this.pendingDiffReview = false;
+
+              if (decision === 'keep') {
+                write(mappedRange.from, mappedRange.to, finalText);
+              } else {
+                new Notice(label + ' - undone');
+              }
             }
           } else {
             // Insert after selection
@@ -295,11 +312,8 @@ export class EditorActions {
             const insertPos = editor.offsetToPos(insertOffset);
             const isLastLine = editor.lastLine() === insertPos.line;
             const text = appendedText(finalText, selection || '');
-            editor.replaceRange(isLastLine ? '\n' + text : text, {
-              ch: 0,
-              line: insertPos.line + 1,
-            });
-            new Notice(action.icon + ' ' + action.name + ' - done!');
+            const offset = isLastLine ? editor.getValue().length : editor.posToOffset({ line: insertPos.line + 1, ch: 0 });
+            write(offset, offset, isLastLine ? '\n' + text : text, { ch: 0, line: insertPos.line + 1 });
           }
         }
       } finally {

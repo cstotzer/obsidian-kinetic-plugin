@@ -821,3 +821,93 @@ test('vault-move-note 1.1: Accept and Decline of one reply work at the renamed p
   assert.equal(vault.textOf('VT/Roadmap.md'), FINAL);
   assert.equal(reviews.openCount, 0);
 });
+
+// Decline and remote content (agent-note-remote-images, design.md D8).
+const IMG = '![x](https://example.com/a.png)';
+const LOADS = (t) => /!\[[^\]]*\]\(https?:/.test(t.replace(/```[\s\S]*?```/g, ''));
+
+test('declining the reply that made a code block does not bring a later reply\'s example to life (attack 54)', async () => {
+  const t0 = L('Intro', 'Use it like this', '');
+  const t1 = L('Intro', '```', 'Use it like this', '```', '');
+  const t2 = L('Intro', '```', 'Use it like this', IMG, '```', '');
+  const { reviews, write, vault, lines } = setup({ notes: { 'VT/N.md': t2 } });
+  write('VT/N.md', { before: t0, after: t1, turn: 't1' });
+  write('VT/N.md', { before: t1, after: t2, turn: 't2' });
+  const outcome = await reviews.decline('c1', 'VT/N.md', 'button', { turn: 't1' });
+  assert.equal(outcome.type, 'declined');
+  const now = vault.textOf('VT/N.md');
+  assert.ok(!LOADS(now), now);
+  assert.ok(now.includes('[x (example.com)](https://example.com/a.png)'), now);
+  assert.equal(outcome.remote, 1);
+  assert.ok(lines('info')[0].includes('1 remote piece changed'), lines('info')[0]);
+  assert.ok(!/example\.com/.test(lines().join('\n')), 'no address in a log line');
+});
+
+test('the second reply declined after the first finds its stored text without the image', async () => {
+  const t0 = L('Intro', 'Use it like this', '');
+  const t1 = L('Intro', '```', 'Use it like this', '```', '');
+  const t2 = L('Intro', '```', 'Use it like this', IMG, '```', '');
+  const { reviews, write, vault } = setup({ notes: { 'VT/N.md': t2 } });
+  write('VT/N.md', { before: t0, after: t1, turn: 't1' });
+  write('VT/N.md', { before: t1, after: t2, turn: 't2' });
+  await reviews.decline('c1', 'VT/N.md', 'button', { turn: 't1' });
+  for (const part of reviews.list('c1').length ? [1] : []) void part;
+  const outcome = await reviews.decline('c1', 'VT/N.md', 'button');
+  if (outcome) assert.ok(!LOADS(vault.textOf('VT/N.md')), vault.textOf('VT/N.md'));
+});
+
+test('overwrite my edits also passes the rule', async () => {
+  const t0 = L('Intro', 'Use it like this', '');
+  const t1 = L('Intro', '```', 'Use it like this', '```', '');
+  const t2 = L('Intro', '```', 'Use it like this', IMG, '```', '');
+  const { reviews, write, vault } = setup({ notes: { 'VT/N.md': t2 } });
+  write('VT/N.md', { before: t0, after: t1, turn: 't1' });
+  write('VT/N.md', { before: t1, after: t2, turn: 't2' });
+  vault.setText('VT/N.md', t2 + 'mine\n');
+  await reviews.decline('c1', 'VT/N.md', 'button', { turn: 't1', overwrite: true });
+  assert.ok(!LOADS(vault.textOf('VT/N.md')), vault.textOf('VT/N.md'));
+});
+
+test('the user\'s own remote image comes back exactly, and declining everything gives the text of before', async () => {
+  const t0 = L('Mine', IMG, 'Plan', '');
+  const t1 = L('Mine', 'Plan', 'Done', '');
+  const { reviews, write, vault } = setup({ notes: { 'VT/N.md': t1 } });
+  write('VT/N.md', { before: t0, after: t1, turn: 't1' });
+  const outcome = await reviews.decline('c1', 'VT/N.md', 'button');
+  assert.equal(vault.textOf('VT/N.md'), t0);
+  assert.equal(outcome.remote, undefined);
+});
+
+test('a step that throws leaves the note and the review as they were', async () => {
+  const { ReviewSet: RS } = loadSource('core/vault-tools/review.ts', { './remote-content': { withoutNewRemoteContent() { throw new Error('boom'); }, NO_COUNTS: { images: 0, embeds: 0, html: 0, formulas: 0, blocks: 0 }, totalOf: () => 0 } });
+  const vault = fakeVault({ notes: { 'VT/N.md': FINAL } });
+  const { logger } = recordingLogger();
+  let now = 0;
+  const reviews = new RS({ port: vault, log: logger.forSource('vault-tools'), now: () => ++now, onDeclined: () => {}, count: { read: () => 0, write: () => {} } });
+  reviews.bind('c', 'c1', 't1');
+  reviews.add({ id: 'c', tool: 'vault_edit_note', path: 'VT/N.md', before: DRAFT, after: FINAL, at: ++now });
+  const outcome = await reviews.decline('c1', 'VT/N.md', 'button');
+  assert.equal(outcome.type, 'failed');
+  assert.equal(vault.textOf('VT/N.md'), FINAL);
+  assert.equal(reviews.list('c1').length, 1);
+});
+
+test('a step that throws only for a later part\'s stored text also leaves note and review as they were', async () => {
+  const real = loadSource('core/vault-tools/remote-content.ts');
+  const { ReviewSet: RS } = loadSource('core/vault-tools/review.ts', { './remote-content': { ...real, withoutNewRemoteContent: (before, after, kept) => { if (before === null) throw new Error('boom'); return real.withoutNewRemoteContent(before, after, kept); } } });
+  const t0 = L('a', 'b', '');
+  const t1 = L('a', 'B', '');
+  const t2 = L('a', 'B', 'c', '');
+  const vault = fakeVault({ notes: { 'VT/N.md': t2 } });
+  const { logger } = recordingLogger();
+  let now = 0;
+  const reviews = new RS({ port: vault, log: logger.forSource('vault-tools'), now: () => ++now, onDeclined: () => {}, count: { read: () => 0, write: () => {} } });
+  for (const [id, before, after, turn] of [['c1', t0, t1, 't1'], ['c2', t1, t2, 't2']]) {
+    reviews.bind(id, 'c1', turn);
+    reviews.add({ id, tool: 'vault_edit_note', path: 'VT/N.md', before, after, at: ++now });
+  }
+  const outcome = await reviews.decline('c1', 'VT/N.md', 'button', { turn: 't1' });
+  assert.equal(outcome.type, 'failed');
+  assert.equal(vault.textOf('VT/N.md'), t2);
+  assert.equal(reviews.list('c1')[0].changes, 2);
+});

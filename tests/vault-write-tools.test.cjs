@@ -413,7 +413,8 @@ test('the create description and path parameter give a full-folder link, say whe
     + 'Give the new note as its link, e.g. `[[Projects/Ideas]]`: a link with folders creates the note there, with missing folders; '
     + 'a link without a folder, e.g. `[[Ideas]]`, puts it where the user\'s Obsidian creates new notes. A vault path works too. '
     + 'The note is created at once; the user reviews the agent\'s changes afterwards. Fails if the link already names a note; use vault_edit_note to change one. '
-    + 'To rename or move a note, use vault_move_note.');
+    + 'To rename or move a note, use vault_move_note. '
+    + 'Images from the web and embeds of bases are written as links, and other content that would load from the web, or a formula with unusual commands, as text or code.');
   const path = create.parameters.properties.path;
   assert.equal('pattern' in path, false, 'no pattern');
   assert.equal(path.description, 'The new note: its link, e.g. `[[Projects/Ideas]]`, or its vault path.');
