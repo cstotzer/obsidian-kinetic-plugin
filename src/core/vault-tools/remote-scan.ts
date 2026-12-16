@@ -26,7 +26,7 @@ const REACH = 2000;
 const TAG_REACH = 4000;
 const KEY_REACH = 4000;
 
-const CONTROL = /[\u0000-\u001f\u007f]/;
+const CONTROL = /\p{Cc}/u;
 const CHARACTER_CODE = /&[#A-Za-z0-9]+;/;
 
 function decodePercent(value: string): string {
@@ -179,7 +179,9 @@ function collectDefinitions(s: Scan): void {
     if (word.length < 512 && isVaultAddress(word)) continue;
     // The label: from the nearest `[` before, within the block of lines.
     const floor = Math.max(blockStartOf(s, at), at - 999);
-    const open = lastBefore(brackets, at);
+    let first = s.starts[lineOf(s, at)];
+    while (first < at && (text[first] === ' ' || text[first] === '\t' || text[first] === '>')) first++;
+    const open = text[first] === '[' && first < at ? first : lastBefore(brackets, at);
     const label = open >= floor ? text.slice(open + 1, at) : null;
     if (label === null || /[[\]\\]/.test(label)) s.wildcard.add(word);
     else {
@@ -276,6 +278,11 @@ function uniqueKey(prefix: string, start: number): string {
   return `${prefix}@${start}`;
 }
 
+/** Whether the image at [start, end) is alone inside the text of a link: `[![a](b)](c)`. */
+function insideLink(text: string, start: number, end: number): boolean {
+  return text[start - 1] === '[' && text[end] === ']' && text[end + 1] === '(' && slashesBefore(text, start - 1) % 2 === 0 && !(start >= 2 && text[start - 2] === '!');
+}
+
 function scanImages(s: Scan, out: Piece[]): void {
   const { text } = s;
   const mask = s.code.mask;
@@ -345,7 +352,9 @@ function scanImages(s: Scan, out: Piece[]): void {
     if (address !== null && baseFile(address) !== null) {
       const sized = splitImageSize(alt);
       const shown = sized.alt === '' ? fileNameOf(address) : sized.alt;
-      out.push({ kind: 'embed', start: q, end, key: `e:${address.replace(SIZE, '')}`, repl: `[${shown}](${inside})` });
+      let embed: Piece = { kind: 'embed', start: q, end, key: `e:${address.replace(SIZE, '')}`, repl: `[${shown}](${inside})` };
+      if (insideLink(text, q, end)) embed = { ...embed, start: q - 1, end: end + 1, repl: `[${shown}]` };
+      out.push(embed);
       continue;
     }
 
@@ -366,7 +375,7 @@ function scanImages(s: Scan, out: Piece[]): void {
     else piece = { kind: 'image', start: q, end: p + 1, key: `r:${normalizeLabel(reference ?? '')}|${defs.join(' ')}`, repl: '' };
 
     // An image alone inside a link becomes its alternative text.
-    if (text[q - 1] === '[' && text[end] === ']' && text[end + 1] === '(' && slashesBefore(text, q - 1) % 2 === 0 && !(q >= 2 && text[q - 2] === '!')) {
+    if (insideLink(text, q, end)) {
       const clean = splitImageSize(alt).alt.replace(/\s*\n\s*/g, ' ').trim();
       piece = { ...piece, start: q - 1, end: end + 1, repl: `[${clean === '' ? (host === null ? 'Image' : `Image (${host})`) : clean}]` };
     }
@@ -451,14 +460,14 @@ function scanHtml(s: Scan, out: Piece[]): void {
     if (eq < 0 || eq >= end) continue;
     const long = end - p > TAG_REACH;
     const tag = long ? `${text.slice(p, p + 200)}@${p}` : text.slice(p, end);
-    const verdict: TagVerdict = long ? { type: 'text' } : judgeTag(tag);
+    const escaped = slashesBefore(text, p) % 2 === 1;
+    const verdict: TagVerdict = long || escaped ? { type: 'text' } : judgeTag(tag.replace(/\n[ \t]*(?:>[ \t]*)+/g, '\n'));
     if (verdict.type === 'fine') continue;
     if (verdict.type === 'link') {
       const host = hostOf(verdict.src) as string;
       out.push({ kind: 'html', start: p, end, key: `h:${tag}`, repl: `<a href="${verdict.src}">${verdict.label} (${host})</a>` });
       continue;
     }
-    const escaped = slashesBefore(text, p) % 2 === 1;
     const dollar = lastBefore(s.dollars, p);
     const inFormulaBlock = dollar >= 0 && dollar >= blockStartOf(s, p);
     out.push({
@@ -541,7 +550,10 @@ function formulaRegion(s: Scan, b: number): { start: number; end: number; repl: 
       const start = s.starts[k];
       const end = endOf(m);
       const body = text.slice(start, end);
-      if (!body.includes('```') && start <= s.code.uncertainFrom) return { start, end, repl: `\`\`\`\n${body}\n\`\`\`` };
+      if (!body.includes('```') && start <= s.code.uncertainFrom) {
+        const eol = text.includes('\r\n') ? '\r\n' : '\n';
+        return { start, end, repl: `\`\`\`${eol}${body}${eol}\`\`\`` };
+      }
     }
   }
 
@@ -646,15 +658,10 @@ function scanLiveBlocks(s: Scan, out: Piece[]): void {
     const openIndent = Math.max(0, column - prefixLength);
     let closeRow = rows;
     let from = 0;
-    {
-      let low = 0;
-      let high = t.closers.length;
-      while (low < high) {
-        const mid = (low + high) >> 1;
-        if (t.closers[mid].row <= row) low = mid + 1;
-        else high = mid;
-      }
-      from = low;
+    for (let high = t.closers.length; from < high; ) {
+      const mid = (from + high) >> 1;
+      if (t.closers[mid].row <= row) from = mid + 1;
+      else high = mid;
     }
     for (let k = from; k < t.closers.length; k++) {
       const c = t.closers[k];

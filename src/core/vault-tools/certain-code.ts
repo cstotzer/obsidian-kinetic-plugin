@@ -116,7 +116,7 @@ export function certainCode(text: string): CertainCode {
   const lineAt = (i: number): string => text.slice(starts[i], ends[i]);
 
   const flags = fresh();
-  let item: number[] = []; // content columns of the open list items
+  const item: number[] = []; // content columns of the open list items
   let li = 0;
 
   // Frontmatter: the whole note is uncertain when it is not closed; a closed one is scanned for doubtful places only.
@@ -174,7 +174,7 @@ export function certainCode(text: string): CertainCode {
     }
 
     // A fence.
-    const afterMarker = marker !== null && textColumn > 0 && line.length >= textColumn ? line.slice(textColumn) : line;
+    const afterMarker = marker !== null && textColumn > 0 && line.length >= textColumn ? line.slice(textColumn) : Number.isNaN(column) ? line : line.slice(column);
     const fenceColumn = marker !== null && textColumn > 0 ? textColumn : column;
     const fence = FENCE_START.exec(afterMarker);
     if (ANY_FENCE_LINE.test(line)) {
