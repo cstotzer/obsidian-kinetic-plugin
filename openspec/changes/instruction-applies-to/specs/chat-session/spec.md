@@ -19,6 +19,11 @@ At each chat session create and resume, the plugin SHALL give Copilot as instruc
 - **WHEN** a "Chat" session is created
 - **THEN** the notes come in the order `a.md`, `c.md`, with nothing of `b.md`
 
+#### Scenario: A note for the selected agent
+- **GIVEN** `Kinetic/instructions/Wiki rules` with `kinetic-agents: wiki-curator`, and `House rules` for every agent
+- **WHEN** a session with `Wiki curator` selected is created
+- **THEN** `AGENTS` and `House rules` reach the session's instructions, and `Wiki rules` reaches the agent with its own instructions (custom-agents)
+
 #### Scenario: Only Markdown notes
 - **GIVEN** the instructions folder holds `schema.md` and `diagram.png`
 - **WHEN** a chat session is created
@@ -68,6 +73,11 @@ The instruction notes of a session SHALL share one budget of 24,000 characters, 
 - **WHEN** a session with `Data curator` is created, and then one with `Tech curator`
 - **THEN** each session gets its own wiki's note and `House rules` whole, and no notice shows
 
+#### Scenario: A note that travels with the agent counts
+- **GIVEN** `AGENTS` holds 10,000 characters, `Kinetic/instructions/Wiki rules` 20,000 characters for `wiki-curator`
+- **WHEN** a session with `Wiki curator` selected is created
+- **THEN** the session gets `AGENTS` and nothing of `Wiki rules`, and the notice names `Wiki rules`
+
 #### Scenario: AGENTS over the budget
 - **GIVEN** `AGENTS` holds 30,000 characters and `Kinetic/instructions/House rules` 500 characters
 - **WHEN** a chat session is created
@@ -110,6 +120,11 @@ Under the chat header, an "Instructions:" row SHALL list the instruction notes o
 - **GIVEN** a new conversation with "Chat", and `Wiki rules` for `wiki-curator` only
 - **WHEN** the user selects `Wiki curator`
 - **THEN** the row lists `Wiki rules`, and after the user selects "Chat" again it no longer does
+
+#### Scenario: A note for the selected agent is listed
+- **GIVEN** the open session of a conversation with `Wiki curator`, and `Wiki rules` for `wiki-curator` only
+- **WHEN** the user looks at the row
+- **THEN** the row lists `AGENTS` and `Wiki rules`, though `Wiki rules` travels with the agent's own instructions
 
 #### Scenario: Notes for other agents are not listed
 - **GIVEN** the open session of a "Chat" conversation, and `Wiki rules` for `wiki-curator` only

@@ -19,8 +19,8 @@ Earlier work: A13 `instruction-notes-apply-to` (PM drafts, picks accepted 2026-1
 - **The chat's "Instructions:" row** (pick 4a) lists only the notes of the conversation's set. Without an open session it shows what a new session with the selected agent would get, and it reads again when the agent changes.
 - **The Kinetic folder section** (pick 4a) shows each note's agents (or "all agents"), and one budget line per set: Chat first, then each valid agent whose set differs; agents with the same set as another share its line (Q5). A set over the budget names its left-out notes.
 - **Changes while a session is open:** an edit of a note of the session's set, its property included, marks it changed in the row, as any edit does today. A note outside the set gets no marker when it is edited (Q6).
-- **Sub-agents** share the session's instructions: an agent started by delegation from Chat gets Chat's set, not its own. The spec and the section text say so.
-- **README** (Kinetic folder): how to give each wiki's agents their own notes.
+- **A note agent's own notes travel with it** (pick 11a): the notes that name a note agent are appended to its agent definition's prompt, so it gets them when selected and when started by delegation. The session's instructions hold `AGENTS`, the notes without the property and, for Chat, the notes that name `Chat`. The budget stays per set. A delegated agent gets only its own notes, not `AGENTS` or the shared notes, because the CLI does not pass the session's instructions to sub-agents (probe in design.md); the spec and the section text say so.
+- **README** (Kinetic folder): how to give each wiki's agents their own notes, and how to share one note between several wikis' agents (list each agent, or leave the property out, and then plain Chat gets it too).
 
 ## Capabilities
 
@@ -30,7 +30,7 @@ None.
 
 ### Modified Capabilities
 
-- `custom-agents`: new requirements: "An instruction note can name the agents it is for", "A session gets the instruction notes of its selected agent", "An unknown or invalid kinetic-agents is shown and never widens", "kinetic-agents is logged by path and name, never by text".
+- `custom-agents`: new requirements: "An instruction note can name the agents it is for", "A session gets the instruction notes of its selected agent", "A note agent's notes travel with the agent", "An unknown or invalid kinetic-agents is shown and never widens", "kinetic-agents is logged by path and name, never by text".
 - `chat-session`: changed: "Notes in the instructions folder give every chat further instructions" (the notes of the selected agent), "Instruction notes share one budget of 24,000 characters, whole notes only" (per set), "The chat shows which instruction notes the conversation got" (the preview follows the selected agent), "The row marks instruction notes changed since the session started" (notes outside the set).
 - `plugin-settings`: changed: "The Kinetic folder section lists the instruction notes" (each note shows its agents); new: "The Kinetic folder section shows each set of instruction notes" (agents, warnings, one budget line per set, the delegation sentence).
 
@@ -42,16 +42,16 @@ Settings (`plugin-settings`): none added or changed; the section only shows more
 
 - Folder or path matching: A13 `instruction-notes-apply-to` (pick 3a).
 - A property on the agent note (`kinetic-instructions`) as a second way.
-- Delegated sub-agents getting their own set (a known-gap candidate, see below).
+- `AGENTS` and the notes for all agents for a delegated agent (design.md D8, open question 1).
 - A larger or configurable budget.
 
 ## Known gaps
 
 - Fixes none in the register.
-- Finds one candidate: a note agent started by delegation runs with the session's instructions, not its own set (stated in the spec; WRAP-UP files it).
+- Finds none from the plan. UPDATE-1's probe shows that a delegated agent gets neither `AGENTS` nor the notes for all agents, today as after this change; with open question 1a it becomes a known-gap candidate that WRAP-UP files.
 
 ## Impact
 
-- `src/core/chat-session/instruction-notes.ts` (read once, then a set per agent), `src/core/kinetic-folder/note-fields.ts` (reused), a new pure matcher in `src/core/chat-session/instruction-agents.ts`, `session-manager.ts` (the agent is resolved before the instructions are read), `instruction-changes.ts` (the record holds the set), `src/ui/chat/chat-view.ts` (preview with the selected agent), `src/ui/settings/kinetic-folder-section.ts`, `main.ts` (wiring).
-- Tests in `tests/`, one case in `tests-integration/vault-instructions.test.cjs`.
+- `src/core/chat-session/instruction-notes.ts` (read once, then a set per agent), `src/core/kinetic-folder/note-fields.ts` (reused), a new pure matcher in `src/core/chat-session/instruction-agents.ts`, `session-manager.ts` (the agent is resolved before the instructions are read; each agent's notes appended to its prompt), `instruction-changes.ts` (the record holds the set), `src/ui/chat/chat-view.ts` (preview with the selected agent), `src/ui/settings/kinetic-folder-section.ts`, `main.ts` (wiring).
+- Tests in `tests/`, two cases in `tests-integration/vault-instructions.test.cjs` (a switch, a delegation).
 - No new dependency, no setting, no migration. Release-worthy (`main.js`): a feature, the next minor.

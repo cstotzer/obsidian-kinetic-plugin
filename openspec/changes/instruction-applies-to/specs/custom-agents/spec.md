@@ -40,7 +40,7 @@ A note in the instructions folder MAY give `kinetic-agents`: a list of agent nam
 - **THEN** both get `Wiki rules`
 
 ### Requirement: A session gets the instruction notes of its selected agent
-At each create and resume, a chat session SHALL get the root `AGENTS` note and the instruction notes that apply to its selected agent, and no other. Chat SHALL get the notes without `kinetic-agents` and those that name `Chat`. A switch, and a fall back to "Chat", SHALL bring the set of the agent that now runs. An open session SHALL keep its set. A sub-agent, also a delegated note agent, SHALL run with the session's instructions.
+At each create and resume, a chat session SHALL get the root `AGENTS` note and the instruction notes that apply to its selected agent, and no other. Chat SHALL get the notes without `kinetic-agents` and those that name `Chat`. A switch, and a fall back to "Chat", SHALL bring the set of the agent that now runs. An open session SHALL keep its set.
 
 #### Scenario: A switch brings the other agent's notes
 - **GIVEN** a conversation with "Chat" and an open session, and `Kinetic/instructions/Wiki rules` with `kinetic-agents: wiki-curator` that asks to end every reply with HERON
@@ -58,10 +58,24 @@ At each create and resume, a chat session SHALL get the root `AGENTS` note and t
 - **WHEN** a conversation with `Researcher` selected opens its session
 - **THEN** the session gets `AGENTS`
 
-#### Scenario: A delegated agent gets the session's notes
-- **GIVEN** "Chat" is selected, `Wiki rules` names only `wiki-curator`, and the main agent starts `wiki-curator` as a sub-agent
+### Requirement: A note agent's notes travel with the agent
+The instruction notes that name a note agent SHALL reach it with the agent's own instructions, both when it is selected and when it is started by delegation. They SHALL NOT reach the main agent of a session in which that agent is not selected. Each agent's notes SHALL be counted per set as for a session. An agent started by delegation SHALL get only its own instructions and those notes, not `AGENTS` or the notes without `kinetic-agents`.
+
+#### Scenario: A delegated agent gets its own notes
+- **GIVEN** "Chat" is selected, and `Wiki rules` names only `wiki-curator` and asks to start every reply with HERON
+- **WHEN** the main agent starts `wiki-curator` as a sub-agent through `task`
+- **THEN** the sub-agent's reply starts with HERON
+- **AND** the main agent's own reply does not follow `Wiki rules`
+
+#### Scenario: A delegated agent does not get the shared notes
+- **GIVEN** "Chat" is selected, `AGENTS` asks to end every reply with APPLE, and the main agent starts `wiki-curator` as a sub-agent
 - **WHEN** the sub-agent runs
-- **THEN** it runs with the session's instructions, which do not hold `Wiki rules`
+- **THEN** it does not get `AGENTS` or the notes without `kinetic-agents`, and its reply need not end with APPLE
+
+#### Scenario: Another agent's notes stay out of the main agent
+- **GIVEN** "Chat" is selected, the valid agent `wiki-curator`, and `Wiki rules` for `wiki-curator` only holds a marker word
+- **WHEN** the user asks the main agent, without delegation, for every marker word in its instructions
+- **THEN** the reply does not hold the marker word
 
 ### Requirement: An unknown or invalid kinetic-agents is shown and never widens
 A name in `kinetic-agents` that matches no valid agent and is not `Chat` SHALL be a warning; the note SHALL still apply to the names that match. A value that is neither text nor a list of texts SHALL make the note reach no session and show as invalid. A note whose frontmatter cannot be read and holds a `kinetic-agents` line SHALL reach no session and show as invalid. On the root `AGENTS` note `kinetic-agents` SHALL be ignored with a warning: the note SHALL keep reaching every chat.
@@ -98,7 +112,7 @@ A name in `kinetic-agents` that matches no valid agent and is not `Chat` SHALL b
 - **THEN** the session gets `AGENTS`, and the section shows a warning that the property on `AGENTS` is ignored
 
 ### Requirement: kinetic-agents is logged by path and name, never by text
-At each session create or resume, the plugin SHALL log from `chat-session` at warn once per note and unknown name (path, name as typed), once per note with an invalid value (path), and once when `AGENTS` has the property (path). The session's debug line SHALL name the notes left out for other agents. It SHALL never log a note's text, nothing new at info, and nothing for the section's or the row's reads.
+At each session create or resume, the plugin SHALL log from `chat-session` at warn once per note and unknown name (path, name as typed), once per note with an invalid value (path), and once when `AGENTS` has the property (path). The session's debug line SHALL name the notes left out for other agents and, per note agent, the notes it carries and those its set left out. It SHALL never log a note's text, nothing new at info, and nothing for the section's or the row's reads.
 
 #### Scenario: An unknown name
 - **GIVEN** `Kinetic/instructions/Wiki rules.md` names the unknown agent `wiki-curatr`

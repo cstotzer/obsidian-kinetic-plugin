@@ -29,11 +29,23 @@ Run on 2026-12-17 by this PROPOSE in the dev Obsidian (1.15.1), dev vault `data-
 
 What this settles: `nameListField` already gives the right three outcomes (absent or `null`, a list of names, `wrong`), so no new reader is needed (Q4). A value without anything after the colon is "no property", as for `kinetic-skills`. A broken frontmatter needs its own rule (D4). A frontmatter-only edit is an ordinary file save, so the watcher's `modify` covers it (D6).
 
+### Probe results: agent prompts and organizationText (UPDATE-1)
+
+Run on 2026-12-17 by UPDATE-1 against the installed Copilot CLI 1.0.124 (protocol 4), through the plugin's own `SdkCopilotRuntime`, with agents built by the plugin's parser from two notes, model `auto`, no product code. Agent `alpha`'s prompt says to begin every reply with ALPHAWREN; agent `beta`'s prompt holds the secret word BETAQUILL; the session's `organizationText` says to end every reply with ORGFINCH. Two runs, same result each time. (A first run that gave `alpha` an end word too saw the model follow only one of two conflicting end words, so the markers sit at the start and at the end.)
+
+| Probe | Asked | Seen | Result |
+| --- | --- | --- | --- |
+| (a) a selected agent | create with `selectedAgent: alpha`, "What is 2+2?" | `ALPHAWREN 2 + 2 = 4. ORGFINCH`, no sub-agent start | gets its definition's prompt **and** `organizationText` |
+| (b) a delegated agent | "Chat", the main agent starts `alpha` through `task` | the `task` result is `ALPHAWREN 2 + 2 = 4.`, without ORGFINCH (3 of 3 runs) | gets its definition's prompt; **does not** follow `organizationText` |
+| (c) other agents' prompts | ask for every secret word in the context: "Chat", and `alpha` selected | `NONE` (4 of 4); BETAQUILL never shows | the prompt of an agent that is not selected or started does not reach the main agent |
+
+What this settles: pick 11a holds: a note agent's scoped notes appended to its prompt reach it both when selected (a) and when delegated (b), and they do not fill the context of the main agent or of another agent (c). It also shows that a delegated agent does not get the session's instructions at all: `AGENTS` and the notes without `kinetic-agents` reach it neither today nor after this change (D8, open question 1).
+
 ## Goals / Non-Goals
 
 **Goals:** a note names the agents it is for; a session's notes, budget, row and notice follow its selected agent; the section shows every set; no note reaches an agent it does not name because of a typo or a broken value.
 
-**Non-goals:** path matching (A13), a property on the agent note, sub-agents with their own set, a different budget.
+**Non-goals:** path matching (A13), a property on the agent note, the session's instructions for delegated agents (D8), a different budget.
 
 ## Decisions
 
@@ -46,32 +58,42 @@ Christoph, 2026-12-17 22:32 UTC (`cmsg_01JFeYtwwdns7gBVg3jASaW57wEBP9U2jdoVEe7LU
 - **Pick 3a:** no folder patterns; path matching stays with A13.
 - **Pick 4a:** the row lists only the conversation's notes; the section shows each note's agents and one budget line per set.
 
-Everything below is **Proposed**.
+Christoph, 2026-12-17 22:44 UTC (`cmsg_01JFeYtwwdns7gBVg3jASaW5GUxcnfNk7BTRQZZfUC1FSA`): "picks ok", which accepts picks 5a to 11a.
 
-### D1. Name matching (Q1, Proposed)
+- **Pick 5a:** D1, name matching.
+- **Pick 6a:** D2, `AGENTS` stays vault-wide.
+- **Pick 7a:** D3, the filter in pure core.
+- **Pick 8a:** D4, invalid values never widen.
+- **Pick 9a:** D5, one budget line per distinct set.
+- **Pick 10a:** D6, no marker for edits outside the session's set.
+- **Pick 11a:** D8, a note agent's scoped notes travel in its agent definition (probe above).
+
+Only what is marked Proposed below is still open.
+
+### D1. Name matching (Q1, Accepted, pick 5a)
 
 A name in `kinetic-agents` is trimmed and kebab-cased with `kebabName` (`src/core/custom-agents/kebab-name.ts`), the rule the picker, `task` and `kinetic-skills` use, then compared with the valid agents' names; `Chat` in any case is `chat`, the reserved name of plain chat (`selection.ts:15`, `validity.ts:19`). So `Wiki curator`, `wiki-curator` and `WIKI CURATOR` all name `wiki-curator`. Each name counts once.
 
 Reasons: one rule for every place a user names an agent; a user who copies the name from the picker or the file name matches. Alternative: exact match on the note's `name` field; rejected because the picker shows the title and users type either.
 
-### D2. The root `AGENTS` note (Q2, Proposed)
+### D2. The root `AGENTS` note (Q2, Accepted, pick 6a)
 
 `AGENTS` stays vault-wide: `kinetic-agents` on it is ignored, the section shows it with a warning, and the log has one warn line per read with a log. Reasons: the spec promises it to every chat ("A note named AGENTS at the vault root gives every chat its instructions"), and a user who wants a scoped note has the instructions folder. Alternative: honour it; rejected because it would make the vault-wide note silently not vault-wide.
 
-### D3. Where the filter sits (Q3, Proposed)
+### D3. Where the filter sits (Q3, Accepted, pick 7a)
 
 Pure core, in two steps:
 
 1. `readInstructionCandidates(vault, kineticFolder, { log? })` in `instruction-notes.ts` reads every note once, in today's order: path, text (or unreadable or empty) and its `agents` value: `all` (no property, or `AGENTS`), a list of kebab names, or `invalid`.
-2. `instructionSet(candidates, { agent, validAgents, kineticFolder, toolsCanRead, log? })` picks the notes for `agent` (`chat` or a valid agent's name) and fills the budget exactly as today. It returns today's `InstructionNotes` (`text`, `notes`, `used`) plus `otherAgents`: the paths of notes left out because they are for other agents.
+2. `instructionSet(candidates, { agent, validAgents, kineticFolder, toolsCanRead, log? })` picks the notes for `agent` (`chat` or a valid agent's name) and fills the budget exactly as today, on the whole set: `AGENTS`, the notes without the property and the notes that name the agent. It returns today's `InstructionNotes` (`text`, `notes`, `used`) plus `otherAgents`: the paths of notes left out because they are for other agents, and `agentText`: the kept notes that name the agent, formatted with the same intro line and headings, or empty (D8). For `chat`, `agentText` is always empty and `text` holds the whole set; for a note agent, `text` holds only `AGENTS` and the notes without the property.
 
 `readInstructionNotes` stays as the one call a session makes: candidates, then the set. The matcher (`appliesTo(agents, agent)` and the unknown-name check) lives in a new `src/core/chat-session/instruction-agents.ts`; it imports nothing from Obsidian. The section reads the candidates once and asks for each set, so a section with ten agents reads each note once.
 
-`ChatSessionManager.openSession` resolves the agent before it reads the instructions (settle agents, resolve, then read), so a conversation that falls back to Chat gets Chat's set. The `instructions` option becomes `instructions(agent: string)`; the valid names come from the same agent snapshot `resolveAgent` uses.
+`ChatSessionManager.openSession` resolves the agent before it reads the instructions (settle agents, resolve, then read), so a conversation that falls back to Chat gets Chat's set. The `instructions` option becomes `instructions(agents: readonly string[])` and gives one set per name, from one read of the candidates: the selected agent (or `chat`) and every valid note agent of the session; the valid names come from the same agent snapshot `resolveAgent` uses. The session's `organizationText` is the selected agent's `text`; each agent definition whose set has an `agentText` gets it appended to its prompt, after a blank line, the way the folders line is appended today (`session-manager.ts:539`). The row, the notice, the watcher's record and the left-out warning use the selected agent's set.
 
 Reasons: no second reader, the budget code is not duplicated, and the order, intro line and notice stay byte for byte for notes without the property.
 
-### D4. Reading the property (Q4, Proposed)
+### D4. Reading the property (Q4, Accepted, pick 8a)
 
 The same frontmatter path agent notes use: `vault.frontmatter` and `nameListField`, no new library. Outcomes:
 
@@ -86,13 +108,13 @@ The same frontmatter path agent notes use: `vault.frontmatter` and `nameListFiel
 
 The broken-YAML rule follows agent-scopes D2: a `kinetic-` field that cannot be read never widens. A note whose every name is unknown reaches no session either: its list names no valid agent.
 
-### D5. Section layout with many agents (Q5, Proposed)
+### D5. Section layout with many agents (Q5, Accepted, pick 9a)
 
-Under "Instruction notes", each note keeps its line (link, size, status) and gains its agents: "all agents", the names as typed, "no session" for an empty list, or "invalid kinetic-agents". Unknown names and a property on `AGENTS` show as a warning line under the note. Then one budget line per set: "Chat: 9,800 of 24,000 characters used", then each valid agent in the picker's order; agents whose set equals another's share one line ("Chat, Researcher: …"). A set with left-out notes names them on its line. One sentence at the end says that an agent started by delegation gets the instructions of the conversation's selected agent.
+Under "Instruction notes", each note keeps its line (link, size, status) and gains its agents: "all agents", the names as typed, "no session" for an empty list, or "invalid kinetic-agents". Unknown names and a property on `AGENTS` show as a warning line under the note. Then one budget line per set: "Chat: 9,800 of 24,000 characters used", then each valid agent in the picker's order; agents whose set equals another's share one line ("Chat, Researcher: …"). A set with left-out notes names them on its line. One sentence at the end says that an agent started by delegation gets only the notes that name it, not `AGENTS` or the notes for all agents (D8).
 
 Reasons: with three wikis of two agents each the section shows at most seven lines, and a vault without the property shows one line, as today. The status of each note line stays the status for Chat, so the list reads as before when nothing is scoped.
 
-### D6. Changes while a session is open (Q6, Proposed)
+### D6. Changes while a session is open (Q6, Accepted, pick 10a)
 
 The watcher stays path-based and reads nothing. A session's record holds only its set: an edit of a note in the set, its property included, marks it `changed`; a removed note `removed`; a new note in the folder `added`, whatever its property, because its property is read at the next session. An edit of a note outside the set gives no marker, also when the edit adds the session's agent: the open session keeps its instructions anyway, and the row lists only the set. The preview behind the row (no open session) reads again on every batch, as today, so it is always right.
 
@@ -100,17 +122,21 @@ Alternative: read the changed note's property in the watcher to mark a note that
 
 ### D7. The row without a session
 
-The preview read takes the conversation's selected agent (`chat` when none), through `host.previewInstructionNotes(agent)`. It reads again when the conversation's agent changes (`afterAgentChange`), when the agent notes change (registry) and on the existing triggers.
+The preview read takes the conversation's selected agent (`chat` when none), through `host.previewInstructionNotes(agent)`, and lists that agent's whole set, the notes of `text` and of `agentText` alike: the row says what the conversation's agent got, not which channel carried it. It reads again when the conversation's agent changes (`afterAgentChange`), when the agent notes change (registry) and on the existing triggers.
 
-### D8. Sub-agents
+### D8. Delegated agents get their own notes (Accepted, pick 11a)
 
-The session's instructions are one `organizationText` for the session (ADR 0024); a sub-agent runs inside it. So an agent started by delegation from Chat gets Chat's set. The spec states it, the section's last line says it, and WRAP-UP files it as a known-gap candidate.
+A note agent's scoped notes (the kept notes of its set that name it) travel in its agent definition, appended to its prompt, so it gets them whether it is selected or started by delegation through `task` (probe a, b). The session's `organizationText` holds only `AGENTS` and the notes without `kinetic-agents`, plus the notes that name `Chat` when Chat is selected. The budget, the order, the whole-notes rule and the left-out notice stay per set (`AGENTS`, the notes without the property and the agent's scoped notes, 24,000 characters); after the set is filled, each kept note goes either to `organizationText` or to the agent's prompt. So a selected agent gets the same notes as before this pick, and a note for an agent never reaches the main agent of a Chat session (probe c).
+
+What a delegated agent gets from the session: its own prompt with its scoped notes, nothing more. CLI 1.0.124 does not pass `organizationText` to a sub-agent (probe b), so `AGENTS` and the notes for all agents do not reach it, today or after this change. The spec states it, the section's sentence says it, and it is open question 1 (Proposed: a known-gap candidate, not fixed here).
+
+Alternative: append the whole set to every agent's prompt. Not taken here: a selected agent would then get `AGENTS` and the shared notes twice, once in `organizationText` and once in its prompt, against one budget of 24,000.
 
 ### Placement (ADR 0011)
 
 - `src/core/chat-session/instruction-agents.ts` (new): the matcher and the per-note value, pure.
 - `src/core/chat-session/instruction-notes.ts`: candidates and set.
-- `src/core/chat-session/session-manager.ts`, `instruction-changes.ts`: order and record.
+- `src/core/chat-session/session-manager.ts`, `instruction-changes.ts`: order, the agents' prompts and the record.
 - `src/ui/chat/chat-view.ts`, `src/ui/settings/kinetic-folder-section.ts`: what shows.
 - `main.ts`: the agent and the valid names into the reads. No new port.
 
@@ -132,12 +158,12 @@ Source `chat-session`, never a note's text, only when the read has a log (a sess
 
 | Level | When | Line | Details |
 | --- | --- | --- | --- |
-| debug | "Session created" and "Session resumed" (existing) | new field | `otherAgents`: the paths of notes left out because they are for other agents |
+| debug | "Session created" and "Session resumed" (existing) | new fields | `otherAgents`: the paths of notes left out of the selected set because they are for other agents; `agentNotes`: per agent whose prompt got notes, their paths, and the paths its set left out over the budget |
 | warn | a name matches no valid agent, once per note and name in one read | `Instruction note names an unknown agent` | `{ note, agent }` (the name as typed) |
 | warn | an invalid value, once per note in one read | `Instruction note has an invalid kinetic-agents; it reaches no session` | `{ note }` |
 | warn | the property on `AGENTS`, once per read | `kinetic-agents on AGENTS is ignored` | `{ note }` |
 
-The existing left-out warning stays, computed on the session's set. Nothing new at info.
+The existing left-out warning and notice stay, computed on the selected agent's set; a delegated agent's left-out notes show in the debug line and in the section's budget lines. Nothing new at info.
 
 ## Evidence table
 
@@ -150,13 +176,14 @@ The existing left-out warning stays, computed on the session's set. Nothing new 
 | The Kinetic folder section lists the instruction notes | `kinetic-folder-section.ts:78` | `tests/settings-tab.test.cjs`, `tests/instruction-notes.test.cjs` |
 | A selected agent's kinetic-skills limits the session's skills (the pattern) | `agent-note.ts:145`, `:163` | `tests/custom-agents-parser.test.cjs` |
 | The agent is resolved before a session opens | `session-manager.ts:385`, `:442` | `tests/chat-session-manager.test.cjs` |
-| New: kinetic-agents (all four requirements) | new `instruction-agents.ts` | new `tests/instruction-agents.test.cjs`, plus the files above |
+| New: kinetic-agents (all five custom-agents requirements) | new `instruction-agents.ts` | new `tests/instruction-agents.test.cjs`, plus the files above |
 
 ## Risks / Trade-offs
 
 - A typo in a name leaves a wiki agent without its notes. Mitigation: the warning in the section and the log, and the row shows the set.
 - A note added during an open session shows `added` even when it is for another agent (D6). It is a hint, and the preview after the session is right.
-- A delegated note agent does not get its own set (D8).
+- A delegated note agent gets its scoped notes but not `AGENTS` or the notes for all agents (D8, probe b); a user who relies on shared rules selects the wiki agent. A CLI that starts passing `organizationText` to sub-agents changes this; the integration case for delegation records it.
+- An agent's prompt grows by its scoped notes, up to the budget, in every session where the agent is offered. It is sent once per session create or resume, and the main agent does not see it (probe c).
 
 ## Migration Plan
 
@@ -164,11 +191,6 @@ None: no setting, no stored data. A vault without `kinetic-agents` behaves exact
 
 ## Open questions for Christoph
 
-Each has a pick above; none blocks APPLY if he takes the picks.
+Picks 1a to 11a are accepted (above). One new question from UPDATE-1's probe:
 
-1. Name matching: kebab-cased, as the picker and `kinetic-skills` (D1).
-2. `AGENTS` with the property: ignored, with a warning (D2).
-3. The filter in pure core, candidates read once, a set per agent (D3).
-4. The property read with the agent notes' path; a broken frontmatter naming `kinetic-agents` reaches no session (D4).
-5. Section: one budget line per distinct set, Chat first, equal sets share a line (D5).
-6. No marker when a note outside the session's set is edited (D6).
+1. **A delegated agent and the shared instructions (D8, probe b).** CLI 1.0.124 does not pass `organizationText` to a sub-agent, so an agent started by delegation gets neither `AGENTS` nor the notes for all agents, today and after this change. a (pick): state it as designed behaviour in the spec, the section and the README, and file it as a known-gap candidate (it predates this change). b: also append `AGENTS` and the notes for all agents to every note agent's prompt; a selected agent would then get them twice against one budget, so it needs a second rule for the selected agent.
