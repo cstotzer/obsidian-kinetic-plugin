@@ -17,6 +17,7 @@ Kinetic is an independent project, not affiliated with GitHub or Microsoft.
 - **Edit and regenerate.** Edit an earlier message or regenerate the last reply. Type while a reply runs to queue messages, or stop the reply. Type `/` for commands such as New, History and Rename.
 - **Conversation history.** Conversations are saved on this device. Find, rename and delete them, with an optional retention limit.
 - **Editor actions.** An action palette, inline edit at the selection, built-in actions and your own, each also a command. Append the result below the selection or replace it.
+- **Instructions per agent.** Notes in `<Kinetic folder>/instructions/` give every chat standing instructions, up to 24,000 characters. Give a note the property `kinetic-agents` (a list of agent names, or one name) and only those agents get it; `Chat` names plain chat. To give each wiki's agents their own notes, list that wiki's agents in its notes. To share one note between several wikis' agents, list every agent, or leave the property out (then plain Chat gets it too). `AGENTS` at the vault root stays for every chat. A wrong type, an unreadable value or an empty list gives the note to no one, and the settings tab shows why. An agent started by delegation gets only the notes that name it, not `AGENTS` or the notes for all agents: list each agent in a note it should get when delegated, and select the wiki agent for `AGENTS` and long rules.
 - **MCP servers.** Servers you add to the Copilot CLI (`copilot mcp add`) are available in chat.
 
 ## Requirements

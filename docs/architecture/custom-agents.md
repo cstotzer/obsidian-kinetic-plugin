@@ -20,9 +20,15 @@ Sub-agents, instruction notes, agent notes and skill notes, and the Kinetic fold
   - `readInstructionNotes(vault, kineticFolder, { log?, toolsCanRead })` reads the root `AGENTS` note (else a root note of that name in another case), then every Markdown note in `<Kinetic folder>/instructions/` and below in code-point order, through the `VaultPort`.
 - Frontmatter is stripped and the text trimmed; an empty note has status `empty`.
 - All notes share one budget, `INSTRUCTIONS_BUDGET` (24,000 characters, counted as they reach Copilot: intro line, `## [[link]]` headings and texts); a note that does not fit is `left-out` whole and later notes are still tried; a read that throws is `unreadable`.
-- The result is `InstructionNotes { text, notes, used }`; it never rejects, and a preview read (no `log`) logs nothing.
+- The result is `InstructionNotes { text, notes, used, agentText?, agentPaths?, otherAgents? }`; it never rejects, and a preview read (no `log`) logs nothing.
+- instruction-applies-to ([ADR 0044](../adr/0044-a-conversation-has-one-selected-agent-switching-restarts-its-session.md), [ADR 0047](../adr/0047-skill-notes-reach-sessions-through-the-provider-filtered-by-the-selected-agent.md) as the pattern):
+  - `instruction-agents.ts` reads `kinetic-agents` (`noteAgentsOf`: `all`, `invalid` or a list of kebab names; a broken frontmatter with a top-level `kinetic-agents` line is `invalid`, never widens) and matches a name (`appliesTo`); pure.
+  - `readInstructionCandidates` reads every note once; `instructionSet(candidates, { agent, validAgents, … })` picks the notes for `chat` or a note agent and fills the budget on the whole set (a part's intro counts once for each part).
+  - For a note agent the kept notes that name it go to `agentText` (appended to its agent definition's prompt, so a delegated agent gets them too); `text` (organizationText) holds `AGENTS`, the notes without the property and, for Chat, the notes that name `Chat`.
+  - `readInstructionSets` gives the selected agent's set and one per valid note agent from one read, and logs the warnings (unknown name, invalid value, the property on `AGENTS`) once per read; `instruction-overview.ts` builds the section's note lines and one budget line per distinct set.
+  - A delegated agent gets neither `AGENTS` nor the notes without the property (the CLI passes no organizationText to sub-agents).
 - `instructionsLeftOutNoticeParts(notes)` is the notice.
-- `plugin.instructionNotes()` and `plugin.previewInstructionNotes()` in `main.ts` bind it for the chat views (`ChatViewHost`).
+- `plugin.instructionSets()`, `plugin.previewInstructionNotes(agent)` and `plugin.previewInstructionOverview()` in `main.ts` bind it for the chat views (`ChatViewHost`) and the settings section.
 - The SDK adapter maps the text to `instructions.organizationText` for chat sessions only, on create and resume.
 - `ChatSessionManager` keeps each open session's note list (`instructionNotesOf(threadId)`), calls `onInstructionsLeftOut` and `onInstructionNotes` once per created or resumed session, and logs `instructionNotes: [{ path, size, status }]` in "Session created".
 
@@ -34,6 +40,7 @@ Sub-agents, instruction notes, agent notes and skill notes, and the Kinetic fold
 ### `src/ui/chat/instructions-row.ts`
 
 - instruction-notes: `InstructionsRow` under the chat header, "Instructions:" and each note as a link with its shortest label; a left-out or unreadable note is marked with a tooltip, a note changed since the session started gets a marker.
+- The preview is read for the conversation's selected agent and again after a switch, a fallback and an agent-note change.
 - The chat view draws it from the open session's notes and `InstructionChanges`, else from a preview read taken on view open, conversation switch, a watcher batch and a "Kinetic folder" change only.
 
 ### `src/core/custom-agents/`
