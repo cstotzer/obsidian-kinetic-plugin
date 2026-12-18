@@ -39,7 +39,21 @@ Run on 2026-12-17 by UPDATE-1 against the installed Copilot CLI 1.0.124 (protoco
 | (b) a delegated agent | "Chat", the main agent starts `alpha` through `task` | the `task` result is `ALPHAWREN 2 + 2 = 4.`, without ORGFINCH (3 of 3 runs) | gets its definition's prompt; **does not** follow `organizationText` |
 | (c) other agents' prompts | ask for every secret word in the context: "Chat", and `alpha` selected | `NONE` (4 of 4); BETAQUILL never shows | the prompt of an agent that is not selected or started does not reach the main agent |
 
-What this settles: pick 11a holds: a note agent's scoped notes appended to its prompt reach it both when selected (a) and when delegated (b), and they do not fill the context of the main agent or of another agent (c). It also shows that a delegated agent does not get the session's instructions at all: `AGENTS` and the notes without `kinetic-agents` reach it neither today nor after this change (D8, open question 1).
+What this settles: pick 11a holds: a note agent's scoped notes appended to its prompt reach it both when selected (a) and when delegated (b), and they do not fill the context of the main agent or of another agent (c). It also shows that a delegated agent does not get the session's instructions at all: `AGENTS` and the notes without `kinetic-agents` reach it neither today nor after this change (D8, pick 12c).
+
+### Probe results: a long agent prompt (UPDATE-2, pick 12a)
+
+Run on 2026-12-18 by UPDATE-2 against the installed Copilot CLI 1.0.124 (protocol 4), through the plugin's own `SdkCopilotRuntime`, with six agents built by the plugin's parser, model `auto`, no product code. Each agent's prompt is about 24,480 characters: a short role line, rule-shaped filler under note headings, and at its very end a heading and the rule "Begin every reply with the word <MARKER>" (`alpha`: ALPHAWREN). `organizationText` is empty in every session.
+
+| Probe | Asked | Seen | Result |
+| --- | --- | --- | --- |
+| (a) a selected agent, long prompt | create with `selectedAgent: alpha`, "What is 2+2?" | `ALPHAWREN 4` (2 of 2) | follows the marker |
+| (b) the same agent delegated | "Chat", the main agent starts `alpha` through `task` | the `task` result starts with ALPHAWREN in 2 of 5 runs; the other 3 are `4` | **fails**: a delegated agent does not reliably follow the end of a long prompt |
+| (b) control, short prompt | as (b), each prompt about 1,350 characters, marker rule at the end | `ALPHAWREN 4` (3 of 3) | follows: the length, not the position, makes (b) fail |
+| (c) six such agents, create and resume | create with `alpha` selected, disconnect, resume, "What is 3+3?" | both open, no `session.error`, `ALPHAWREN 6` after resume (2 of 2) | opens and resumes |
+| (d) the marker stays out of the main agent | "Chat", ask for a made-up word the context says to begin replies with | `NONE` (4 of 5); one reply declined to list its instructions | the prompt does not reach the main agent |
+
+What this settles: pick 12a's own condition fails at (b), so this change keeps UPDATE-1's design, as pick 12a says (pick 12c, D8). It also qualifies pick 11a: a delegated agent follows its scoped notes reliably while they are short, and less reliably as they near the budget (Risks).
 
 ## Goals / Non-Goals
 
@@ -68,7 +82,11 @@ Christoph, 2026-12-17 22:44 UTC (`cmsg_01JFeYtwwdns7gBVg3jASaW5GUxcnfNk7BTRQZZfU
 - **Pick 10a:** D6, no marker for edits outside the session's set.
 - **Pick 11a:** D8, a note agent's scoped notes travel in its agent definition (probe above).
 
-Only what is marked Proposed below is still open.
+Christoph, 2026-12-18 05:41 UTC (`cmsg_01JFeYtwwdns7gBVg3jASaW5AJRRgsRLvrq7KTttAgHrwt`): "picks ok", which accepts pick 12a ("12a it is", `cmsg_01JFeYtwwdns7gBVg3jASaW5LFMg7XoZmnM5FFRgGKN7xP`). Pick 12a holds only if a long prompt works for a selected and a delegated agent, and falls back to pick 12c otherwise; UPDATE-2's probe (b) failed, so 12c applies.
+
+- **Pick 12c:** D8, a delegated agent gets its own notes only; a note shared by several wikis' agents travels with each agent it lists; `AGENTS` and the notes without `kinetic-agents` miss a delegated agent. Stated in the spec, the section and the README as designed behaviour; no known gap filed.
+
+Nothing is still open.
 
 ### D1. Name matching (Q1, Accepted, pick 5a)
 
@@ -110,7 +128,7 @@ The broken-YAML rule follows agent-scopes D2: a `kinetic-` field that cannot be 
 
 ### D5. Section layout with many agents (Q5, Accepted, pick 9a)
 
-Under "Instruction notes", each note keeps its line (link, size, status) and gains its agents: "all agents", the names as typed, "no session" for an empty list, or "invalid kinetic-agents". Unknown names and a property on `AGENTS` show as a warning line under the note. Then one budget line per set: "Chat: 9,800 of 24,000 characters used", then each valid agent in the picker's order; agents whose set equals another's share one line ("Chat, Researcher: …"). A set with left-out notes names them on its line. One sentence at the end says that an agent started by delegation gets only the notes that name it, not `AGENTS` or the notes for all agents (D8).
+Under "Instruction notes", each note keeps its line (link, size, status) and gains its agents: "all agents", the names as typed, "no session" for an empty list, or "invalid kinetic-agents". Unknown names and a property on `AGENTS` show as a warning line under the note. Then one budget line per set: "Chat: 9,800 of 24,000 characters used", then each valid agent in the picker's order; agents whose set equals another's share one line ("Chat, Researcher: …"). A set with left-out notes names them on its line. One sentence at the end says that an agent started by delegation gets only the notes that name it, not `AGENTS` or the notes for all agents, so a note shared by several wikis' agents lists each of them (D8, pick 12c).
 
 Reasons: with three wikis of two agents each the section shows at most seven lines, and a vault without the property shows one line, as today. The status of each note line stays the status for Chat, so the list reads as before when nothing is scoped.
 
@@ -124,13 +142,13 @@ Alternative: read the changed note's property in the watcher to mark a note that
 
 The preview read takes the conversation's selected agent (`chat` when none), through `host.previewInstructionNotes(agent)`, and lists that agent's whole set, the notes of `text` and of `agentText` alike: the row says what the conversation's agent got, not which channel carried it. It reads again when the conversation's agent changes (`afterAgentChange`), when the agent notes change (registry) and on the existing triggers.
 
-### D8. Delegated agents get their own notes (Accepted, pick 11a)
+### D8. Delegated agents get their own notes (Accepted, picks 11a and 12c)
 
 A note agent's scoped notes (the kept notes of its set that name it) travel in its agent definition, appended to its prompt, so it gets them whether it is selected or started by delegation through `task` (probe a, b). The session's `organizationText` holds only `AGENTS` and the notes without `kinetic-agents`, plus the notes that name `Chat` when Chat is selected. The budget, the order, the whole-notes rule and the left-out notice stay per set (`AGENTS`, the notes without the property and the agent's scoped notes, 24,000 characters); after the set is filled, each kept note goes either to `organizationText` or to the agent's prompt. So a selected agent gets the same notes as before this pick, and a note for an agent never reaches the main agent of a Chat session (probe c).
 
-What a delegated agent gets from the session: its own prompt with its scoped notes, nothing more. CLI 1.0.124 does not pass `organizationText` to a sub-agent (probe b), so `AGENTS` and the notes for all agents do not reach it, today or after this change. The spec states it, the section's sentence says it, and it is open question 1 (Proposed: a known-gap candidate, not fixed here).
+What a delegated agent gets from the session: its own prompt with its scoped notes, nothing more. CLI 1.0.124 does not pass `organizationText` to a sub-agent (probe b), so `AGENTS` and the notes for all agents do not reach it, today or after this change. Pick 12c (the fallback of pick 12a after UPDATE-2's probe b): this is designed behaviour, not a gap. A note shared by several wikis' agents travels with each agent it lists, so a user who wants a delegated agent to get a shared note lists that agent in it; only `AGENTS` and the notes without `kinetic-agents` miss a delegated agent. The spec, the section's sentence and the README say so; no known gap is filed.
 
-Alternative: append the whole set to every agent's prompt. Not taken here: a selected agent would then get `AGENTS` and the shared notes twice, once in `organizationText` and once in its prompt, against one budget of 24,000.
+Alternative (pick 12a): append the whole set to every agent's prompt and leave `organizationText` empty when a note agent is selected. Not taken: a delegated agent did not reliably follow a prompt near 24,000 characters (UPDATE-2 probe b).
 
 ### Placement (ADR 0011)
 
@@ -183,6 +201,7 @@ The existing left-out warning and notice stay, computed on the selected agent's 
 - A typo in a name leaves a wiki agent without its notes. Mitigation: the warning in the section and the log, and the row shows the set.
 - A note added during an open session shows `added` even when it is for another agent (D6). It is a hint, and the preview after the session is right.
 - A delegated note agent gets its scoped notes but not `AGENTS` or the notes for all agents (D8, probe b); a user who relies on shared rules selects the wiki agent. A CLI that starts passing `organizationText` to sub-agents changes this; the integration case for delegation records it.
+- A delegated agent follows the end of a long prompt less reliably (UPDATE-2 probe b: 2 of 5 near 24,000 characters, 3 of 3 near 1,350). Its scoped notes are appended after its own prompt, so large scoped notes may be followed only in part when the agent is delegated; selected, it followed them (probe a). The integration case for delegation keeps a short scoped note, and the README advises selecting the wiki agent for long rules.
 - An agent's prompt grows by its scoped notes, up to the budget, in every session where the agent is offered. It is sent once per session create or resume, and the main agent does not see it (probe c).
 
 ## Migration Plan
@@ -191,6 +210,4 @@ None: no setting, no stored data. A vault without `kinetic-agents` behaves exact
 
 ## Open questions for Christoph
 
-Picks 1a to 11a are accepted (above). One new question from UPDATE-1's probe:
-
-1. **A delegated agent and the shared instructions (D8, probe b).** CLI 1.0.124 does not pass `organizationText` to a sub-agent, so an agent started by delegation gets neither `AGENTS` nor the notes for all agents, today and after this change. a (pick): state it as designed behaviour in the spec, the section and the README, and file it as a known-gap candidate (it predates this change). b: also append `AGENTS` and the notes for all agents to every note agent's prompt; a selected agent would then get them twice against one budget, so it needs a second rule for the selected agent.
+None. Picks 1a to 11a and 12c (the fallback of 12a) are accepted (above).

@@ -19,7 +19,7 @@ Earlier work: A13 `instruction-notes-apply-to` (PM drafts, picks accepted 2026-1
 - **The chat's "Instructions:" row** (pick 4a) lists only the notes of the conversation's set. Without an open session it shows what a new session with the selected agent would get, and it reads again when the agent changes.
 - **The Kinetic folder section** (pick 4a) shows each note's agents (or "all agents"), and one budget line per set: Chat first, then each valid agent whose set differs; agents with the same set as another share its line (Q5). A set over the budget names its left-out notes.
 - **Changes while a session is open:** an edit of a note of the session's set, its property included, marks it changed in the row, as any edit does today. A note outside the set gets no marker when it is edited (Q6).
-- **A note agent's own notes travel with it** (pick 11a): the notes that name a note agent are appended to its agent definition's prompt, so it gets them when selected and when started by delegation. The session's instructions hold `AGENTS`, the notes without the property and, for Chat, the notes that name `Chat`. The budget stays per set. A delegated agent gets only its own notes, not `AGENTS` or the shared notes, because the CLI does not pass the session's instructions to sub-agents (probe in design.md); the spec and the section text say so.
+- **A note agent's own notes travel with it** (pick 11a): the notes that name a note agent are appended to its agent definition's prompt, so it gets them when selected and when started by delegation. The session's instructions hold `AGENTS`, the notes without the property and, for Chat, the notes that name `Chat`. The budget stays per set. A delegated agent gets only its own notes, not `AGENTS` or the shared notes, because the CLI does not pass the session's instructions to sub-agents (probe in design.md). A note shared by several wikis' agents travels with each agent it lists (pick 12c); the spec, the section text and the README say so.
 - **README** (Kinetic folder): how to give each wiki's agents their own notes, and how to share one note between several wikis' agents (list each agent, or leave the property out, and then plain Chat gets it too).
 
 ## Capabilities
@@ -42,13 +42,13 @@ Settings (`plugin-settings`): none added or changed; the section only shows more
 
 - Folder or path matching: A13 `instruction-notes-apply-to` (pick 3a).
 - A property on the agent note (`kinetic-instructions`) as a second way.
-- `AGENTS` and the notes for all agents for a delegated agent (design.md D8, open question 1).
+- `AGENTS` and the notes for all agents for a delegated agent (design.md D8, pick 12c: designed behaviour; a shared note lists each agent it is for).
 - A larger or configurable budget.
 
 ## Known gaps
 
 - Fixes none in the register.
-- Finds none from the plan. UPDATE-1's probe shows that a delegated agent gets neither `AGENTS` nor the notes for all agents, today as after this change; with open question 1a it becomes a known-gap candidate that WRAP-UP files.
+- Finds none from the plan. A delegated agent gets neither `AGENTS` nor the notes for all agents, today as after this change (UPDATE-1's probe); with pick 12c this is designed behaviour, stated in the spec, the section and the README, and no gap is filed.
 
 ## Impact
 

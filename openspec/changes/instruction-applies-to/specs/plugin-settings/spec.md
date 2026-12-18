@@ -28,7 +28,7 @@ Below the setting, the section SHALL list the instruction notes in their order, 
 ## ADDED Requirements
 
 ### Requirement: The Kinetic folder section shows each set of instruction notes
-Each listed note SHALL show its agents: "all agents", its names, "no session" for an empty list, or "invalid `kinetic-agents`"; an unknown name, and the property on `AGENTS`, SHALL show as a warning under it. The section SHALL show one budget line per set, counted as for a session: Chat first, then the valid agents in picker order, equal sets sharing a line; a line SHALL name its left-out notes. One sentence SHALL say that a delegated agent gets only the notes that name it.
+Each listed note SHALL show its agents: "all agents", its names, "no session" for an empty list, or "invalid `kinetic-agents`"; an unknown name, and the property on `AGENTS`, SHALL show as a warning under it. The section SHALL show one budget line per set, counted as for a session: Chat first, then the valid agents in picker order, equal sets sharing a line; a line SHALL name its left-out notes. One sentence SHALL explain delegation (see the scenario).
 
 #### Scenario: One line per set
 - **GIVEN** valid agents `data-curator`, `data-linter` and `researcher`; `Data rules` for `data-curator` and `data-linter`; `House rules` for all agents
@@ -49,4 +49,4 @@ Each listed note SHALL show its agents: "all agents", its names, "no session" fo
 #### Scenario: Delegation is explained
 - **GIVEN** at least one instruction note
 - **WHEN** the user opens the settings tab
-- **THEN** the section says that an agent started by delegation gets only the notes that name it, not `AGENTS` or the notes for all agents
+- **THEN** the section says that an agent started by delegation gets only the notes that name it, not `AGENTS` or the notes for all agents, and that a note shared by several agents lists each of them

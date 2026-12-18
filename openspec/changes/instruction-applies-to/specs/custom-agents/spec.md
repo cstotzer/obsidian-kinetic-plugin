@@ -59,13 +59,18 @@ At each create and resume, a chat session SHALL get the root `AGENTS` note and t
 - **THEN** the session gets `AGENTS`
 
 ### Requirement: A note agent's notes travel with the agent
-The instruction notes that name a note agent SHALL reach it with the agent's own instructions, both when it is selected and when it is started by delegation. They SHALL NOT reach the main agent of a session in which that agent is not selected. Each agent's notes SHALL be counted per set as for a session. An agent started by delegation SHALL get only its own instructions and those notes, not `AGENTS` or the notes without `kinetic-agents`.
+The instruction notes that name a note agent SHALL reach it with its own instructions, when selected and when started by delegation, counted per set as for a session; a note that names several agents SHALL travel with each. They SHALL NOT reach the main agent of a session in which that agent is not selected. A delegated agent SHALL get only its own instructions and those notes, not `AGENTS` or the notes without `kinetic-agents`.
 
 #### Scenario: A delegated agent gets its own notes
 - **GIVEN** "Chat" is selected, and `Wiki rules` names only `wiki-curator` and asks to start every reply with HERON
 - **WHEN** the main agent starts `wiki-curator` as a sub-agent through `task`
 - **THEN** the sub-agent's reply starts with HERON
 - **AND** the main agent's own reply does not follow `Wiki rules`
+
+#### Scenario: A note shared by two wikis' agents travels with each
+- **GIVEN** "Chat" is selected, and `Wiki conventions` has `kinetic-agents: [data-curator, tech-curator]`
+- **WHEN** the main agent starts `data-curator`, and later `tech-curator`, as a sub-agent through `task`
+- **THEN** each sub-agent gets `Wiki conventions`
 
 #### Scenario: A delegated agent does not get the shared notes
 - **GIVEN** "Chat" is selected, `AGENTS` asks to end every reply with APPLE, and the main agent starts `wiki-curator` as a sub-agent
