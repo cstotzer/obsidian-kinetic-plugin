@@ -1,6 +1,6 @@
 // What the Kinetic folder section shows about the instruction notes (instruction-applies-to, design.md D5): each note
 // with its agents and warnings, and one budget line per distinct set (Chat first, then the valid agents in picker
-// order; agents whose set holds the same notes share a line). Pure; reads nothing.
+// order; agents whose set holds the same notes with the same status share a line). Pure; reads nothing.
 
 import { CHAT, unknownAgentNames } from './instruction-agents';
 import { instructionSet, type InstructionCandidate, type InstructionNoteEntry, type InstructionStatus } from './instruction-notes';
@@ -49,9 +49,14 @@ export function instructionOverview(candidates: readonly InstructionCandidate[],
   for (const member of members) {
     const set = instructionSet(candidates, { ...base, agent: member.name });
     for (const entry of set.notes) if (!statusOf.has(entry.path)) statusOf.set(entry.path, entry.status);
-    const key = set.notes.map((entry) => entry.path).join('\n');
+    // The status counts too: a note for an agent and Chat costs the agent a second intro, so only one may leave it out.
+    const key = set.notes.map((entry) => `${entry.status} ${entry.path}`).join('\n');
     const same = sets.find((other) => other.key === key);
-    if (same) same.labels.push(member.label);
+    if (same) {
+      same.labels.push(member.label);
+      // The same notes can count one intro more for an agent than for Chat: the line shows the fullest set.
+      same.used = Math.max(same.used, set.used);
+    }
     else sets.push({ key, labels: [member.label], used: set.used, leftOut: set.notes.filter((entry) => entry.status === 'left-out') });
   }
   const notes = candidates.map((note): OverviewNote => {

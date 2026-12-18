@@ -1500,6 +1500,27 @@ test('Kinetic folder: one budget line per set, equal sets share a line, each not
   assert.ok(block('kinetic-instruction-notes'));
 });
 
+test('Kinetic folder: the same notes share a line only with the same left-out notes, and the line shows the fullest count', async () => {
+  const budgetsOf = async (size) => {
+    const { items } = await kineticTab({
+      'Kinetic/agents/Data curator.md': agentNote('data-curator'),
+      'Kinetic/instructions/A.md': 'a'.repeat(12000),
+      'Kinetic/instructions/B.md': scoped('kinetic-agents: [data-curator, Chat]', 'b'.repeat(size)),
+    });
+    await settle();
+    return items().filter(([cls]) => cls === 'kinetic-instruction-budget').map(([, text]) => text);
+  };
+  // Fits with one intro (Chat), not with two (the agent's prompt has its own).
+  const tight = await budgetsOf(11650);
+  assert.equal(tight.length, 2);
+  assert.match(tight[0], /^Chat: [\d,]+ of 24,000 characters used$/);
+  assert.match(tight[1], /^data-curator: [\d,]+ of 24,000 characters used; left out: B$/);
+  const roomy = await budgetsOf(1000);
+  assert.equal(roomy.length, 1);
+  const used = Number(/^Chat, data-curator: ([\d,]+) of/.exec(roomy[0])[1].replace(',', ''));
+  assert.ok(used > 13000 + 2 * 200, `both intros count: ${used}`);
+});
+
 test('Kinetic folder: an unknown name, a wrong type and the property on AGENTS show as warnings or invalid, and count in no line', async () => {
   const { items } = await kineticTab({
     'Kinetic/agents/Data curator.md': agentNote('data-curator'),

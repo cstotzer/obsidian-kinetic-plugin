@@ -2988,6 +2988,16 @@ test('instructions per agent: a resume of a conversation with an agent reads tha
   assert.match(resumed.runtime.resumed[0][1].agents.find((a) => a.name === 'wiki-curator').prompt, /WIKI-RULES/);
 });
 
+test('instructions per agent: the debug line names an agent whose only note its set left out', async () => {
+  const { manager, sessions, entries } = scopedSetup({
+    'AGENTS.md': 'a'.repeat(10000),
+    'Kinetic/instructions/Big.md': scopedNote('kinetic-agents: wiki-curator', 'b'.repeat(20000)),
+  });
+  await sendAndIdle(manager, sessions, recorded('a', []), 'hi');
+  const line = entries.find((e) => e.text.startsWith('Session created')).text;
+  assert.match(line, /"agentNotes":\{"wiki-curator":\{"notes":\[\],"leftOut":\["Kinetic\/instructions\/Big\.md"\]\}/);
+});
+
 test('instructions per agent: the budget is per set, a note over it for one agent fits for the other', async () => {
   const notes = {
     'AGENTS.md': 'a'.repeat(10000),

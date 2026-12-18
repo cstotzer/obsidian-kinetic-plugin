@@ -61,7 +61,7 @@ export function unknownAgentNames(agents: NoteAgents, validAgents: readonly stri
   return agents.names.filter((entry) => entry.name !== CHAT && !validAgents.includes(entry.name)).map((entry) => entry.typed);
 }
 
-/** Whether a note names at least one agent (not `chat`) that is valid: it is "for other agents" in a set it is not in. */
+/** Whether a note names `chat` or at least one valid agent: it is "for other agents" in a set it is not in. */
 export function namesAnyAgent(agents: NoteAgents, validAgents: readonly string[]): boolean {
   return agents.kind === 'names' && agents.names.some((entry) => entry.name === CHAT || validAgents.includes(entry.name));
 }

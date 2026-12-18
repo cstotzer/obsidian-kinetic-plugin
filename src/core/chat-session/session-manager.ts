@@ -198,17 +198,18 @@ export interface ChatSessionManagerOptions extends Pick<RunTurnOptions, 'inactiv
   agentLog?: Log;
 }
 
-/** What a session opens with for the conversation's agent (agent-picker). */
-/** Per note agent whose prompt got notes: the notes it carries and those its set left out; nothing without any. */
+/** Per note agent that carries notes or whose set left one out: those notes' paths; nothing without any. */
 function agentNotesLine(sets: InstructionSets | null): { agentNotes?: Record<string, { notes: string[]; leftOut: string[] }> } {
   const result: Record<string, { notes: string[]; leftOut: string[] }> = {};
   for (const [name, set] of Object.entries(sets?.agents ?? {})) {
-    if (!set.agentText) continue;
-    result[name] = { notes: set.agentPaths ?? [], leftOut: set.notes.filter((n) => n.status === 'left-out').map((n) => n.path) };
+    const notes = set.agentPaths ?? [];
+    const leftOut = set.notes.filter((note) => note.status === 'left-out').map((note) => note.path);
+    if (notes.length > 0 || leftOut.length > 0) result[name] = { notes, leftOut };
   }
   return Object.keys(result).length > 0 ? { agentNotes: result } : {};
 }
 
+/** What a session opens with for the conversation's agent (agent-picker). */
 interface AgentAtOpen {
   /** The note agent's name; undefined is "Chat". */
   name?: string;
