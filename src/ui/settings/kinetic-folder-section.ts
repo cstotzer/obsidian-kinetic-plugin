@@ -7,7 +7,8 @@
 // text between backticks shows as inline code.
 
 import { Setting } from 'obsidian';
-import { INSTRUCTIONS_BUDGET, formatCount, type InstructionNoteEntry, type InstructionStatus } from '../../core/chat-session/instruction-notes';
+import { INSTRUCTIONS_BUDGET, formatCount, type InstructionStatus } from '../../core/chat-session/instruction-notes';
+import type { OverviewNote, OverviewSet } from '../../core/chat-session/instruction-overview';
 import { instructionsFolderOf, type EffectiveKineticFolder } from '../../core/kinetic-folder/folder';
 import { KINETIC_FOLDER_DEFAULT, kineticFolderTabSection } from '../../core/kinetic-folder/settings';
 import type { SettingsTabSection } from './context';
@@ -36,12 +37,25 @@ const STATUS_TEXT: Record<InstructionStatus, string> = {
 };
 
 /** "1,200 characters, used", "empty", "unreadable". */
-export function noteStatusText(note: InstructionNoteEntry): string {
+export function noteStatusText(note: { size: number; status: InstructionStatus | null }): string {
+  if (note.status === null) return '';
   const size = note.status === 'used' || note.status === 'left-out' ? `${formatCount(note.size)} characters, ` : '';
   return `${size}${STATUS_TEXT[note.status]}`;
 }
 
+/** "Chat, Researcher: 9,800 of 24,000 characters used", with the left-out notes named. */
+export function setLineText(set: OverviewSet, nameOfNote: (path: string) => string, single = false): string {
+  const left = set.leftOut.length > 0 ? `; left out: ${set.leftOut.map((note) => nameOfNote(note.path)).join(', ')}` : '';
+  return `${single ? '' : `${set.labels.join(', ')}: `}${budgetLineText(set.used)}${left}`;
+}
+
+export const DELEGATION_TEXT =
+  'An agent started by delegation gets only the notes that name it, not `AGENTS` or the notes for all agents. A note shared by several agents lists each of them.';
+
 const nameOf = (path: string): string => path.split('/').pop()?.replace(/\.md$/i, '') ?? path;
+
+/** "all agents" or the agents, after the status when there is one. */
+const noteLine = (note: OverviewNote): string => (note.status === null ? note.agents : `${noteStatusText(note)}, ${note.agents}`);
 
 export const kineticFolderSettingsSection: SettingsTabSection = {
   info: kineticFolderTabSection,
@@ -76,7 +90,7 @@ export const kineticFolderSettingsSection: SettingsTabSection = {
 
     // The notes a new session would get: read once per render, drawn when the read returns.
     const notesEl = new Setting(containerEl).setName('Instruction notes').descEl.createDiv({ cls: 'kinetic-instruction-notes' });
-    void kinetic.previewNotes().then((result) => {
+    void kinetic.previewOverview().then((result) => {
       notesEl.empty();
       for (const note of result.notes) {
         const item = notesEl.createDiv({ cls: 'kinetic-instruction-note-item' });
@@ -85,9 +99,11 @@ export const kineticFolderSettingsSection: SettingsTabSection = {
           event.preventDefault();
           kinetic.openNote(note.path);
         });
-        item.createSpan({ text: ` ${noteStatusText(note)}` });
+        item.createSpan({ text: ` ${noteLine(note)}` });
+        for (const warning of note.warnings) appendInlineCode(notesEl.createDiv({ cls: 'kinetic-instruction-note-warning mod-warning' }), warning);
       }
-      notesEl.createDiv({ cls: 'kinetic-instruction-budget', text: budgetLineText(result.used) });
+      for (const set of result.sets) notesEl.createDiv({ cls: 'kinetic-instruction-budget', text: setLineText(set, nameOf, result.sets.length === 1 && set.labels.length === 1) });
+      if (result.notes.length > 0) appendInlineCode(notesEl.createDiv({ cls: 'kinetic-instruction-delegation' }), DELEGATION_TEXT);
       if (!kinetic.instructionsFolderExists()) appendInlineCode(notesEl.createDiv(), missingFolderText(kinetic.check(settings.kineticFolder).folder));
     }).catch((error: unknown) => context.log.error('The instruction notes could not be listed', error));
 

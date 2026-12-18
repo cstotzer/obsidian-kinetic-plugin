@@ -55,13 +55,13 @@ Turns, Copilot sessions per conversation, and the reply transcript. The view tha
   - the builder runs once the session is open, and its notes go into the manager's `SentNotes` when the turn's `user-turn` event arrives
   - whatever may have removed a note from the session drops its record ([ADR 0029](../adr/0029-chat-context-is-a-list-of-items-with-one-delivery-rule.md), point 3).
 - With its `instructions` option (instruction-notes) it:
-  - reads the instruction notes once for each session it opens (a create, a resume and a rewind's resume; the fallback create after a failed resume reuses the read; an open session is not read for again)
+  - reads the instruction notes once for each session it opens, after the conversation's agent is resolved (so a fall back to Chat reads Chat's set), with the selected agent and every valid note agent: the selected set becomes `organizationText` and the row, each note agent's own notes are appended to its prompt, before the folders line (a create, a resume and a rewind's resume; the fallback create after a failed resume reuses the read; an open session is not read for again)
   - stops with an AbortError when the turn was stopped meanwhile
   - passes the text as `SessionOptions.instructions`
   - keeps the session's note list (`instructionNotesOf`)
   - starts and ends the session's `InstructionChanges` record
   - calls `onInstructionsLeftOut` once per opened session with the notes left out over the budget (the chat view shows the notice with each note as a link) and `onInstructionNotes` for the chat's row
-  - adds the route and each note's path, size and status, never the text, to the "Session created" line.
+  - adds the route and each note's path, size and status, never the text, to the "Session created" line, with `otherAgents` and `agentNotes` (paths).
 
 ### `src/adapters/sdk/session.ts`
 

@@ -181,3 +181,24 @@ test('onBatch: called once per delivered batch, also without an open session; a 
   watch.deliver([{ event: 'modify', path: RULES }]);
   assert.equal(batches, 1);
 });
+
+// ── instruction-applies-to 3.3: the record holds the session's set ──
+const WIKI_RULES = 'Kinetic/instructions/Wiki rules.md';
+
+test('a note outside the session\'s set gets no marker when edited, also when its property changes; an added note is added whatever its property', () => {
+  const { changes, watch, markers } = setup();
+  changes.begin('t', [used(AGENTS), used(RULES)]);
+  watch.deliver([{ event: 'modify', path: WIKI_RULES }]);
+  assert.deepEqual(markers(), {});
+  watch.deliver([{ event: 'create', path: 'Kinetic/instructions/New.md' }]);
+  assert.deepEqual(markers(), { 'Kinetic/instructions/New.md': 'added' });
+});
+
+test('an edit of a note in the set, its property included, is changed; a delete is removed', () => {
+  const { changes, watch, markers } = setup();
+  changes.begin('t', [used(AGENTS), used(WIKI_RULES)]);
+  watch.deliver([{ event: 'modify', path: WIKI_RULES }]);
+  assert.deepEqual(markers(), { [WIKI_RULES]: 'changed' });
+  watch.deliver([{ event: 'delete', path: WIKI_RULES }]);
+  assert.deepEqual(markers(), { [WIKI_RULES]: 'removed' });
+});

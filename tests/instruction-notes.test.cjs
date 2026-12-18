@@ -224,3 +224,137 @@ test('the notice parts name each left-out note as a link part with its size and 
   assert.equal(formatCount(999), '999');
   assert.equal(formatCount(1234567), '1,234,567');
 });
+
+// ── instruction-applies-to: baseline (1.1) and the set per agent (2.2 to 2.4) ──
+const { readInstructionSets } = loadSource('core/chat-session/instruction-notes.ts');
+const note = (front, body = 'text') => `---\n${front}\n---\n${body}`;
+const readFor = async (vault, agent, { validAgents = ['wiki-curator', 'researcher'], preview = false, level } = {}) => {
+  const { logger, entries } = recordingLogger(level);
+  const result = await readInstructionNotes(vault, 'Kinetic', { agent, validAgents, toolsCanRead: false, ...(preview ? {} : { log: logger.forSource('chat-session') }) });
+  return { result, entries };
+};
+const paths = (result) => result.notes.map((n) => n.path);
+
+test('baseline: a note whose frontmatter does not parse and has no kinetic-agents line is used, whole body', async () => {
+  const { result } = await read(withNotes({ 'Kinetic/instructions/A.md': '---\ntitle: [x\n---\nBODY' }));
+  assert.deepEqual(summary(result), [['Kinetic/instructions/A.md', 4, 'used']]);
+});
+
+test('a note for one agent: that agent gets it (in agentText), Chat and others do not', async () => {
+  const vault = withNotes({ 'Kinetic/instructions/Wiki rules.md': note('kinetic-agents: Wiki curator', 'WIKI'), 'Kinetic/instructions/House.md': 'HOUSE' });
+  const wiki = (await readFor(vault, 'wiki-curator')).result;
+  assert.deepEqual(paths(wiki), ['Kinetic/instructions/House.md', 'Kinetic/instructions/Wiki rules.md']);
+  assert.ok(wiki.text.includes('HOUSE') && !wiki.text.includes('WIKI'));
+  assert.ok(wiki.agentText.includes('WIKI') && !wiki.agentText.includes('HOUSE'));
+  assert.ok(wiki.agentText.startsWith(INTRO_OPEN.split(' Notes in')[0]));
+  for (const other of ['chat', 'researcher']) {
+    const r = (await readFor(vault, other)).result;
+    assert.deepEqual(paths(r), ['Kinetic/instructions/House.md']);
+    assert.equal(r.agentText, undefined);
+  }
+  assert.deepEqual((await readFor(vault, 'chat')).result.otherAgents, ['Kinetic/instructions/Wiki rules.md']);
+});
+
+test('a note for an agent and Chat: text for Chat, agentText for the agent', async () => {
+  const vault = withNotes({ 'Kinetic/instructions/G.md': note('kinetic-agents: [wiki-curator, Chat]', 'GLOSS') });
+  const chat = (await readFor(vault, 'chat')).result;
+  assert.ok(chat.text.includes('GLOSS') && chat.agentText === undefined);
+  const wiki = (await readFor(vault, 'wiki-curator')).result;
+  assert.equal(wiki.text, null);
+  assert.ok(wiki.agentText.includes('GLOSS'));
+});
+
+test('order with notes for other agents: a, c with nothing of b', async () => {
+  const vault = withNotes({ 'Kinetic/instructions/a.md': 'a', 'Kinetic/instructions/b.md': note('kinetic-agents: wiki-curator', 'b'), 'Kinetic/instructions/c.md': 'c' });
+  assert.deepEqual(paths((await readFor(vault, 'chat')).result), ['Kinetic/instructions/a.md', 'Kinetic/instructions/c.md']);
+});
+
+test('a set without scoped notes is byte for byte today\'s text', async () => {
+  const vault = withNotes({ 'AGENTS.md': 'root', 'Kinetic/instructions/a.md': 'a' });
+  const plain = (await read(vault)).result;
+  for (const agent of ['chat', 'wiki-curator']) {
+    const r = (await readFor(vault, agent, { preview: true })).result;
+    assert.equal(r.text, plain.text);
+    assert.equal(r.used, plain.used);
+  }
+});
+
+test('empty list, only unknown names, invalid values and a broken property reach no set; AGENTS and unreadable stay', async () => {
+  const vault = withNotes({
+    'AGENTS.md': note('kinetic-agents: wiki-curator', 'root'),
+    'Kinetic/instructions/e.md': note('kinetic-agents: []'),
+    'Kinetic/instructions/u.md': note('kinetic-agents: [retired]'),
+    'Kinetic/instructions/i.md': note('kinetic-agents: 3'),
+    'Kinetic/instructions/b.md': note('kinetic-agents: [wiki-curator'),
+  });
+  for (const agent of ['chat', 'wiki-curator']) assert.deepEqual(paths((await readFor(vault, agent)).result), ['AGENTS.md']);
+  const failing = withNotes({ 'Kinetic/instructions/x.md': 'x' });
+  failing.failRead = true;
+  assert.deepEqual(summary((await readFor(failing, 'wiki-curator')).result), [['Kinetic/instructions/x.md', 0, 'unreadable']]);
+});
+
+test('notes for other agents take no budget: two wikis that each fit', async () => {
+  const vault = withNotes({
+    'Kinetic/instructions/Data.md': note('kinetic-agents: data-curator', 'd'.repeat(15000)),
+    'Kinetic/instructions/Tech.md': note('kinetic-agents: tech-curator', 't'.repeat(15000)),
+    'Kinetic/instructions/House.md': 'h'.repeat(500),
+  });
+  for (const agent of ['data-curator', 'tech-curator']) {
+    const r = (await readFor(vault, agent, { validAgents: ['data-curator', 'tech-curator'] })).result;
+    assert.deepEqual(r.notes.map((n) => n.status), ['used', 'used']);
+  }
+});
+
+test('the budget counts the agent\'s notes with the shared ones, and the notice names a note over it', async () => {
+  const vault = withNotes({ 'AGENTS.md': 'a'.repeat(10000), 'Kinetic/instructions/Wiki rules.md': note('kinetic-agents: wiki-curator', 'w'.repeat(20000)) });
+  const wiki = (await readFor(vault, 'wiki-curator')).result;
+  assert.deepEqual(summary(wiki).map((n) => n[2]), ['used', 'left-out']);
+  assert.equal(wiki.agentText, undefined);
+  assert.ok(wiki.used <= INSTRUCTIONS_BUDGET);
+  // For Chat the note is not in the set, so nothing is left out.
+  assert.deepEqual(summary((await readFor(vault, 'chat')).result).map((n) => n[2]), ['used']);
+});
+
+test('the budget counts both parts of a set, each with its intro', async () => {
+  const vault = withNotes({ 'Kinetic/instructions/s.md': 's'.repeat(12000), 'Kinetic/instructions/w.md': note('kinetic-agents: wiki-curator', 'w'.repeat(11000)) });
+  const r = (await readFor(vault, 'wiki-curator')).result;
+  assert.equal(r.used, r.text.length + r.agentText.length);
+  assert.ok(r.used <= INSTRUCTIONS_BUDGET);
+  // Both intros count: 12,000 + 11,800 would fit one intro but not two.
+  const tight = withNotes({ 'Kinetic/instructions/s.md': 's'.repeat(12000), 'Kinetic/instructions/w.md': note('kinetic-agents: wiki-curator', 'w'.repeat(11800)) });
+  assert.deepEqual((await readFor(tight, 'wiki-curator')).result.notes.map((n) => n.status), ['used', 'left-out']);
+});
+
+test('readInstructionSets reads each note once and gives a set per valid agent, selected included', async () => {
+  const vault = withNotes({ 'Kinetic/instructions/w.md': note('kinetic-agents: wiki-curator', 'W'), 'Kinetic/instructions/h.md': 'H' });
+  const sets = await readInstructionSets(vault, { selected: 'chat', validAgents: ['wiki-curator', 'researcher'], kineticFolder: 'Kinetic', toolsCanRead: false });
+  assert.equal(vault.reads.get('Kinetic/instructions/w.md'), 1);
+  assert.deepEqual(Object.keys(sets.agents), ['wiki-curator', 'researcher']);
+  assert.ok(sets.agents['wiki-curator'].agentText.includes('W'));
+  assert.equal(sets.agents.researcher.agentText, undefined);
+  assert.ok(!sets.selected.text.includes('W'));
+});
+
+test('log: unknown names, invalid values and the property on AGENTS warn once per note and name, with path and name, never text', async () => {
+  const vault = withNotes({
+    'AGENTS.md': note('kinetic-agents: x', 'SECRET-ROOT'),
+    'Kinetic/instructions/a.md': note('kinetic-agents: [wiki-curator, wiki-curatr, Other]', 'SECRET-A'),
+    'Kinetic/instructions/b.md': note('kinetic-agents: 3', 'SECRET-B'),
+  });
+  const { logger, entries } = recordingLogger();
+  await readInstructionSets(vault, { selected: 'chat', validAgents: ['wiki-curator', 'researcher'], kineticFolder: 'Kinetic', toolsCanRead: false, log: logger.forSource('chat-session') });
+  const warns = entries.filter((e) => e.level === 'warn').map((e) => e.text);
+  assert.equal(warns.length, 4);
+  assert.ok(warns.some((t) => t.includes('kinetic-agents on AGENTS is ignored') && t.includes('AGENTS.md')));
+  assert.ok(warns.some((t) => t.includes('invalid kinetic-agents') && t.includes('b.md')));
+  assert.ok(warns.some((t) => t.includes('unknown agent') && t.includes('a.md') && t.includes('wiki-curatr')));
+  assert.ok(warns.some((t) => t.includes('unknown agent') && t.includes('Other')));
+  assert.ok(entries.every((e) => !e.text.includes('SECRET')));
+  assert.equal(entries.filter((e) => e.level === 'info').length, 0);
+});
+
+test('log: a preview read (no log) logs nothing', async () => {
+  const vault = withNotes({ 'Kinetic/instructions/a.md': note('kinetic-agents: nope', 'x') });
+  const { entries } = await readFor(vault, 'chat', { preview: true });
+  assert.deepEqual(entries, []);
+});

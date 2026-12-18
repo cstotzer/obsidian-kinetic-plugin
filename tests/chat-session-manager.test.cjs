@@ -50,7 +50,7 @@ function setup(options = {}) {
     ...(options.onSessionCreated ? { onSessionCreated: options.onSessionCreated } : {}),
     ...(options.turnNotes ? { turnNotes: options.turnNotes } : {}),
     ...(options.linkReminder ? { linkReminder: options.linkReminder } : {}),
-    ...(options.instructions ? { instructions: options.instructions } : {}),
+    ...(options.instructions ? { instructions: asSets(options.instructions) } : {}),
     ...(options.onInstructionsLeftOut ? { onInstructionsLeftOut: options.onInstructionsLeftOut } : {}),
     ...(options.instructionChanges ? { instructionChanges: options.instructionChanges } : {}),
     ...(options.onInstructionNotes ? { onInstructionNotes: options.onInstructionNotes } : {}),
@@ -66,6 +66,12 @@ function setup(options = {}) {
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
+
+/** A provider of one InstructionNotes value is a provider of sets (instruction-applies-to): no note agent has notes of its own. */
+const asSets = (provider) => async (request) => {
+  const result = await provider(request);
+  return result && 'selected' in result ? result : { selected: result, agents: {} };
+};
 
 /** Plays a fixture's SDK events into the session (as the CLI would). */
 function play(session, name) {
@@ -2876,4 +2882,130 @@ test('reload: opening the Skills settings section, with no skill note changed, r
   timers.advance(1000);
   await flush();
   assert.equal(sessions[0].reloads, 1);
+});
+
+// ── instruction-applies-to 3.1 and 3.2: the instruction notes follow the selected agent ──
+const { readInstructionSets } = loadSource('core/chat-session/instruction-notes.ts');
+const { fakeVault: instructionVault } = require('./helpers/fake-vault.cjs');
+
+const scopedNote = (front, body) => `---\n${front}\n---\n${body}`;
+
+/** A manager whose instructions come from the real reader over a fake vault; `reads` counts the provider's calls. */
+function scopedSetup(notes, { agents = ['wiki-curator', 'researcher'] } = {}) {
+  const vault = instructionVault({ notes });
+  const state = { requests: [] };
+  const valid = agents.map((name) => validNote(noteDef(name)));
+  const world = pickerSetup({
+    notes: valid,
+    models: ['auto'],
+  });
+  world.state.notes = valid;
+  const instructions = async (request) => {
+    state.requests.push(request);
+    return readInstructionSets(vault, { selected: request.selected, validAgents: request.agents, kineticFolder: 'Kinetic', toolsCanRead: false });
+  };
+  const built = setup({
+    agents: () => valid.map((note) => note.definition),
+    agentSnapshot: () => ({ all: valid, valid, invalid: [] }),
+    models: () => ['auto'],
+    instructions,
+    onThreadChanged: () => {},
+    onAgentFallback: () => {},
+  });
+  return { ...built, state, vault, valid };
+}
+const WIKI = { 'Kinetic/instructions/Wiki rules.md': scopedNote('kinetic-agents: wiki-curator', 'WIKI-RULES'), 'Kinetic/instructions/House.md': 'HOUSE' };
+
+test('instructions per agent: each create and resume reads once with the resolved agent, and Chat gets no scoped note', async () => {
+  const { manager, sessions, runtime, state } = scopedSetup(WIKI);
+  await sendAndIdle(manager, sessions, recorded('a', []), 'hi');
+  await sendAndIdle(manager, sessions, recorded('b', ['s-old']), 'hi');
+  assert.deepEqual(state.requests.map((r) => r.selected), ['chat', 'chat']);
+  assert.deepEqual(state.requests[0].agents, ['wiki-curator', 'researcher']);
+  for (const options of [runtime.created[0], runtime.resumed[0][1]]) {
+    assert.match(options.instructions, /HOUSE/);
+    assert.doesNotMatch(options.instructions, /WIKI-RULES/);
+  }
+});
+
+test('instructions per agent: the selected agent\'s notes are in its definition, not in organizationText, and the row\'s notes list them', async () => {
+  const { manager, sessions, runtime } = scopedSetup(WIKI);
+  const created = withAgent(recorded('a', []), 'wiki-curator');
+  await sendAndIdle(manager, sessions, created, 'hi');
+  const options = runtime.created[0];
+  assert.doesNotMatch(options.instructions, /WIKI-RULES/);
+  assert.match(options.instructions, /HOUSE/);
+  assert.match(options.agents.find((a) => a.name === 'wiki-curator').prompt, /SECRET PROMPT\n\nThe user keeps standing instructions[\s\S]*WIKI-RULES/);
+  assert.deepEqual(manager.instructionNotesOf('a').map((n) => n.path), ['Kinetic/instructions/House.md', 'Kinetic/instructions/Wiki rules.md']);
+});
+
+test('instructions per agent: in a Chat session the agent definition holds its notes and organizationText does not; an agent without notes keeps its prompt', async () => {
+  const { manager, sessions, runtime } = scopedSetup(WIKI);
+  await sendAndIdle(manager, sessions, recorded('a', []), 'hi');
+  const agents = runtime.created[0].agents;
+  assert.match(agents.find((a) => a.name === 'wiki-curator').prompt, /WIKI-RULES/);
+  assert.equal(agents.find((a) => a.name === 'researcher').prompt, 'SECRET PROMPT');
+  assert.doesNotMatch(runtime.created[0].instructions, /WIKI-RULES/);
+});
+
+test('instructions per agent: a note shared by two agents travels with each and with no organizationText', async () => {
+  const notes = { 'Kinetic/instructions/Conv.md': scopedNote('kinetic-agents: [data-curator, tech-curator]', 'CONVENTIONS') };
+  const { manager, sessions, runtime } = scopedSetup(notes, { agents: ['data-curator', 'tech-curator', 'other'] });
+  await sendAndIdle(manager, sessions, recorded('a', []), 'hi');
+  const { agents, instructions } = runtime.created[0];
+  assert.match(agents.find((a) => a.name === 'data-curator').prompt, /CONVENTIONS/);
+  assert.match(agents.find((a) => a.name === 'tech-curator').prompt, /CONVENTIONS/);
+  assert.doesNotMatch(agents.find((a) => a.name === 'other').prompt, /CONVENTIONS/);
+  assert.equal(instructions, undefined);
+});
+
+test('instructions per agent: a switch opens a new session with the new agent\'s set, and the fallback to Chat reads Chat\'s', async () => {
+  const { manager, sessions, runtime, state } = scopedSetup(WIKI);
+  const t = recorded('a', []);
+  await sendAndIdle(manager, sessions, t, 'hi');
+  await manager.closeSession('a');
+  t.agent = 'wiki-curator';
+  await sendAndIdle(manager, sessions, t, 'again');
+  assert.deepEqual(state.requests.map((r) => r.selected), ['chat', 'wiki-curator']);
+  assert.match(runtime.created[1].agents.find((a) => a.name === 'wiki-curator').prompt, /WIKI-RULES/);
+  await manager.closeSession('a');
+  t.agent = 'gone';
+  await sendAndIdle(manager, sessions, t, 'third');
+  assert.equal(state.requests.at(-1).selected, 'chat');
+  assert.equal(t.agent, undefined);
+});
+
+test('instructions per agent: a resume of a conversation with an agent reads that agent\'s set; the debug line has otherAgents and agentNotes, paths only', async () => {
+  const { manager, sessions, entries } = scopedSetup(WIKI);
+  await sendAndIdle(manager, sessions, recorded('a', []), 'hi');
+  const line = entries.find((e) => e.text.startsWith('Session created')).text;
+  assert.match(line, /"otherAgents":\["Kinetic\/instructions\/Wiki rules\.md"\]/);
+  assert.match(line, /"agentNotes":\{"wiki-curator":\{"notes":\["Kinetic\/instructions\/Wiki rules\.md"\],"leftOut":\[\]\}\}/);
+  assert.doesNotMatch(line, /WIKI-RULES|HOUSE/);
+  const resumed = scopedSetup(WIKI);
+  await sendAndIdle(resumed.manager, resumed.sessions, withAgent(recorded('b', ['s-old']), 'wiki-curator'), 'hi');
+  assert.equal(resumed.state.requests[0].selected, 'wiki-curator');
+  assert.match(resumed.runtime.resumed[0][1].agents.find((a) => a.name === 'wiki-curator').prompt, /WIKI-RULES/);
+});
+
+test('instructions per agent: the debug line names an agent whose only note its set left out', async () => {
+  const { manager, sessions, entries } = scopedSetup({
+    'AGENTS.md': 'a'.repeat(10000),
+    'Kinetic/instructions/Big.md': scopedNote('kinetic-agents: wiki-curator', 'b'.repeat(20000)),
+  });
+  await sendAndIdle(manager, sessions, recorded('a', []), 'hi');
+  const line = entries.find((e) => e.text.startsWith('Session created')).text;
+  assert.match(line, /"agentNotes":\{"wiki-curator":\{"notes":\[\],"leftOut":\["Kinetic\/instructions\/Big\.md"\]\}/);
+});
+
+test('instructions per agent: the budget is per set, a note over it for one agent fits for the other', async () => {
+  const notes = {
+    'AGENTS.md': 'a'.repeat(10000),
+    'Kinetic/instructions/Big.md': scopedNote('kinetic-agents: wiki-curator', 'b'.repeat(20000)),
+  };
+  const { manager, sessions } = scopedSetup(notes);
+  await sendAndIdle(manager, sessions, withAgent(recorded('a', []), 'wiki-curator'), 'hi');
+  assert.deepEqual(manager.instructionNotesOf('a').map((n) => n.status), ['used', 'left-out']);
+  await sendAndIdle(manager, sessions, recorded('c', []), 'hi');
+  assert.deepEqual(manager.instructionNotesOf('c').map((n) => n.status), ['used']);
 });

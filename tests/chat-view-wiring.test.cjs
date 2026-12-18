@@ -646,7 +646,7 @@ test('wiring: without agent notes the session gets the Notes Explorer as before,
 // ── agent-picker 4.1: the agent button, its menu and the locked model select ───────────────
 const noteAgent = (name, displayName, extra = {}) => ({ status: 'valid', path: `Kinetic/agents/${displayName}.md`, title: displayName, definition: { name, displayName, description: 'd', prompt: 'p', tools: ['vault_read_note'], ...extra }, dropped: [], warnings: [] });
 
-async function pickerView({ valid = [noteAgent('researcher', 'Researcher'), noteAgent('reviewer', 'Reviewer', { model: 'gpt-5' }), noteAgent('odd', 'Odd', { model: 'not-a-model' })], invalid = [{ status: 'invalid', path: 'Kinetic/agents/Draft.md', title: 'Draft', reason: { kind: 'no-tools' } }], withMessages = false } = {}) {
+async function pickerView({ valid = [noteAgent('researcher', 'Researcher'), noteAgent('reviewer', 'Reviewer', { model: 'gpt-5' }), noteAgent('odd', 'Odd', { model: 'not-a-model' })], invalid = [{ status: 'invalid', path: 'Kinetic/agents/Draft.md', title: 'Draft', reason: { kind: 'no-tools' } }], withMessages = false, hostExtra = {} } = {}) {
   const state = { valid, invalid };
   const listeners = new Set();
   const saved = [];
@@ -655,6 +655,7 @@ async function pickerView({ valid = [noteAgent('researcher', 'Researcher'), note
   const runtime = { state: { status: 'ready' }, beginActivity: () => () => {}, createSession: async () => { const s = fakeSession(); runtime.sessions.push(s); return s; }, sessions: [] };
   const ui = await openView({
     hostValues: {
+      ...hostExtra,
       logger,
       runtime,
       availableModels: [{ id: 'auto', name: 'Auto' }, { id: 'gpt-5', name: 'GPT-5' }],
@@ -1012,4 +1013,24 @@ test('wiring (safe-reply-rendering): when the guard rejects, the user message sh
   assert.ok(bubble.textContent.includes('![a](https://example.com/a.png)'));
   assert.equal(ui.client.sessions.length, 1, 'the message was sent');
   await ui.finish();
+});
+
+test('instruction-applies-to: the row\'s preview is read for the selected agent, again after a pick, and a stored agent that is gone reads Chat', async () => {
+  const asked = [];
+  const ui = await pickerView({ hostExtra: { previewInstructionNotes: async (agent) => { asked.push(agent); return notesOf(['AGENTS.md', 5], ...(agent === 'researcher' ? [['Kinetic/instructions/Wiki rules.md', 9]] : [])); }, notePaths: ['AGENTS.md', 'Kinetic/instructions/Wiki rules.md'] } });
+  await settle();
+  assert.equal(asked.at(-1), 'chat');
+  assert.deepEqual(rowLinks(ui), ['AGENTS']);
+  ui.pick('Researcher');
+  await settle();
+  assert.equal(asked.at(-1), 'researcher');
+  assert.deepEqual(rowLinks(ui), ['AGENTS', 'Wiki rules']);
+  ui.pick('Chat');
+  await settle();
+  assert.equal(asked.at(-1), 'chat');
+  assert.deepEqual(rowLinks(ui), ['AGENTS']);
+  ui.thread.agent = 'gone';
+  ui.changed();
+  await settle();
+  assert.equal(asked.at(-1), 'chat');
 });

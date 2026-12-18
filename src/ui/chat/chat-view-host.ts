@@ -1,6 +1,6 @@
 import type { ChatData } from '../../core/chat/types';
 import type { InstructionChanges } from '../../core/chat-session/instruction-changes';
-import type { InstructionNotes } from '../../core/chat-session/instruction-notes';
+import type { InstructionNotes, InstructionSets } from '../../core/chat-session/instruction-notes';
 import type { ChatSessionSettings } from '../../core/chat-session/settings';
 import type { ConversationStore } from '../../core/conversation-history/store';
 import type { Log } from '../../core/diagnostics/logger';
@@ -30,10 +30,10 @@ export interface ChatViewHost {
   activeNote(): ActiveNotePort;
   models(): readonly CatalogModel[];
   vaultTools(): Pick<VaultTools, 'tools' | 'agents' | 'agentFolders' | 'writesEnabled' | 'reviews' | 'declinedNotes'> | null;
-  /** The instruction notes for a session about to open (instruction-notes); never rejects. */
-  instructionNotes(): Promise<InstructionNotes>;
-  /** What a new session would get, read without a log line (instruction-notes); never rejects. */
-  previewInstructionNotes(): Promise<InstructionNotes>;
+  /** The instruction notes for a session about to open: the selected agent's set and one per note agent (instruction-applies-to); never rejects. */
+  instructionSets(request: { selected: string; agents: readonly string[] }): Promise<InstructionSets>;
+  /** What a new session of `agent` (`chat` or a note agent) would get, read without a log line (instruction-notes); never rejects. */
+  previewInstructionNotes(agent: string): Promise<InstructionNotes>;
   /**
    * The agent notes (custom-agents): the valid agents as of now, a wait for pending reads that resolves with the
    * number of invalid notes (never rejects), the built-in tool names the chat filter offers, and (agent-picker) the

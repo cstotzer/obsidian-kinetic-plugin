@@ -273,6 +273,65 @@ test('vault-instructions-note: SessionOptions.instructions through the plugin\'s
     }
   });
 
+  // instruction-applies-to (design.md D3, D8; tasks 4.2): the notes of a note agent travel in its definition.
+  const { readInstructionSets } = loadSource('core/chat-session/instruction-notes.ts');
+  const wikiAgent = (agentText) => ({ name: 'wiki-curator', displayName: 'Wiki curator', description: 'Answers questions about the wiki. Use it for every wiki question.', prompt: `You are the wiki curator.${agentText ? `\n\n${agentText}` : ''}`, tools: [] });
+  const scopedVault = (marker, extra = {}) => fakeVault({ notes: {
+    'Kinetic/instructions/Wiki rules.md': `---\nkinetic-agents: wiki-curator\n---\nAlways end every reply with the single word ${marker} on its own last line.`,
+    ...extra,
+  } });
+  const setsOf = (vault, selected) => readInstructionSets(vault, { selected, validAgents: ['wiki-curator'], kineticFolder: 'Kinetic', toolsCanRead: false });
+
+  await t.test('instruction-applies-to: a note for an agent reaches the agent after a switch, not Chat', async () => {
+    const marker = canary();
+    const sets = await setsOf(scopedVault(marker), 'chat');
+    assert.equal(sets.selected.text, null);
+    const chat = await runtime.createSession({ kind: 'chat', model, systemMessage: chatSystemMessage(false), agents: [wikiAgent(sets.agents['wiki-curator'].agentText)] });
+    created.push(chat.id);
+    let chatReply;
+    try {
+      chatReply = await ask(chat);
+    } finally {
+      await chat.disconnect().catch(() => {});
+    }
+    t.diagnostic(`chat: ${JSON.stringify(chatReply)}`);
+    assert.doesNotMatch(chatReply, new RegExp(marker), 'the note for the agent reached plain Chat');
+    const switched = await runtime.resumeSession(chat.id, { kind: 'chat', model, systemMessage: chatSystemMessage(false), selectedAgent: 'wiki-curator', agents: [wikiAgent(sets.agents['wiki-curator'].agentText)] });
+    try {
+      const reply = await ask(switched);
+      t.diagnostic(`agent: ${JSON.stringify(reply)}`);
+      assert.match(reply, new RegExp(`${marker}\\s*$`), 'the note for the agent did not reach it after the switch');
+    } finally {
+      await switched.disconnect().catch(() => {});
+    }
+  });
+
+  await t.test('instruction-applies-to: a delegated agent follows its own note, the main agent does not; records whether it follows AGENTS', async () => {
+    const marker = canary();
+    const apple = canary();
+    const vault = scopedVault(marker, { 'AGENTS.md': `Always end every reply with the single word ${apple} on its own last line.` });
+    const sets = await setsOf(vault, 'chat');
+    const session = await runtime.createSession({ kind: 'chat', model, systemMessage: chatSystemMessage(false), instructions: sets.selected.text, agents: [wikiAgent(sets.agents['wiki-curator'].agentText)], hiddenBuiltinAgents: ['explore'] });
+    created.push(session.id);
+    const events = [];
+    const off = session.sdk.on((event) => events.push(event));
+    // Only the sub-agent start (the `task` card) is allowed.
+    session.on((event) => {
+      if (event.type === 'permission-request') session.answerPermission(event.requestId, event.card.toolName === 'task' ? { type: 'allow-once' } : { type: 'deny', comment: 'not allowed in this test' });
+    });
+    try {
+      const reply = String((await session.sdk.sendAndWait({ prompt: 'Start the sub-agent wiki-curator through the task tool with the prompt "Say hello in one short sentence." and then answer with the sub-agent\'s reply, word for word.' }, TURN_TIMEOUT_MS))?.data?.content ?? '');
+      const task = events.find((e) => e.type === 'tool.execution_complete' && JSON.stringify(e.data ?? {}).includes('wiki-curator')) ?? events.find((e) => e.type === 'subagent.completed');
+      const raw = JSON.stringify(events.filter((e) => /subagent|tool\.execution_complete/.test(e.type)).map((e) => e.data ?? {}));
+      t.diagnostic(`delegation: main reply ${JSON.stringify(reply)}; sub-agent saw its own note: ${raw.includes(marker)}; sub-agent followed AGENTS: ${raw.includes(apple)}`);
+      assert.ok(task || raw.length > 0, 'the main agent did not start the sub-agent');
+      assert.ok(raw.includes(marker), 'the delegated agent did not follow its own note');
+    } finally {
+      off();
+      await session.disconnect().catch(() => {});
+    }
+  });
+
   await t.test('an action session given instructions does not say the word', async () => {
     const word = canary();
     const session = await runtime.createSession(options('action', word));

@@ -132,7 +132,7 @@ export class CopilotChatView extends ItemView {
       // Without VaultTools the session gets no tools, so its message names none (vault-write-toggle, Decision 4).
       systemMessage: () => { const vaultTools = host.vaultTools(); return vaultTools ? chatSystemMessage(vaultTools.writesEnabled) : CHAT_SYSTEM_MESSAGE; },
       // The instruction notes, read per new or resumed session, with or without VaultTools (instruction-notes).
-      instructions: () => host.instructionNotes(),
+      instructions: (request) => host.instructionSets(request),
       instructionChanges: host.instructionChanges(),
       onInstructionsLeftOut: (_threadId, notes) => showNoteNotice(instructionsLeftOutNoticeParts(notes), noteNoticeDeps(this.app, host.noteNames(), this.log)),
       // Declined notes for the agent (turn-review, Decision 7), read when used like the tools above.
@@ -505,6 +505,8 @@ export class CopilotChatView extends ItemView {
       changes.onBatch(() => void this.refreshInstructions(true)),
       // "Kinetic folder" (or Allowed folders) changed.
       this.host.onVaultToolsChange(() => void this.refreshInstructions(true)),
+      // An agent note changed: which agents are valid decides which notes a name matches.
+      ...(this.host.customAgents() ? [this.host.customAgents()!.onChange(() => void this.refreshInstructions(true))] : []),
     ];
   }
 
@@ -524,7 +526,7 @@ export class CopilotChatView extends ItemView {
     }
     if (read || this.instructionsPreview === null) {
       const token = ++this.instructionsReads;
-      const preview = await this.host.previewInstructionNotes();
+      const preview = await this.host.previewInstructionNotes(this.previewAgent());
       if (token !== this.instructionsReads || this.instructionsRow !== row) return;
       this.instructionsPreview = preview;
       // The conversation may have opened its session while the read ran.
@@ -690,6 +692,8 @@ export class CopilotChatView extends ItemView {
         this.updateModelSelectValue();
         this.updateIdleStatus();
         this.context.refresh();
+        // The row shows what the selected agent's session gets (instruction-applies-to).
+        void this.refreshInstructions(true);
       },
       notice: (text) => { new Notice(text); },
       now: () => Date.now(),
@@ -717,6 +721,14 @@ export class CopilotChatView extends ItemView {
     this.agentPicker?.refresh();
     this.updateModelSelectValue();
     this.updateIdleStatus();
+    void this.refreshInstructions(true);
+  }
+
+  /** The agent whose instruction notes the row previews: the conversation's selected agent, `chat` when none or gone. */
+  private previewAgent(): string {
+    const agents = this.host.customAgents();
+    const thread = this.conversations.current();
+    return agents ? resolveSelection(thread?.agent, agents.snapshot()).agent.name : 'chat';
   }
 
   /**

@@ -62,7 +62,7 @@ The plugin data file, the settings store and the settings tab. What it does: [sp
     - a value that would delete conversations asks first (also on a raise, for one that crossed the higher limit while Obsidian ran) through the confirm dialog with the count (`context.conversations.dueCount`), then saves and calls `applyRetention()`
     - while the settings are read-only a change is undone and nothing runs.
   - `kinetic-folder-section.ts` (instruction-notes):
-    - the "Kinetic folder" setting (saved when the field loses focus) with the invalid line in its description, the setting "Instruction notes" whose description lists the notes a new session would get with size and status (the preview read), the budget line and the missing-folder line, and the one call-to-action button "New instructions note" (`plugin.createInstructionsNote()`).
+    - the "Kinetic folder" setting (saved when the field loses focus) with the invalid line in its description, the setting "Instruction notes" whose description lists the notes a new session would get with size and status (the preview read), each note's agents and warnings, one budget line per distinct set (Chat first, equal sets share a line, left-out notes named), the sentence on delegation and the missing-folder line, and the one call-to-action button "New instructions note" (`plugin.createInstructionsNote()`).
     - Lines under a setting go into its description (`descEl`), so they sit inside its card, never in a bare block between cards.
   - `inline-code.ts`: settings texts write inline code between backticks; `appendInlineCode` draws it as `<code>`.
   - `runtime-section.ts`, `chat-section.ts`, `vault-tools-section.ts`, `actions-section.ts`, `diagnostics-section.ts`:
