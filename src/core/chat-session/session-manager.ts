@@ -25,7 +25,7 @@ import type { TurnEvent } from '../turn/events';
 import { defaultTimers, runTurn, type RunTurnOptions, type TurnResult } from '../turn/run-turn';
 import { SentNotes, type SentNote, type SentNotesView } from '../vault-context/sent-notes';
 import type { InstructionChanges } from './instruction-changes';
-import type { InstructionNoteEntry, InstructionNotes, InstructionSets } from './instruction-notes';
+import type { InstructionNoteEntry, InstructionSets } from './instruction-notes';
 import { rewindResult } from './message-edit';
 import { TodoTracker } from './todos';
 
@@ -396,7 +396,6 @@ export class ChatSessionManager {
     const agent = this.resolveAgent(thread);
     // The instructions are read once the agent is resolved: a fall back to Chat gets Chat's set (instruction-applies-to).
     const sets = await this.readInstructions(agent, signal);
-    const instructions = sets?.selected ?? null;
     const { options, agentToolsRemoved, foldersLine } = this.sessionOptions(thread, sets, agent, lastId);
     const agentState: AgentsAtOpen = {
       invalid: invalidAgents, removed: agentToolsRemoved, foldersLine,

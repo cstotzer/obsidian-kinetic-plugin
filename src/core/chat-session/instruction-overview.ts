@@ -64,5 +64,5 @@ export function instructionOverview(candidates: readonly InstructionCandidate[],
             : note.agents.names.map((entry) => entry.typed).join(', ');
     return { path: note.path, size: note.text.length, status: statusOf.get(note.path) ?? null, agents, warnings };
   });
-  return { notes, sets: sets.map(({ key: _key, ...set }) => set) };
+  return { notes, sets: sets.map((set) => ({ labels: set.labels, used: set.used, leftOut: set.leftOut })) };
 }

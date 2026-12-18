@@ -1065,7 +1065,6 @@ async function kineticTab(notes, initial = null) {
   const items = () => block('kinetic-instruction-notes').children.map((c) => [c.cls, ui.textOf(c), c.children.map((k) => k.text)]);
   return { plugin, tab, vault, opened, block, items };
 }
-const textsOf = (el) => el.children.map((c) => c.text);
 
 test('Kinetic folder: the setting shows Kinetic by default, with its description; it saves when the field loses focus', async () => {
   const { plugin, file } = await loadPlugin(null);
