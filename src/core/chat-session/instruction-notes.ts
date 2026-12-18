@@ -38,6 +38,8 @@ export interface InstructionNotes {
   used: number;
   /** The kept notes that name the note agent, formatted for its prompt; absent when none (design.md D8). */
   agentText?: string;
+  /** The paths of the notes in `agentText`; absent when none. */
+  agentPaths?: string[];
   /** The paths of notes left out because they are for other agents; absent when none. */
   otherAgents?: string[];
 }
@@ -150,6 +152,7 @@ export function instructionSet(candidates: readonly InstructionCandidate[], opti
   const entries: InstructionNoteEntry[] = [];
   const text: string[] = [];
   const own: string[] = [];
+  const ownPaths: string[] = [];
   const otherAgents: string[] = [];
   let used = 0;
   const running = () => (text.length > 0 ? intro.length : 0) + (own.length > 0 ? intro.length : 0) + used;
@@ -176,12 +179,16 @@ export function instructionSet(candidates: readonly InstructionCandidate[], opti
       continue;
     }
     used += cost;
+    if (target === own) ownPaths.push(note.path);
     target.push(`\n\n${heading}\n\n${note.text}`);
     entries.push({ path: note.path, size: note.text.length, status: 'used' });
   }
   const total = running();
   const result: InstructionNotes = { text: text.length === 0 ? null : intro + text.join(''), notes: entries, used: text.length + own.length === 0 ? 0 : total };
-  if (own.length > 0) result.agentText = intro + own.join('');
+  if (own.length > 0) {
+    result.agentText = intro + own.join('');
+    result.agentPaths = ownPaths;
+  }
   if (otherAgents.length > 0) result.otherAgents = otherAgents;
   return result;
 }

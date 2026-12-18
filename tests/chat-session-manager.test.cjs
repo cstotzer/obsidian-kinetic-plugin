@@ -50,7 +50,7 @@ function setup(options = {}) {
     ...(options.onSessionCreated ? { onSessionCreated: options.onSessionCreated } : {}),
     ...(options.turnNotes ? { turnNotes: options.turnNotes } : {}),
     ...(options.linkReminder ? { linkReminder: options.linkReminder } : {}),
-    ...(options.instructions ? { instructions: options.instructions } : {}),
+    ...(options.instructions ? { instructions: asSets(options.instructions) } : {}),
     ...(options.onInstructionsLeftOut ? { onInstructionsLeftOut: options.onInstructionsLeftOut } : {}),
     ...(options.instructionChanges ? { instructionChanges: options.instructionChanges } : {}),
     ...(options.onInstructionNotes ? { onInstructionNotes: options.onInstructionNotes } : {}),
@@ -66,6 +66,12 @@ function setup(options = {}) {
   });
   return { manager, sessions, runtime, entries, logger, advance: (ms) => { now += ms; } };
 }
+
+/** A provider of one InstructionNotes value is a provider of sets (instruction-applies-to): no note agent has notes of its own. */
+const asSets = (provider) => async (request) => {
+  const result = await provider(request);
+  return result && 'selected' in result ? result : { selected: result, agents: {} };
+};
 
 /** Plays a fixture's SDK events into the session (as the CLI would). */
 function play(session, name) {

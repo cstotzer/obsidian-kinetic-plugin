@@ -1112,16 +1112,16 @@ test('Kinetic folder: the notes a new session would get, with size and status, t
     'Kinetic/instructions/B.md': '---\ntitle: x\n---\n',
   });
   assert.deepEqual(items().map(([cls, , parts]) => [cls, parts]), [
-    ['kinetic-instruction-note-item', ['AGENTS', ' 1,200 characters, used']],
-    ['kinetic-instruction-note-item', ['A', ' 30,000 characters, left out (over budget)']],
-    ['kinetic-instruction-note-item', ['B', ' empty']],
+    ['kinetic-instruction-note-item', ['AGENTS', ' 1,200 characters, used, all agents']],
+    ['kinetic-instruction-note-item', ['A', ' 30,000 characters, left out (over budget), all agents']],
+    ['kinetic-instruction-note-item', ['B', ' empty, all agents']],
     ['kinetic-instruction-budget', []],
+    ['kinetic-instruction-delegation', ['An agent started by delegation gets only the notes that name it, not ', 'AGENTS', ' or the notes for all agents. A note shared by several agents lists each of them.']],
   ]);
-  const budget = items().at(-1)[1];
+  const budget = items()[3][1];
   const used = Number(budget.replace(/,/g, '').split(' ')[0]);
-  assert.match(budget, /^[\d,]+ of 24,000 characters used$/);
+  assert.match(budget, /^[\d,]+ of 24,000 characters used; left out: A$/);
   assert.ok(used > 1200, 'the intro line and the heading count');
-  assert.deepEqual(textsOf(block('kinetic-instruction-notes')).slice(-1), [budget]);
   assert.ok(ui.setting('Instruction notes').descEl.children.includes(block('kinetic-instruction-notes')), 'the list is in the "Instruction notes" card');
 });
 
@@ -1475,4 +1475,51 @@ test('Semantic search: without Latent the plugin\'s own context says it is not i
   const { plugin } = await loadPlugin({});
   openTab(plugin);
   assert.equal(ui.setting('Semantic search').desc, 'Latent is not installed or not enabled. Agents search your notes by text.');
+});
+
+// ── instruction-applies-to 3.5: each note's agents and one budget line per set ──
+const scoped = (front, body = 'rules') => `---\n${front}\n---\n${body}`;
+
+test('Kinetic folder: one budget line per set, equal sets share a line, each note shows its agents', async () => {
+  const { items, block } = await kineticTab({
+    'Kinetic/agents/Data curator.md': agentNote('data-curator'),
+    'Kinetic/agents/Data linter.md': agentNote('data-linter'),
+    'Kinetic/agents/Researcher.md': agentNote('researcher'),
+    'Kinetic/instructions/Data rules.md': scoped('kinetic-agents: [data-curator, data-linter]'),
+    'Kinetic/instructions/House rules.md': 'house',
+  });
+  await settle();
+  const rows = items().map(([cls, text]) => [cls, text]);
+  assert.deepEqual(rows.slice(0, 2), [
+    ['kinetic-instruction-note-item', 'Data rules 5 characters, used, data-curator, data-linter'],
+    ['kinetic-instruction-note-item', 'House rules 5 characters, used, all agents'],
+  ]);
+  const budgets = rows.filter(([cls]) => cls === 'kinetic-instruction-budget').map(([, text]) => text);
+  assert.equal(budgets.length, 2);
+  assert.match(budgets[0], /^Chat, researcher: [\d,]+ of 24,000 characters used$/);
+  assert.match(budgets[1], /^data-curator, data-linter: [\d,]+ of 24,000 characters used$/);
+  assert.ok(block('kinetic-instruction-notes'));
+});
+
+test('Kinetic folder: an unknown name, a wrong type and the property on AGENTS show as warnings or invalid, and count in no line', async () => {
+  const { items } = await kineticTab({
+    'Kinetic/agents/Data curator.md': agentNote('data-curator'),
+    'AGENTS.md': scoped('kinetic-agents: data-curator', 'root'),
+    'Kinetic/instructions/A.md': scoped('kinetic-agents: [data-curator, data-curatr]'),
+    'Kinetic/instructions/B.md': scoped('kinetic-agents: 3'),
+    'Kinetic/instructions/C.md': scoped('kinetic-agents: []'),
+  });
+  await settle();
+  const rows = items().map(([cls, text]) => [cls, text]);
+  assert.deepEqual(rows.slice(0, 7), [
+    ['kinetic-instruction-note-item', 'AGENTS 4 characters, used, all agents'],
+    ['kinetic-instruction-note-warning mod-warning', 'kinetic-agents on AGENTS is ignored'],
+    ['kinetic-instruction-note-item', 'A 5 characters, used, data-curator, data-curatr'],
+    ['kinetic-instruction-note-warning mod-warning', 'data-curatr is not a valid agent'],
+    ['kinetic-instruction-note-item', 'B invalid kinetic-agents'],
+    ['kinetic-instruction-note-item', 'C no session'],
+    ['kinetic-instruction-budget', rows[6][1]],
+  ]);
+  assert.match(rows[6][1], /^Chat: /);
+  assert.match(rows[7][1], /^data-curator: /);
 });

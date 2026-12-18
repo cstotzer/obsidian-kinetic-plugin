@@ -1128,7 +1128,7 @@ test('instructionNotes reads the root AGENTS note and the instructions folder th
   await plugin.onload();
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Projects']; });
   assert.equal(plugin.vaultTools.canReadNote('AGENTS.md'), false, 'outside the Allowed folders');
-  const read = async () => (await plugin.chatViewHost().instructionNotes()).notes.map((n) => [n.path, n.status]);
+  const read = async () => (await plugin.chatViewHost().instructionSets({ selected: 'chat', agents: [] })).selected.notes.map((n) => [n.path, n.status]);
   const expected = [['AGENTS.md', 'used'], ['Kinetic/instructions/House rules.md', 'used']];
   assert.deepEqual(await read(), expected);
   plugin.vaultTools = null;
@@ -1143,11 +1143,11 @@ test('instructionNotes follows "Kinetic folder", and the intro drops its last cl
   Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'Config/Agent/instructions/Rules.md': 'MANGO', 'Kinetic/instructions/Old.md': 'old' } }) });
   await plugin.onload();
   await plugin.settingsStore.update('kineticFolder', (v) => { v.kineticFolder = 'Config/Agent'; });
-  const closed = await plugin.chatViewHost().instructionNotes();
+  const closed = (await plugin.chatViewHost().instructionSets({ selected: 'chat', agents: [] })).selected;
   assert.deepEqual(closed.notes.map((n) => n.path), ['Config/Agent/instructions/Rules.md']);
   assert.match(closed.text, /Notes in `Config\/Agent\/` are not available to the vault tools/);
   await plugin.settingsStore.update('vaultTools', (v) => { v.vaultToolsFolders = ['Config/Agent/instructions']; });
-  assert.doesNotMatch((await plugin.chatViewHost().instructionNotes()).text, /not available/);
+  assert.doesNotMatch((await plugin.chatViewHost().instructionSets({ selected: 'chat', agents: [] })).selected.text, /not available/);
   gate.resolve();
   await plugin.runtime.shutdown();
 });
@@ -1160,7 +1160,7 @@ test('previewInstructionNotes logs nothing, also for a note left out', async () 
   Object.defineProperty(plugin, 'vaultPort', { value: fakeVault({ notes: { 'AGENTS.md': 'x'.repeat(30000) } }) });
   await plugin.onload();
   const before = loggedSince(recorded, firstSink).length;
-  const preview = await plugin.chatViewHost().previewInstructionNotes();
+  const preview = await plugin.chatViewHost().previewInstructionNotes('chat');
   assert.deepEqual(preview.notes.map((n) => n.status), ['left-out']);
   assert.equal(loggedSince(recorded, firstSink).length, before);
   gate.resolve();

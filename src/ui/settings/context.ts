@@ -16,7 +16,7 @@ import type { EffectiveKineticFolder } from '../../core/kinetic-folder/folder';
 import type { AgentSnapshot } from '../../core/custom-agents/registry';
 import type { ValidAgentNote } from '../../core/custom-agents/validity';
 import type { SkillSnapshot } from '../../core/skills/registry';
-import type { InstructionNotes } from '../../core/chat-session/instruction-notes';
+import type { InstructionOverview } from '../../core/chat-session/instruction-overview';
 import type { Log } from '../../core/diagnostics/logger';
 import type { PendingRestart, RuntimeState, RuntimeStateChanged } from '../../core/runtime/state';
 
@@ -84,8 +84,8 @@ export interface SettingsTabContext {
     check(raw: string): EffectiveKineticFolder;
     /** Whether the instructions folder of the folder that applies exists. */
     instructionsFolderExists(): boolean;
-    /** The notes a new session would get, with their status and the budget used; never rejects, logs nothing. */
-    previewNotes(): Promise<InstructionNotes>;
+    /** Every note with its agents, and one budget line per set; never rejects, logs nothing. */
+    previewOverview(): Promise<InstructionOverview>;
     /** Creates the next free `Instructions.md`, opens it and logs its path; resolves to the path, null when it failed. */
     newInstructionsNote(): Promise<string | null>;
     /** Opens the note at the vault path. */

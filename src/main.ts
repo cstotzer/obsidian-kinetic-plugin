@@ -16,7 +16,8 @@ import type { CopilotAction } from './core/actions/actions';
 import { actionCommandId, actionCommandIds } from './core/actions/run';
 import { actionsSection, type ActionSettings } from './core/actions/settings';
 import { chatSection } from './core/chat/settings';
-import { readInstructionNotes, type InstructionNotes } from './core/chat-session/instruction-notes';
+import { readInstructionCandidates, readInstructionNotes, readInstructionSets, type InstructionNotes, type InstructionSets } from './core/chat-session/instruction-notes';
+import { instructionOverview, type InstructionOverview } from './core/chat-session/instruction-overview';
 import { InstructionChanges } from './core/chat-session/instruction-changes';
 import { chatSessionSection, type ChatSessionSettings } from './core/chat-session/settings';
 import { vaultToolsSection, type VaultToolsSettings } from './core/vault-tools/settings';
@@ -324,20 +325,36 @@ export default class CopilotPlugin extends Plugin {
     })).get();
   }
 
+  /** The valid note agents' names, in picker order. */
+  private validAgentNames(): string[] {
+    return this.agents.snapshot().valid.map((entry) => entry.definition.name);
+  }
+
   /**
    * The instruction notes of a session about to open (instruction-notes): the root `AGENTS` note and the notes of the
-   * Kinetic folder's `instructions` folder, through the vault port, so the vault tools' scope does not apply.
+   * Kinetic folder's `instructions` folder, through the vault port, so the vault tools' scope does not apply. One read,
+   * then the selected agent's set and one per note agent (instruction-applies-to).
    */
-  instructionNotes(): Promise<InstructionNotes> {
-    return readInstructionNotes(this.vaultPort, this.kineticFolder(), {
-      log: this.logger.forSource('chat-session'),
+  instructionSets(request: { selected: string; agents: readonly string[] }): Promise<InstructionSets> {
+    return readInstructionSets(this.vaultPort, {
+      selected: request.selected,
+      validAgents: request.agents,
+      kineticFolder: this.kineticFolder(),
       toolsCanRead: this.vaultTools?.opensKineticFolder() ?? false,
+      log: this.logger.forSource('chat-session'),
     });
   }
 
-  /** What a new session would get, read without a log line: the chat's "Instructions:" row and the settings section (instruction-notes). */
-  previewInstructionNotes(): Promise<InstructionNotes> {
-    return readInstructionNotes(this.vaultPort, this.kineticFolder(), { toolsCanRead: this.vaultTools?.opensKineticFolder() ?? false });
+  /** What a new session of `agent` would get, read without a log line: the chat's "Instructions:" row (instruction-notes). */
+  previewInstructionNotes(agent: string): Promise<InstructionNotes> {
+    return readInstructionNotes(this.vaultPort, this.kineticFolder(), { agent, validAgents: this.validAgentNames(), toolsCanRead: this.vaultTools?.opensKineticFolder() ?? false });
+  }
+
+  /** Every note with its agents and one budget line per set, read without a log line: the settings section (instruction-applies-to). */
+  async previewInstructionOverview(): Promise<InstructionOverview> {
+    const candidates = await readInstructionCandidates(this.vaultPort, this.kineticFolder());
+    const agents = this.agents.snapshot().valid.map((entry) => ({ name: entry.definition.name, displayName: entry.definition.displayName }));
+    return instructionOverview(candidates, { agents, kineticFolder: this.kineticFolder(), toolsCanRead: this.vaultTools?.opensKineticFolder() ?? false });
   }
 
   /**
@@ -436,8 +453,8 @@ export default class CopilotPlugin extends Plugin {
       activeNote: () => this.activeNote,
       models: () => this.availableModels,
       vaultTools: () => this.vaultTools,
-      instructionNotes: () => this.instructionNotes(),
-      previewInstructionNotes: () => this.previewInstructionNotes(),
+      instructionSets: (request) => this.instructionSets(request),
+      previewInstructionNotes: (agent) => this.previewInstructionNotes(agent),
       instructionChanges: () => this.instructionChanges,
       skills: () => this.skills,
       customAgents: () => ({
@@ -1152,7 +1169,7 @@ export default class CopilotPlugin extends Plugin {
       kineticFolder: {
         check: (raw) => effectiveKineticFolder(raw, this.vaultPort),
         instructionsFolderExists: () => this.vaultPort.stat(instructionsFolderOf(this.kineticFolder()))?.type === 'folder',
-        previewNotes: () => this.previewInstructionNotes(),
+        previewOverview: () => this.previewInstructionOverview(),
         newInstructionsNote: () => this.createInstructionsNote(),
         openNote: (path) => void this.app.workspace.openLinkText(path, '', false),
       },
