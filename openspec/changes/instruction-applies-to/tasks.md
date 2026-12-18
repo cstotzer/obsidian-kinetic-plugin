@@ -43,3 +43,16 @@ Run by APPLY-1 on 2026-12-18, Obsidian 1.15.1 dev instance, dev vault `data-engi
 - Open Chat session after one message, then the property of `zz-check-all` edited to `zz-check-b`: the row marks `zz-check-all`; `zz-check-a-only` (edited, not in Chat's set) gets no marker.
 - `browser_console_messages` level error: none. Screenshots: `.ui-checks/instruction-applies-to-row.png`, `.ui-checks/instruction-applies-to-section.png`.
 - Delegation integration case (4.2) on CLI 1.0.124: the delegated agent followed its own scoped note and did not follow `AGENTS`.
+
+## VERIFY-1 record
+
+Run on 2026-12-18 at 029d396, Obsidian 1.15.1 dev instance, dev vault `data-engineering-wiki-main`, CLI 1.0.124. Throwaway agents `zz-check-a`, `zz-check-b` and six `zz-check-*` notes as in the 4.3 record, with HERON as the marker word of `zz-check-a-only`; all removed afterwards.
+
+- Row before the first message: Chat lists `zz-check-a-chat` and `zz-check-all`; A adds `zz-check-a-only` and `zz-check-unknown`; B lists `zz-check-all` and `zz-check-b-big`, marked left out with its size and the budget.
+- One conversation, B then A then Chat, a message each: B's session shows the left-out notice for `zz-check-b-big`, A's and Chat's show none; only A's reply ends with HERON.
+- With the Chat session open, `kinetic-agents: zz-check-b` added to `zz-check-all` marks it in the row; an edit of `zz-check-a-only` gives no marker; a new Chat conversation no longer lists `zz-check-all`.
+- Section: agents per note, the `zz-nope` warning, `invalid kinetic-agents`, one line per set, the two data-platform agents sharing one, the delegation sentence.
+- Section, task 5.1: `zz-check-a-chat` with 9,147 characters for `curator-data-platform` and Chat shows "Chat: 23,900 of 24,000" and a line of its own for the curator with the note left out.
+- Console: no errors; the warnings hold paths and names only, no note text.
+- Screenshots: `.ui-checks/instruction-applies-to-v1-row-a.png`, `-row-b.png`, `-notice-b.png`, `-session-a.png`, `-marker.png`, `-section.png`, `-section-tight.png`.
+- Integration: `tests-integration/vault-instructions.test.cjs`, 12 of 12 pass; the delegated agent followed its own note and not `AGENTS`.
